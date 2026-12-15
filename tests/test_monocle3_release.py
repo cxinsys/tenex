@@ -23,6 +23,7 @@ import pytest
 import torch
 
 import child_hooks
+from monocle3_inputs import three_arms
 from tenex import _hooks
 from tenex.pseudotime import _monocle3
 
@@ -313,18 +314,6 @@ _SYNTHETIC_PSEUDOTIME_SHA256 = "31c3ecfe2d03541ce308dec702dc2de39bce60d717a42c45
 _SYNTHETIC_ASSIGNMENT_SHA256 = "274ceeb0f56544f39aa2020117e658e456cd02257323b007b13294d9ce253f42"
 
 
-def _three_arms(n, seed):
-    rng = np.random.default_rng(seed)
-    t = rng.uniform(0, 1, n)
-    branch = rng.integers(0, 3, n)
-    angle = np.array([0.0, 2.1, 4.2])[branch]
-    radius = 10 * t
-    x = np.stack([radius * np.cos(angle), radius * np.sin(angle)], 1)
-    x = x + rng.normal(scale=0.3, size=(n, 2))
-    clusters = 1 + 3 * branch + np.minimum((3 * t).astype(np.int64), 2)
-    return x, clusters, int(np.argmin(t))
-
-
 def _with_threads(threads, function, *args, **kwargs):
     previous = torch.get_num_threads()
     torch.set_num_threads(threads)
@@ -354,7 +343,7 @@ def test_exact_pipeline_fixture_for_every_thread_count():
 
 
 def test_simpleppt_row_tiles_and_threads_keep_the_bits():
-    x, clusters, root = _three_arms(5000, 7)
+    x, clusters, root = three_arms(5000, 7)
     kwargs = dict(clusters=clusters, partitions=np.ones(5000, np.int64), random_seed=1,
                   ncenter=1000, maxiter=4, close_loop=False)
     embedding = torch.from_numpy(x)
@@ -390,13 +379,9 @@ import numpy as np, torch
 torch.set_num_threads(3)
 from tenex.pseudotime import _monocle3
 n, ncenter = int(sys.argv[1]), int(sys.argv[2])
-rng = np.random.default_rng(7)
-t = rng.uniform(0, 1, n)
-branch = rng.integers(0, 3, n)
-angle = np.array([0.0, 2.1, 4.2])[branch]
-x = np.stack([10 * t * np.cos(angle), 10 * t * np.sin(angle)], 1) + rng.normal(scale=0.3, size=(n, 2))
-clusters = 1 + 3 * branch + np.minimum((3 * t).astype(np.int64), 2)
-pt, d = _monocle3.monocle3(torch.from_numpy(x), int(np.argmin(t)), clusters=clusters,
+from monocle3_inputs import three_arms
+x, clusters, root = three_arms(n, 7)
+pt, d = _monocle3.monocle3(torch.from_numpy(x), root, clusters=clusters,
                            partitions=np.ones(n, np.int64), random_seed=1, ncenter=ncenter, maxiter=4,
                            close_loop=False, return_details=True)
 print(json.dumps({"pt": hashlib.sha256(pt.numpy().tobytes()).hexdigest(),
@@ -449,15 +434,10 @@ import hashlib, json, sys
 import numpy as np, torch
 torch.set_num_threads(int(sys.argv[1]))
 from tenex.pseudotime import _monocle3
-rng = np.random.default_rng(11)
-n = 4000
-t = rng.uniform(0, 1, n)
-branch = rng.integers(0, 3, n)
-angle = np.array([0.0, 2.1, 4.2])[branch]
-x = np.stack([10 * t * np.cos(angle), 10 * t * np.sin(angle)], 1) + rng.normal(scale=0.3, size=(n, 2))
-clusters = 1 + 3 * branch + np.minimum((3 * t).astype(np.int64), 2)
-partitions = np.where(branch == 0, 1, 2).astype(np.int64)
-pt, d = _monocle3.monocle3(torch.from_numpy(x), int(np.argmin(t)), clusters=clusters,
+from monocle3_inputs import three_arms
+x, clusters, root = three_arms(4000, 11)
+partitions = np.where(clusters <= 3, 1, 2).astype(np.int64)
+pt, d = _monocle3.monocle3(torch.from_numpy(x), root, clusters=clusters,
                            partitions=partitions, random_seed=3, return_details=True)
 print(json.dumps({"pt": hashlib.sha256(pt.numpy().tobytes()).hexdigest(),
                   "points": hashlib.sha256(d["principal_points"].numpy().tobytes()).hexdigest()}))
@@ -554,23 +534,12 @@ _LARGER_FIRST_POINTS_SHA256 = "d7bf5e6db0b3d3497c9cf8debf8fbe7a4dc62da611a52c499
 
 @pytest.mark.parametrize("threads", [1, 2, 4])
 def test_larger_partition_first_keeps_the_bits(threads):
-    x, clusters, root = _three_arms_partitions()
+    x, clusters, root = three_arms(4000, 11)
     pseudotime, details = _with_threads(threads, _monocle3.monocle3, torch.from_numpy(x), root,
                                         clusters=clusters, partitions=np.where(clusters <= 3, 2, 1),
                                         random_seed=3, return_details=True)
     assert _sha256(pseudotime) == _LARGER_FIRST_PSEUDOTIME_SHA256
     assert _sha256(details["principal_points"]) == _LARGER_FIRST_POINTS_SHA256
-
-
-def _three_arms_partitions():
-    rng = np.random.default_rng(11)
-    n = 4000
-    t = rng.uniform(0, 1, n)
-    branch = rng.integers(0, 3, n)
-    angle = np.array([0.0, 2.1, 4.2])[branch]
-    x = np.stack([10 * t * np.cos(angle), 10 * t * np.sin(angle)], 1) + rng.normal(scale=0.3, size=(n, 2))
-    clusters = 1 + 3 * branch + np.minimum((3 * t).astype(np.int64), 2)
-    return x, clusters, int(np.argmin(t))
 
 
 def _native_test(tmp_path, name, sources, variants, arguments):
