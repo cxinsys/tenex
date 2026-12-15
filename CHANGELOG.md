@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-15)
 
 This version introduces the modular 0.2.0
 public API, native single-call C++/CUDA execution, Gaussian and multivariate TE
