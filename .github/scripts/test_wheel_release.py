@@ -23,6 +23,16 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_ref("0.2.0", ref, requested)
 
+    def test_windows_wheel_source_keeps_crlf(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tnx-0.2.0-cp310-cp310-win_amd64.whl"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("tenex/__init__.py", b'__version__ = "0.2.0"\r\n')
+                archive.writestr("tnx-0.2.0.dist-info/METADATA", "Name: tnx\r\nVersion: 0.2.0\r\n")
+            verify(path, "0.2.0", "cpu")
+            with self.assertRaises(ValueError):
+                verify(path, "0.1.0", "cpu")
+
     def test_renaming_a_wheel_does_not_change_its_version(self):
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "tnx-0.2.0-cp312-cp312-linux_x86_64.whl"

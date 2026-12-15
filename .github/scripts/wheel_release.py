@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 
 def source_version(source):
-    match = re.search(r'^__version__ = "(\d+\.\d+\.\d+)"$', source, re.MULTILINE)
+    match = re.search(r'^__version__ = "(\d+\.\d+\.\d+)"\r?$', source, re.MULTILINE)
     if not match:
         raise ValueError("Expected a three-part TENEX version in tenex/__init__.py")
     return match[1]
