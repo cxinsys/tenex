@@ -348,6 +348,9 @@ def _jit(with_cuda=False):
     cflags = list(CXX_FLAGS)
     cuda_flags = list(NVCC_FLAGS)
     x86 = platform.machine().lower() in {"x86_64", "amd64"}
+    if x86 and sys.platform.startswith("linux"):
+        # Match the AOT build so Eigen uses SSE2 for spectral initialization.
+        cflags.append("-march=x86-64")
     # (the developer hook jit_cpu_portable: the portable form of the JIT build, as TENEX_CPU_PORTABLE=1 of setup.py)
     from tenex import _hooks
     portable = not x86 or _hooks.get("jit_cpu_portable", "0") == "1"

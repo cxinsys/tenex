@@ -562,7 +562,7 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram(
         const size_t summary_rows_bytes = summaries && !design_cache ? size_t(m) * q * d : 0;
         return common + design_cache + summary_rows_bytes + products_bytes() + series +
                size_t(pass_cells) * staging_cell + std::max({pca_part, regression_bytes(pass_cells, product_rows, product_columns),
-                         size_t(cut_rows) * w * d, target_part(t, s) + design});
+                         size_t(cut_rows) * size_t(w) * d, target_part(t, s) + design});
     };
     // the host memory of the plan, read here without the GIL (SIZE_MAX when it is unknown)
     const size_t capacity = hte::host_room();

@@ -21,7 +21,7 @@
 // The matrix primitives use the products and solve of matrix_ops.h, the binary80 sums of
 // curve/curve_reductions.h and the minimum spanning tree of cluster_tree/cluster_tree.h
 // (catalog "lower").
-// exp and log are the system C library's.
+// Use the reference FMA rounding for soft weights and the objective on every host.
 #include "simpleppt.h"
 
 #include <algorithm>
@@ -32,6 +32,7 @@
 #include <utility>
 #include <vector>
 
+#include "../elementary/elementary.h"
 #include "../curve/curve_reductions.h"
 #include "../cluster_tree/cluster_tree.h"
 #include "../common/host_memory.h"
@@ -76,7 +77,7 @@ void transpose(const double* m, int64_t rows, int64_t cols, double* out) {
 
 // Soft weights that are exactly zero. The exact value of exp(-746) is about 2^-1076.3,
 // below half of the smallest positive binary64 value (2^-1075), so it rounds to +0, and
-// so does exp(x) for every x below. The system exp is checked once per process to return
+// so does exp(x) for every x below. The reference exp is checked once per process to return
 // +0 at -746, -800, -1000, -1e6 and -inf (it is non-decreasing, so then also between
 // them); otherwise no term is skipped. A skipped weight is the +0 that exp returns, and
 // the binary80 row and column sums skip +0 terms with the same result (an accumulator
@@ -88,7 +89,7 @@ bool exp_is_zero_below_threshold() {
     static const bool zero = [] {
         const double probes[] = {kZeroExponent, -800.0, -1000.0, -1.0e6, -HUGE_VAL};
         for (double probe : probes) {
-            const double value = std::exp(probe);
+            const double value = elem::exp_ref(probe, true);
             if (!(value == 0.0) || std::signbit(value)) return false;
         }
         return true;
@@ -358,7 +359,7 @@ Status simpleppt(const BlasLapack& blas, const double* X, int64_t d, int64_t m,
                                     v = 0.0;
                                     continue;
                                 }
-                                const double phi = std::exp(scaled);
+                                const double phi = elem::exp_ref(scaled, true);
                                 v = phi;
                                 row_acc[static_cast<size_t>(r0 + n)] = ext80_add_m(row_acc[static_cast<size_t>(r0 + n)], phi);
                             }
@@ -376,7 +377,7 @@ Status simpleppt(const BlasLapack& blas, const double* X, int64_t d, int64_t m,
                         p_ok[static_cast<size_t>(range)] = p_fin;
                         // obj = -sigma * sum(log(row sums of Phi_XC) - min_dist / sigma)
                         for (int64_t n = a; n < b; ++n) {
-                            const double l = std::log(row_total[static_cast<size_t>(r0 + n)]);
+                            const double l = elem::log_ref(row_total[static_cast<size_t>(r0 + n)], true);
                             const double s = min_dist[static_cast<size_t>(r0 + n)] / sigma;
                             log_terms[static_cast<size_t>(r0 + n)] = l - s;
                         }

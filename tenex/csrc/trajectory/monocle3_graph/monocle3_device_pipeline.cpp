@@ -51,6 +51,7 @@
 #include <tuple>
 #include <unordered_map>
 
+#include "../elementary/elementary.h"
 #include "../cluster_tree/cluster_tree.h"
 #include "../principal_graph/matrix_ops.h"
 #include "../principal_graph/partition_stats.h"
@@ -2167,16 +2168,16 @@ void check_soft_assign(Engine& engine, const double* X, int64_t m, const double*
         double row = 0.0;
         for (int64_t k = 0; k < K; ++k) {
             const double scaled = (-(v[k] - lowest)) / sigma;
-            row += scaled < kZeroExponent ? 0.0 : std::exp(scaled);
+            row += scaled < kZeroExponent ? 0.0 : elem::exp_ref(scaled, true);
         }
         for (int64_t k = 0; k < K; ++k) {
             const double scaled = (-(v[k] - lowest)) / sigma;
-            const double p = (scaled < kZeroExponent ? 0.0 : std::exp(scaled)) / row;
+            const double p = (scaled < kZeroExponent ? 0.0 : elem::exp_ref(scaled, true)) / row;
             col_p[k] += p;
             xp[2 * k] += X[2 * i] * p;
             xp[2 * k + 1] += X[2 * i + 1] * p;
         }
-        log_terms[i] = std::log(row) - lowest / sigma;
+        log_terms[i] = elem::log_ref(row, true) - lowest / sigma;
     }
     const double log_total = tnx_traj::ppt::extended_sum_all(log_terms.data(), m);
     out->y = col_p;

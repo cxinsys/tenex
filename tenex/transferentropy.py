@@ -58,6 +58,12 @@ from tenex._memory_plan import retries_out_of_memory
 from tenex._device_calls import carried
 
 
+def _report_throughput(n_pairs, start, decimals=2):
+    elapsed = time.perf_counter() - start
+    rate = f"  ({n_pairs / elapsed:,.0f} pairs/s)" if elapsed > 0 else ""
+    vprint(f"[TENEX] done -- {elapsed:.{decimals}f}s{rate}")
+
+
 def _release_cached_device_memory(device) -> None:
     """Return the blocks that PyTorch caches but does not use to the device.
 
@@ -1564,7 +1570,7 @@ class TransferEntropyEngine:
                 return 0.0
 
         timings = {
-            'total': time.time() - t0,
+            'total': time.perf_counter() - t0,
             'data_align': ms(0, 1),
             'discretize': ms(1, 2),
             'kernel_select': ms(2, 3),
@@ -1960,7 +1966,7 @@ class TransferEntropyEngine:
                  the last attempt (``available``), in the same wording, and
                  holds no other error as its context.
         """
-        t0 = time.time()
+        t0 = time.perf_counter()
         # A new computation replaces the last result; a result the caller
         # still holds keeps its own copies.
         self._last_result = None
@@ -3073,9 +3079,7 @@ class TransferEntropyEngine:
 
         self._result_matrix = result_matrix  # [i,j] = TE(i→j), C order as on the native backend
 
-        elapsed = time.time() - t0
-        vprint(f"[TENEX] done -- {elapsed:.2f}s  "
-              f"({n_pairs_total / elapsed:,.0f} pairs/s)")
+        _report_throughput(n_pairs_total, t0)
         return self._result_matrix
 
     @staticmethod
@@ -4144,7 +4148,7 @@ class TransferEntropyEngine:
             'timings': ({'binning': binning_seconds, 'te': te_seconds} if profile else None),
             **_series_info(segments, T),
         }
-        vprint(f"[TENEX] native (CPU): bin_max_alg={bin_max_alg}, bin_max={bin_max}, {time.time() - t0:.2f} s")
+        vprint(f"[TENEX] native (CPU): bin_max_alg={bin_max_alg}, bin_max={bin_max}, {time.perf_counter() - t0:.2f} s")
         return self._wrap_result()
 
     def _compute_native(
@@ -4273,7 +4277,7 @@ class TransferEntropyEngine:
         }
         vprint(
             f"[TENEX] native: bin_max_alg={native.bin_max_alg}, bin_max={b_max}, "
-            f"{time.time() - t0:.2f} s"
+            f"{time.perf_counter() - t0:.2f} s"
         )
         result = self._wrap_result()
         if device_resident:
@@ -4351,8 +4355,7 @@ class TransferEntropyEngine:
 
         # [i,j] = TE(i→j), C order as on the native backend (transposed in its own memory when the host is short)
         self._result_matrix = _transposed(te_matrix)
-        elapsed = time.time() - t0
-        vprint(f"[TENEX] done -- {elapsed:.3f}s  ({n_pairs / elapsed:,.0f} pairs/s)")
+        _report_throughput(n_pairs, t0, decimals=3)
         return self._torch_result()
 
     # ── Private: pair-based result assembly ───────────────────────────────────
@@ -4377,8 +4380,7 @@ class TransferEntropyEngine:
         self._result_matrix = matrix  # [i,j] = TE(i→j), C order as on the native backend
         n_pairs = self._pair_count(n_vars)
 
-        elapsed = time.time() - t0
-        vprint(f"[TENEX] done -- {elapsed:.2f}s  ({n_pairs / elapsed:,.0f} pairs/s)")
+        _report_throughput(n_pairs, t0)
         return self._torch_result()
 
     def _assemble_result_pairfree(self, entropies, n_vars, t0):
@@ -4401,8 +4403,7 @@ class TransferEntropyEngine:
         # [i,j] = TE(i→j), C order as on the native backend (transposed in its own memory when the host is short)
         self._result_matrix = _transposed(result_matrix)
 
-        elapsed = time.time() - t0
-        vprint(f"[TENEX] done -- {elapsed:.2f}s  ({n_pairs / elapsed:,.0f} pairs/s)")
+        _report_throughput(n_pairs, t0)
         return self._torch_result()
 
     def _resolve_gaussian_inputs(self, conditions, segments, segment_ids) -> dict:
@@ -4546,7 +4547,7 @@ class TransferEntropyEngine:
                 path_choice['sparse'] = {**every, **sparse}
         timings = None
         if profile:
-            timings = {'total_s': time.time() - t0}
+            timings = {'total_s': time.perf_counter() - t0}
             if 'stages' in out:
                 timings['stages'] = out['stages']
             if path_choice is not None:

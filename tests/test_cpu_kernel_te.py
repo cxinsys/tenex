@@ -95,6 +95,19 @@ def test_invalid_native_inputs_fail(invalid):
         _load_module().compute(x, pairs, sizes, tau)
 
 
+def test_throughput_omits_rate_when_the_clock_has_not_advanced(monkeypatch):
+    from types import SimpleNamespace
+    from tenex import transferentropy
+
+    messages = []
+    monkeypatch.setattr(transferentropy, "time", SimpleNamespace(perf_counter=lambda: 1.0))
+    monkeypatch.setattr(transferentropy, "vprint", messages.append)
+    transferentropy._report_throughput(12, 1.0)
+    assert len(messages) == 1 and "pairs/s" not in messages[0]
+    transferentropy._report_throughput(12, 0.5)
+    assert "24 pairs/s" in messages[1]
+
+
 def test_engine_cpu_selects_cpp_and_preserves_source_filter():
     data = np.random.default_rng(31).normal(size=(8, 141)).astype(np.float32)
     names = np.array([f'g{i}' for i in range(len(data))])

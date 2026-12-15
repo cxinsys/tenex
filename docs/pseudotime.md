@@ -714,12 +714,12 @@ usually meet this rule; cluster and partition labels carried over from a
 larger data set to a subset of its cells can leave partitions of very few
 cells.
 
-Like the Monocle 3 reference, the exact path takes `exp`, `log` and `log10` from
-the C math library of the host (the SimplePPT soft assignment and objective, the
-cell densities and center count of the initialization, the normal deviates and
-the normal tails of the partition statistics), and the approximate SimplePPT
-core takes `exp` from ATen, so results can differ in the last bits between
-hosts whose math libraries round these functions differently.
+The exact SimplePPT path uses the reference `exp` and `log` implementations
+in TENEX for soft assignments and the objective. This fixes the rounding
+order across host math libraries. Initialization and partition statistics
+still use host math functions for cell densities, center counts, normal
+deviates and normal tails. The approximate SimplePPT core uses ATen for
+`exp`. These steps can differ in the last bits between hosts.
 
 Each SimplePPT iteration inverts twice the Laplacian of the principal tree plus
 a diagonal. Its LU factors keep a few non-zeros per row, so from 256 principal

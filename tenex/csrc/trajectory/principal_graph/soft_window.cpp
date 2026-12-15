@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "../elementary/elementary.h"
 #include "../common/parallel_ranges.h"
 #include "../../test_hooks.h"
 
@@ -419,7 +420,7 @@ SoftAssignment::Result SoftAssignment::run(const double* C, const double* norm_c
         // Phi = exp(exponent); row sums in increasing column order.
         Ext80 acc = ext80_zero();
         for (int64_t i = 0; i < kept; ++i) {
-            const double phi = std::exp(w.exponent[static_cast<size_t>(i)]);
+            const double phi = elem::exp_ref(w.exponent[static_cast<size_t>(i)], true);
             acc = ext80_add_m(acc, phi);
             cols[i] = w.kept[static_cast<size_t>(i)];
             ps[i] = phi;
@@ -438,7 +439,7 @@ SoftAssignment::Result SoftAssignment::run(const double* C, const double* norm_c
         }
         if (!p_fin) w.p_ok = false;
         w.used += static_cast<size_t>(kept);
-        const double l = std::log(total);
+        const double l = elem::log_ref(total, true);
         const double s = lowest / sigma;
         log_terms[n] = l - s;
     };

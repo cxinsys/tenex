@@ -139,6 +139,10 @@ def native_ext_modules(cpu_only=False):
                    "-DTENEX_WITH_CUDA", "-DTNX_TRAJ_WITH_CUDA"]
         pt_link = list(strip_debug)
         if sys.platform.startswith("linux"):
+            if X86_64:
+                # Eigen must use SSE2 for spectral initialization even on x86-64-v3 toolchains.
+                # Individual SIMD kernels enable wider instructions through target attributes.
+                pt_cxx.append("-march=x86-64")
             pt_cxx.append("-fopenmp")
             pt_link.append("-fopenmp")
     pt_libraries = ["cublas", "cusolver", "cusparse"]

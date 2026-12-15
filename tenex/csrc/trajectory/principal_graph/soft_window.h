@@ -4,7 +4,7 @@
 // A cell n gets the weight exp(-(v(n, k) - min_k v(n, k)) / sigma) on point k, with
 // v(n, k) = (|x_n|^2 + |c_k|^2) - 2 x_n^T c_k as the full passes form it. When the
 // exponent is below -746 the weight is the +0 that exp returns (simpleppt.cpp checks
-// the system exp once). Here the points are binned on a grid over their first two
+// the reference exp once). Here the points are binned on a grid over their first two
 // coordinates, and v is formed only for the points of the bins that a certified bound
 // does not rule out: a point is left out only if v(n, k) - min_k v(n, k) is provably
 // above 746 sigma (1 + 2^-41), so that its weight is exactly +0 and it is not the
@@ -79,7 +79,7 @@ struct Inputs {
 class SoftAssignment {
 public:
     // Whether the window applies to this SimplePPT call (exp_zero: the check of the
-    // system exp in simpleppt.cpp).
+    // reference exp in simpleppt.cpp).
     static bool applies(const Inputs& in, bool exp_zero);
     explicit SoftAssignment(const Inputs& in);
 
