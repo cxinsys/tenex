@@ -431,7 +431,7 @@ __global__ void nearest_two_kernel(const double* __restrict__ x, int64_t m, cons
     const int64_t i = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     const double p0 = i < m ? x[2 * i] : 0.0, p1 = i < m ? x[2 * i + 1] : 0.0;
     double dn = CUDART_INF, dx = CUDART_INF;
-    int64_t near = -1, next = -1;
+    int64_t nearest = -1, next = -1;
     for (int64_t l0 = 0; l0 < k; l0 += kThreads) {
         __syncthreads();
         if (l0 + threadIdx.x < k) {
@@ -444,11 +444,11 @@ __global__ void nearest_two_kernel(const double* __restrict__ x, int64_t m, cons
         for (int64_t l = l0; l < l1; ++l) {
             const double dl = kmeans_distance(p0, p1, staged[2 * (l - l0)], staged[2 * (l - l0) + 1]);
             // increasing l: a later center takes a place only with a strictly smaller distance
-            if (near < 0 || dl < dn) {
+            if (nearest < 0 || dl < dn) {
                 dx = dn;
-                next = near;
+                next = nearest;
                 dn = dl;
-                near = l;
+                nearest = l;
             } else if (next < 0 || dl < dx) {
                 dx = dl;
                 next = l;
@@ -456,7 +456,7 @@ __global__ void nearest_two_kernel(const double* __restrict__ x, int64_t m, cons
         }
     }
     if (i >= m) return;
-    own[i] = near;
+    own[i] = nearest;
     second[i] = next;
 }
 
