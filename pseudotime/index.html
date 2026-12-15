@@ -2183,12 +2183,12 @@ same errors. Labels that <code>cluster_cells</code> computes on the analyzed cel
 usually meet this rule; cluster and partition labels carried over from a
 larger data set to a subset of its cells can leave partitions of very few
 cells.</p>
-<p>Like the Monocle 3 reference, the exact path takes <code>exp</code>, <code>log</code> and <code>log10</code> from
-the C math library of the host (the SimplePPT soft assignment and objective, the
-cell densities and center count of the initialization, the normal deviates and
-the normal tails of the partition statistics), and the approximate SimplePPT
-core takes <code>exp</code> from ATen, so results can differ in the last bits between
-hosts whose math libraries round these functions differently.</p>
+<p>The exact SimplePPT path uses the reference <code>exp</code> and <code>log</code> implementations
+in TENEX for soft assignments and the objective. This fixes the rounding
+order across host math libraries. Initialization and partition statistics
+still use host math functions for cell densities, center counts, normal
+deviates and normal tails. The approximate SimplePPT core uses ATen for
+<code>exp</code>. These steps can differ in the last bits between hosts.</p>
 <p>Each SimplePPT iteration inverts twice the Laplacian of the principal tree plus
 a diagonal. Its LU factors keep a few non-zeros per row, so from 256 principal
 points on the solve forms only the products whose factors are both non-zero,
