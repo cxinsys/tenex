@@ -359,8 +359,14 @@ jobs:
           fi
       - name: Build CPU AOT wheel for the runner architecture
         run: |
+          # ARCHFLAGS controls clang, but sysconfig can still label the wheel universal2.
+          arch=$(uname -m)
+          export _PYTHON_HOST_PLATFORM="macosx-$MACOSX_DEPLOYMENT_TARGET-$arch"
           python setup.py build -j 2 bdist_wheel --skip-build
-          test -f dist/*_"$(uname -m)".whl
+          test -f dist/*_"$arch".whl
+          for module in build/*/lib.*/tenex/_ext/*.so; do
+            test "$(lipo -archs "$module")" = "$arch"
+          done
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
       - name: Install the wheel outside the source import path
