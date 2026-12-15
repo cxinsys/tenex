@@ -101,12 +101,14 @@ int main(int argc, char** argv) {
         run("clusters", static_cast<int64_t>(x.size() / 2), nearest_graph(x, 25), 7);
     }
     {
-        // vertices with 60 neighbors each in a random graph: more neighboring communities than the list holds
-        const int32_t n = 1500;
+        // Exercise more neighboring communities than the short list holds.
+        // Map engine output to the reference graph's vertex IDs explicitly.
+        // std::uniform_int_distribution uses different mappings in libc++ and libstdc++.
+        constexpr int32_t n = 1500;
+        constexpr uint64_t bucket = std::mt19937_64::max() / n + 1;
         Edges edges;
-        std::uniform_int_distribution<int32_t> vertex(1, n);
         for (int32_t i = 1; i <= n; ++i)
-            for (int r = 0; r < 30; ++r) edges.emplace_back(i, vertex(rng));
+            for (int r = 0; r < 30; ++r) edges.emplace_back(i, 1 + static_cast<int32_t>(rng() / bucket));
         run("dense random", n, edges, 7);
     }
     {
