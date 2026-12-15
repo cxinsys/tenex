@@ -12,7 +12,7 @@ on:
       scope:
         description: "Build and test only. Publication requires a new version tag push."
         type: choice
-        options: [linux-cpu, full]
+        options: [linux-cpu, desktop-cpu, full]
         default: linux-cpu
 
 permissions:
@@ -275,6 +275,7 @@ jobs:
   # CPU pseudotime uses native code and cannot be a py3-none-any wheel.
   cpu-native:
     needs: version
+    if: inputs.scope != 'desktop-cpu'
     name: Linux CPU AOT py${{ matrix.python }}
     runs-on: ubuntu-latest
     container:
@@ -321,7 +322,7 @@ jobs:
   # Native CPU wheels include C++ TE and pseudotime, not a pure-Python substitute.
   cpu-native-desktop:
     needs: version
-    if: github.event_name == 'push' || inputs.scope == 'full'
+    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu'
     name: CPU ${{ matrix.target.tag }} py${{ matrix.python }}
     runs-on: ${{ matrix.target.os }}
     strategy:
@@ -330,7 +331,8 @@ jobs:
         python: ["3.10", "3.11", "3.12"]
         target:
           - {os: macos-26, tag: macos-arm64, torch: "2.12.1"}
-          - {os: macos-26-intel, tag: macos-x86_64, torch: "2.2.2"}
+          # PyTorch 2.2 headers require the older libc++ shipped with Xcode 16.
+          - {os: macos-15-intel, tag: macos-x86_64, torch: "2.2.2"}
         include:
           - python: "3.13"
             target: {os: macos-26, tag: macos-arm64, torch: "2.12.1"}
@@ -367,10 +369,11 @@ jobs:
           python -m pip install --force-reinstall --no-deps dist/*.whl
           # Child processes add the test root to PYTHONPATH. Keep Python sources
           # out of that root while retaining the fixtures and native test inputs.
-          mkdir -p "$RUNNER_TEMP/wheel-tests"
-          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$RUNNER_TEMP/wheel-tests"
-          TEST_ROOT="$RUNNER_TEMP/wheel-tests/tests"
-          cd "$RUNNER_TEMP/wheel-tests"
+          test_dir="$RUNNER_TEMP/wheel-tests"
+          mkdir -p "$test_dir"
+          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
+          cd "$test_dir"
+          TEST_ROOT=tests
           python -c "import tenex; print(tenex.__file__)"
           python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
       - name: Verify distribution version
@@ -386,7 +389,7 @@ jobs:
   # and tests its wheel uploads it, and the publishing jobs include the wheels that are there.
   cpu-native-windows:
     needs: version
-    if: github.event_name == 'push' || inputs.scope == 'full'
+    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu'
     name: CPU windows-x86_64 py${{ matrix.python }}
     runs-on: windows-latest
     strategy:
@@ -428,10 +431,12 @@ jobs:
           python -m pip install --force-reinstall --no-deps dist/*.whl
           # Child processes add the test root to PYTHONPATH. Keep Python sources
           # out of that root while retaining the fixtures and native test inputs.
-          mkdir -p "$RUNNER_TEMP/wheel-tests"
-          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$RUNNER_TEMP/wheel-tests"
-          TEST_ROOT="$RUNNER_TEMP/wheel-tests/tests"
-          cd "$RUNNER_TEMP/wheel-tests"
+          # Git Bash tar needs a POSIX path for its working directory.
+          test_dir="$(cygpath -u "$RUNNER_TEMP")/wheel-tests"
+          mkdir -p "$test_dir"
+          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
+          cd "$test_dir"
+          TEST_ROOT=tests
           python -c "import tenex; print(tenex.__file__)"
           python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
       - name: Verify distribution version
@@ -487,6 +492,7 @@ jobs:
   # ── Source distribution (for PyPI and source installs) ────────────────────
   sdist:
     needs: version
+    if: inputs.scope != 'desktop-cpu'
     name: source distribution
     runs-on: ubuntu-latest
     steps:
