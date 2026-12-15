@@ -1387,7 +1387,7 @@ std::vector<double> to_vec(const torch::Tensor& t) {
 
 }  // namespace
 
-// scipy.stats.pearsonr(x, y).statistic (SciPy 1.13 to 1.16, NumPy backend)
+// Pearson correlation with scaled norms and a BLAS dot product of the normalized vectors.
 double pearsonr_scipy(const torch::Tensor& x, const torch::Tensor& y, int64_t kernel, int64_t n_threads,
                       bool quick_divide) {
     const std::vector<double> a = to_vec(x), b = to_vec(y);

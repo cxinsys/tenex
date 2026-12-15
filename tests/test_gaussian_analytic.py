@@ -144,16 +144,17 @@ def test_fft_is_that_of_numpy():
 
 
 def test_tail_is_the_f_distribution():
-    """The two-sided t tail (m = 1) and the F tail (m = 2 .. 4) against SciPy for df from 1 to 2e6 on these points
-    (SciPy itself can err by up to 5.5e-7: test_tail_is_within_1e_10_of_60_digit_values takes 60-digit values)."""
-    from scipy import stats
+    """Check the F survival function for m = 1 through 4 and df from 1 to 2e6."""
+    from scipy.special import betaincc
     module = gaussian_te._module(False)
     rng = np.random.default_rng(1)
     for m in (1, 2, 3, 4):
         df = np.exp(rng.uniform(0.0, np.log(2e6), 2000))
         Q = np.exp(rng.uniform(np.log(1e-6), np.log(4000.0), 2000))
         p, it = (v.numpy() for v in module.bartlett_tail(torch.from_numpy(Q), torch.from_numpy(df), m))
-        ref = stats.f.sf(Q / m, m, df)
+        # Evaluate P(F(m, df) > Q/m) directly. Older scipy.stats.f.sf loses
+        # precision for small Q and large df when computing the complement.
+        ref = betaincc(m / 2, df / 2, Q / (df + Q))
         ok = ref > 1e-40                                          # p-values are at least 2^-149
         assert np.max(np.abs(p[ok] - ref[ok]) / ref[ok]) < 1e-9, m
         assert it.max() < 200

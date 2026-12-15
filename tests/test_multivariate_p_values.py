@@ -190,7 +190,11 @@ def test_near_duplicate_sources_follow_the_pivot_rule_of_the_scores():
                 r, expected = _reference(counts, sources)
                 got = _p_values(counts, sources, r)
             else:
-                r, _ = _reference(counts, [0] + sources[2:])
+                # As a target, gene 1 would have its identical copy as a predictor
+                # alongside its own history. Fit the unique genes and restore both
+                # axes before testing TENEX on the original, singular design.
+                r, _ = _reference(np.delete(counts, 1, axis=2), list(range(n_tf - 1)))
+                r = np.insert(r, 1, r[:, 0], axis=1)
                 r = np.insert(r, 1, 0.0, axis=0)
                 got = _p_values(counts, sources, r)
         finally:
