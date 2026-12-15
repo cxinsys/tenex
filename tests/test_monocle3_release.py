@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -585,10 +586,12 @@ def _native_test(tmp_path, name, sources, variants, arguments):
     files = [root / "tests" / "native" / f"{name}.cpp", *(csrc / source for source in sources)]
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
     flags = ["-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
+    if sys.platform.startswith("linux"):
+        flags.append("-fopenmp")
     outputs = []
     for number, extra in enumerate(variants):
         target = tmp_path / f"{name}_{number}"
-        build = subprocess.run([compiler, *flags, *extra, "-fopenmp", "-I", str(csrc), *map(str, files),
+        build = subprocess.run([compiler, *flags, *extra, "-I", str(csrc), *map(str, files),
                                 "-o", str(target)], env=env, capture_output=True, text=True, timeout=900)
         assert build.returncode == 0, build.stderr
         run = subprocess.run([str(target), *arguments], capture_output=True, text=True, timeout=900, env=env)
@@ -660,12 +663,10 @@ def test_annoy_self_search_matches_get_nns_by_vector(tmp_path):
     target = tmp_path / "annoy_query_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
     flags = ["-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
-    build = subprocess.run([compiler, *flags, "-fopenmp", "-I", str(csrc), *map(str, sources),
+    if sys.platform.startswith("linux"):
+        flags.append("-fopenmp")
+    build = subprocess.run([compiler, *flags, "-I", str(csrc), *map(str, sources),
                             "-o", str(target)], env=env, capture_output=True, text=True, timeout=900)
-    if build.returncode != 0:
-        # Without OpenMP the queries run on one thread; they are still checked.
-        build = subprocess.run([compiler, *flags, "-I", str(csrc), *map(str, sources), "-o", str(target)],
-                               env=env, capture_output=True, text=True, timeout=900)
     assert build.returncode == 0, build.stderr
     run = subprocess.run([str(target), "20261113"], capture_output=True, text=True, timeout=900,
                          env=dict(env, OMP_NUM_THREADS="4"))
