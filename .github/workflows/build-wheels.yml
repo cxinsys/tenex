@@ -92,6 +92,8 @@ jobs:
         shell: bash
     env:
       MAX_JOBS: "2"
+      PIP_NO_CACHE_DIR: "1"
+      CXXFLAGS: "-g0"
     steps:
       - uses: actions/checkout@v4
 
@@ -122,7 +124,8 @@ jobs:
           TORCH_SHORT=$(echo "${{ matrix.torch }}" | cut -d. -f1-2 | tr -d '.')
           BASE_VERSION='${{ needs.version.outputs.version }}'
           export TENEX_VERSION="${BASE_VERSION}+pt${TORCH_SHORT}${{ matrix.cuda_tag }}"
-          "$PY" setup.py bdist_wheel
+          # MAX_JOBS limits each Ninja invocation. Also limit simultaneous extensions.
+          "$PY" setup.py build -j 1 bdist_wheel --skip-build
 
       - name: Verify CUDA cubins in every extension
         run: |
@@ -216,22 +219,21 @@ jobs:
         # on PATH, which breaks the link step. pwsh keeps the MSVC toolchain first.
         # ninja: each extension compiles through its own ninja file (the compile path without
         # ninja patches the compiler object that the parallel extension builds share).
-        # build_ext -j 2 with MAX_JOBS 2 keeps four compilers within the memory of the runner;
+        # build -j 2 with MAX_JOBS 2 keeps four compilers within the memory of the runner.
         # bdist_wheel then packs the built extensions.
         shell: pwsh
         env:
           TORCH_CUDA_ARCH_LIST: ${{ matrix.arch }}
           # torch's cpp_extension needs this when msvc-dev-cmd pre-activates VC.
           DISTUTILS_USE_SDK: "1"
+          CL: "/Zc:preprocessor"
           MAX_JOBS: "2"
         run: |
           $short = ("${{ matrix.torch }}".Split('.')[0..1]) -join ''
           # Brace the variable so "$short" is not read as "$short<cuda_tag>".
           $baseVersion = "${{ needs.version.outputs.version }}"
           $env:TENEX_VERSION = "${baseVersion}+pt${short}${{ matrix.cuda_tag }}"
-          python setup.py build_ext -j 2
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python setup.py bdist_wheel
+          python setup.py build -j 2 bdist_wheel --skip-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify CUDA cubins in every extension
@@ -327,15 +329,17 @@ jobs:
       matrix:
         python: ["3.10", "3.11", "3.12"]
         target:
-          - {os: macos-15, tag: macos-arm64, torch: "2.12.1"}
-          - {os: macos-15-intel, tag: macos-x86_64, torch: "2.2.2"}
+          - {os: macos-26, tag: macos-arm64, torch: "2.12.1"}
+          - {os: macos-26-intel, tag: macos-x86_64, torch: "2.2.2"}
         include:
           - python: "3.13"
-            target: {os: macos-15, tag: macos-arm64, torch: "2.12.1"}
+            target: {os: macos-26, tag: macos-arm64, torch: "2.12.1"}
     env:
       TENEX_CPU_ONLY: "1"
       MAX_JOBS: "2"
       MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Framework Python defaults to universal2, but PyTorch supplies single-architecture libraries.
+      ARCHFLAGS: ${{ matrix.target.tag == 'macos-arm64' && '-arch arm64' || '-arch x86_64' }}
     defaults:
       run:
         shell: bash
@@ -351,16 +355,22 @@ jobs:
           if [ "${{ matrix.target.tag }}" = "macos-x86_64" ]; then
             python -m pip install "numpy<2"
           fi
-      - name: Build CPU AOT wheel without CUDA
-        run: python setup.py bdist_wheel
+      - name: Build CPU AOT wheel for the runner architecture
+        run: |
+          python setup.py build -j 2 bdist_wheel --skip-build
+          test -f dist/*_"$(uname -m)".whl
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
       - name: Install the wheel outside the source import path
         run: |
           python -m pip install dist/*.whl
           python -m pip install --force-reinstall --no-deps dist/*.whl
-          TEST_ROOT="$PWD/tests"
-          cd "$RUNNER_TEMP"
+          # Child processes add the test root to PYTHONPATH. Keep Python sources
+          # out of that root while retaining the fixtures and native test inputs.
+          mkdir -p "$RUNNER_TEMP/wheel-tests"
+          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$RUNNER_TEMP/wheel-tests"
+          TEST_ROOT="$RUNNER_TEMP/wheel-tests/tests"
+          cd "$RUNNER_TEMP/wheel-tests"
           python -c "import tenex; print(tenex.__file__)"
           python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
       - name: Verify distribution version
@@ -416,8 +426,12 @@ jobs:
         run: |
           python -m pip install dist/*.whl
           python -m pip install --force-reinstall --no-deps dist/*.whl
-          TEST_ROOT="$PWD/tests"
-          cd "$RUNNER_TEMP"
+          # Child processes add the test root to PYTHONPATH. Keep Python sources
+          # out of that root while retaining the fixtures and native test inputs.
+          mkdir -p "$RUNNER_TEMP/wheel-tests"
+          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$RUNNER_TEMP/wheel-tests"
+          TEST_ROOT="$RUNNER_TEMP/wheel-tests/tests"
+          cd "$RUNNER_TEMP/wheel-tests"
           python -c "import tenex; print(tenex.__file__)"
           python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
       - name: Verify distribution version
