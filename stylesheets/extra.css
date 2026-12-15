@@ -81,7 +81,7 @@
   background-color: var(--tenex-green-soft);
 }
 
-/* ---- Navigation: brand-coloured active / hover items ---------------------- */
+/* ---- Navigation: brand-colored active / hover items ---------------------- */
 .md-nav__link--active,
 .md-nav__link:hover,
 .md-nav__link:focus {

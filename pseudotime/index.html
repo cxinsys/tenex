@@ -1,0 +1,2511 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="GPU-accelerated transfer entropy for gene regulatory network inference from scRNA-seq data">
+      
+      
+      
+        <link rel="canonical" href="https://cxinsys.github.io/tenex/pseudotime/">
+      
+      
+        <link rel="prev" href="../kernels/">
+      
+      
+        <link rel="next" href="../agents/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Pseudotime - TENEX</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#pseudotime" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="TENEX" class="md-header__button md-logo" aria-label="TENEX" data-md-component="logo">
+      
+  <img src="../assets/tenex_logo_darkmode.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            TENEX
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Pseudotime
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/cxinsys/tenex" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    cxinsys/tenex
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href=".." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../installation/" class="md-tabs__link">
+          
+  
+  
+  Get Started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../compute/" class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../agents/" class="md-tabs__link">
+          
+  
+  
+  AI Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../api/" class="md-tabs__link">
+          
+  
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="TENEX" class="md-nav__button md-logo" aria-label="TENEX" data-md-component="logo">
+      
+  <img src="../assets/tenex_logo_darkmode.png" alt="logo">
+
+    </a>
+    TENEX
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/cxinsys/tenex" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    cxinsys/tenex
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get Started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get Started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compute/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Computing Transfer Entropy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../inference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Inferring Gene Networks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running a Pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../kernels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Kernels and Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#python-api-and-end-to-end-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python API and end-to-end use
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python API and end-to-end use">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-entry-point-for-every-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One entry point for every method
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#anndata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AnnData
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lineages-and-cell-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lineages and cell order
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#from-pseudotime-to-a-gene-regulatory-network-on-one-gpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From pseudotime to a gene regulatory network on one GPU
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#diffusion-pseudotime-dpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Diffusion pseudotime (DPT)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Diffusion pseudotime (DPT)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#native-eigensolver-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native eigensolver contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#explicit-reference-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit reference settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#exact-neighbors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact neighbors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#paga-dpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PAGA-DPT
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#slingshot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slingshot
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#monocle-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monocle 3
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Monocle 3">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-principal-components-the-umap-step-and-cluster_cells" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From principal components: the UMAP step and cluster_cells
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approximate-simpleppt-core" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approximate SimplePPT core
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#license-notices" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        License notices
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cpu-cuda-and-reference-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CPU, CUDA, and reference benchmark
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CPU, CUDA, and reference benchmark">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#speed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Speed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    AI Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#python-api-and-end-to-end-use" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Python API and end-to-end use
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Python API and end-to-end use">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#one-entry-point-for-every-method" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One entry point for every method
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#anndata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AnnData
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lineages-and-cell-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lineages and cell order
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#from-pseudotime-to-a-gene-regulatory-network-on-one-gpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From pseudotime to a gene regulatory network on one GPU
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#diffusion-pseudotime-dpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Diffusion pseudotime (DPT)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Diffusion pseudotime (DPT)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#native-eigensolver-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Native eigensolver contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#explicit-reference-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit reference settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#exact-neighbors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact neighbors
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#paga-dpt" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PAGA-DPT
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#slingshot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slingshot
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#monocle-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monocle 3
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Monocle 3">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#from-principal-components-the-umap-step-and-cluster_cells" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From principal components: the UMAP step and cluster_cells
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approximate-simpleppt-core" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approximate SimplePPT core
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#license-notices" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        License notices
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cpu-cuda-and-reference-benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CPU, CUDA, and reference benchmark
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CPU, CUDA, and reference benchmark">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#speed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Speed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="pseudotime">Pseudotime<a class="headerlink" href="#pseudotime" title="Permanent link">&para;</a></h1>
+<p>TENEX orders cells along a trajectory before it computes transfer entropy. The
+<code>tenex.pseudotime</code> module provides CPU and CUDA implementations of DPT,
+PAGA-DPT, Slingshot, and an approximate SimplePPT
+principal graph, and the exact Monocle 3 pipeline on the CPU. Final arrays
+are returned as PyTorch tensors or, with
+<code>output="cupy"</code>, as CuPy arrays that share the device memory.</p>
+<p>Reference compatibility and native execution are distinct guarantees. The
+default DPT eigensolver is a native C++ and CUDA replay of SciPy 1.18.1
+<code>eigsh</code>, which reproduces Scanpy 1.12.4 bit for bit for exact neighbors with
+one BLAS thread (see below). A native Lanczos solver is available as
+<code>eigensolver="lanczos"</code>. It agrees within floating-point
+tolerance but need not produce identical bits. Its cuBLAS and cuSOLVER calls
+make the bits depend on the GPU model (the RTX 2080 Ti and RTX 4090 differ from
+the RTX PRO 6000 on skin, CeNGEN 10,000 cells and zebrafish 1,000 cells), so it
+cannot be pinned. The default <code>eigensolver="native"</code> gives the same bits on
+every GPU model and on the CPU. <code>eigensolver="arpack"</code> names the eigsh call of
+the ARPACK path of Scanpy and runs the native replay of that call, so it gives
+the results of <code>"native"</code> without SciPy. Slingshot reproduces the smoothing
+spline of its reference natively on the CPU and on CUDA, and its lineage paths,
+pseudotime, and curve weights are all compared explicitly with Slingshot 2.20.0.</p>
+<p>The compiled extension <code>tenex._ext.pseudotime</code> carries ABI version 7. A
+missing, incompatible or outdated AOT extension raises an error. TENEX does
+not compile a replacement automatically or change the requested device.
+Rebuild and install the wheel after updating native sources. A development
+JIT build is a separate explicit choice made before the first call through the
+developer hook <code>pseudotime_jit</code> (<code>tenex._hooks.override(pseudotime_jit="1")</code>),
+and it requires a complete CUDA toolkit for CUDA calls.</p>
+<h2 id="python-api-and-end-to-end-use">Python API and end-to-end use<a class="headerlink" href="#python-api-and-end-to-end-use" title="Permanent link">&para;</a></h2>
+<p><code>tnx.pseudotime.run</code> calls any of the methods below with one signature and
+returns a <code>PseudotimeResult</code>. <code>tnx.trajectory_grn</code> passes such a result to the
+native TE pipeline on the same GPU, so the expression matrix, the pseudotime
+and the lineage weights never travel through the host. Both functions only
+convert containers, check arguments and package results. Every numerical
+step runs in the native call of the method or of the pipeline.</p>
+<h3 id="one-entry-point-for-every-method">One entry point for every method<a class="headerlink" href="#one-entry-point-for-every-method" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">result</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"dpt"</span><span class="p">,</span> <span class="n">pca</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">result</span><span class="o">.</span><span class="n">pseudotime</span>            <span class="c1"># (n_cells,) torch tensor on the GPU</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">order</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">order</span><span class="p">()</span>       <span class="c1"># cell indices in pseudotime order, on the GPU</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">sling</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"slingshot"</span><span class="p">,</span> <span class="n">pca</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">10</span><span class="p">],</span> <span class="n">clusters</span><span class="o">=</span><span class="n">labels</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>                           <span class="n">start_cluster</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">sling</span><span class="o">.</span><span class="n">lineages</span>               <span class="c1"># ("Lineage1", "Lineage2", ...)</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">mask</span> <span class="o">=</span> <span class="n">sling</span><span class="o">.</span><span class="n">lineage_mask</span><span class="p">(</span><span class="s2">"Lineage1"</span><span class="p">)</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th><code>method</code></th>
+<th>Function called</th>
+<th><code>pseudotime</code></th>
+<th><code>weights</code></th>
+<th><code>lineages</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"dpt"</code></td>
+<td><code>dpt</code></td>
+<td><code>(n_cells,)</code></td>
+<td><code>None</code></td>
+<td><code>("all",)</code></td>
+</tr>
+<tr>
+<td><code>"paga"</code></td>
+<td><code>paga</code></td>
+<td><code>(n_cells,)</code></td>
+<td><code>None</code></td>
+<td><code>("all",)</code></td>
+</tr>
+<tr>
+<td><code>"slingshot"</code></td>
+<td><code>slingshot</code> (structured result)</td>
+<td><code>(n_cells, n_lineages)</code>, <code>NaN</code> outside a lineage</td>
+<td>curve weights <code>(n_cells, n_lineages)</code></td>
+<td><code>"Lineage1"</code>, <code>"Lineage2"</code>, ...</td>
+</tr>
+<tr>
+<td><code>"monocle3"</code></td>
+<td><code>monocle3</code> (CPU &amp; CUDA)</td>
+<td><code>(n_cells,)</code></td>
+<td><code>None</code></td>
+<td><code>("all",)</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>root</code> is the root cell of DPT and PAGA and the root cells of Monocle 3.
+Slingshot takes <code>start_cluster</code> instead. <code>clusters</code> are the cluster labels of
+PAGA, Slingshot and Monocle 3. Monocle 3 without <code>clusters</code> runs
+<code>cluster_cells</code> first, and from principal components (more than two columns)
+its UMAP step before that. All other keyword arguments go to the method
+function unchanged, for example <code>n_neighbors</code> of DPT. <code>details</code> holds the
+further outputs of the method: the detail outputs of DPT, PAGA and Monocle 3
+when <code>return_details=True</code> is given, or the structured <code>SlingshotResult</code> and
+the cluster path of every lineage.</p>
+<p>The input can be a NumPy array, a PyTorch tensor on the CPU or a GPU, a CuPy
+array or any other DLPack producer, or an AnnData object. PyTorch tensors,
+NumPy arrays and DLPack producers are used without a copy, and the dtype is
+not changed. <code>device=None</code> (the default) runs on the device of the input, so
+NumPy arrays and AnnData objects with NumPy arrays run on the CPU. To run a
+NumPy input on the GPU, pass <code>device="auto"</code> or <code>device="cuda"</code>.
+<code>device="auto"</code> keeps a CUDA input on its GPU and moves a CPU input to the
+default CUDA GPU when one is available. Pass
+<code>device="cpu"</code> to force CPU execution. The method functions (<code>dpt</code>, <code>paga</code>,
+<code>slingshot</code>, <code>monocle3</code>, <code>monocle3_simpleppt_approximate</code>) and the steps of
+<code>tenex.pseudotime.steps</code> follow the same rule for <code>None</code> and <code>"auto"</code>, with
+their labels and other array inputs. The Monocle 3 functions (<code>monocle3</code>,
+<code>steps.umap_embedding</code>, <code>steps.cluster_cells</code>) default to <code>device="cpu"</code>, the
+exact path. A call on a GPU holds that GPU for the whole call (one TENEX call
+at a time on each GPU). <code>output="cupy"</code> needs a call on a CUDA device and
+raises <code>ValueError</code> on the CPU before any computation. An input on another GPU is rejected
+instead of being copied between GPUs. A method that does not support the
+requested device raises an error, and no other device is tried. Monocle 3 is
+exact on the CPU, and a CUDA device runs its CUDA path.</p>
+<p>The default paths of DPT, PAGA, Slingshot and <code>monocle3_simpleppt_approximate</code>
+give the same bits on the CPU and on a GPU. Two optional paths are the
+exceptions, and their results for a NumPy input therefore depend on the device
+that <code>device</code> selects.</p>
+<ul>
+<li><code>eigensolver="lanczos"</code> of DPT and PAGA: its bits can differ between the CPU
+  and a GPU and between GPU models.</li>
+<li><code>path="dense"</code> of <code>monocle3_simpleppt_approximate</code>: its bits can differ
+  between the CPU and a GPU and between GPU models.</li>
+</ul>
+<h3 id="anndata">AnnData<a class="headerlink" href="#anndata" title="Permanent link">&para;</a></h3>
+<p>For AnnData input, the representation is <code>adata.obsm[basis]</code> (default
+<code>"X_pca"</code>, and <code>"X_umap"</code> for Monocle 3 when the object has it; otherwise
+Monocle 3 starts from <code>"X_pca"</code> and runs its UMAP step first), the cluster labels come from
+<code>adata.obs[cluster_key]</code>, a root can be given by its <code>obs_names</code> entry, and
+the cell names of Monocle 3 default to <code>obs_names</code>. AnnData is
+imported only when such an object is passed.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">result</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"paga"</span><span class="p">,</span> <span class="n">adata</span><span class="p">,</span> <span class="n">cluster_key</span><span class="o">=</span><span class="s2">"leiden"</span><span class="p">,</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>                            <span class="n">root</span><span class="o">=</span><span class="s2">"AAACCTGAGCGTTCCG-1"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">result</span><span class="o">.</span><span class="n">write_to_anndata</span><span class="p">(</span><span class="n">adata</span><span class="p">)</span>                   <span class="c1"># adata.obs["tenex_pseudotime"]</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">sling</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"slingshot"</span><span class="p">,</span> <span class="n">adata</span><span class="p">,</span> <span class="n">cluster_key</span><span class="o">=</span><span class="s2">"leiden"</span><span class="p">,</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>                           <span class="n">start_cluster</span><span class="o">=</span><span class="s2">"3"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="n">sling</span><span class="o">.</span><span class="n">write_to_anndata</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="n">key_added</span><span class="o">=</span><span class="s2">"slingshot"</span><span class="p">)</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="c1"># adata.obs["slingshot_Lineage1"], adata.obs["slingshot_weight_Lineage1"], ...</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="c1"># adata.uns["slingshot"]: method, lineages, columns, device, membership rule</span>
+</code></pre></div>
+<h3 id="lineages-and-cell-order">Lineages and cell order<a class="headerlink" href="#lineages-and-cell-order" title="Permanent link">&para;</a></h3>
+<p><code>PseudotimeResult</code> is a frozen dataclass with the fields <code>method</code>,
+<code>pseudotime</code>, <code>weights</code>, <code>lineages</code>, <code>device</code> and <code>details</code>. A lineage is
+selected by its position or its name.</p>
+<ul>
+<li><code>lineage_mask(lineage)</code> returns the membership of every cell as a boolean
+  tensor on the device of the result.</li>
+<li><code>order(lineage)</code> returns the cell indices of the lineage in pseudotime
+  order (int64, on the device of the result).</li>
+<li><code>lineage_pseudotime(lineage)</code> returns the pseudotime vector of the lineage.</li>
+<li><code>to_numpy()</code> returns host copies of the pseudotime and the weights.</li>
+<li><code>write_to_anndata(adata, key_added="tenex_pseudotime")</code> writes <code>obs</code> columns and
+  <code>uns[key_added]</code>.</li>
+</ul>
+<p>Lineage membership is defined for each method.</p>
+<ul>
+<li>DPT, PAGA and Monocle 3 have one lineage that contains every cell. Cells
+  with an infinite pseudotime (cells that the root does not reach: another
+  connected component, or a Monocle 3 partition without a root cell) stay in
+  it and come last in the order.</li>
+<li>The cell order (<code>order</code> and <code>tenex.trajectory_grn</code>) follows the rule of
+  <code>tnx.load_scrna</code>: a cell of the lineage with a <code>NaN</code> pseudotime has no place
+  in it and raises <code>ValueError</code>, and cells with an infinite pseudotime come
+  last with a <code>UserWarning</code>, because a time series in that order puts them
+  after the last reachable cell. Pass the cells with a finite pseudotime
+  (<code>torch.isfinite(result.lineage_pseudotime())</code>) to leave them out.</li>
+<li>Slingshot: the cells whose curve weight for the lineage is greater than
+  zero. These are the cells with a finite lineage pseudotime.</li>
+</ul>
+<p>A result with several lineages needs an explicit lineage. A result can also
+be built from given values, for example
+<code>tnx.pseudotime.PseudotimeResult("custom", pseudotime, weights)</code>, where a
+cell belongs to a lineage when its weight is greater than zero.</p>
+<p>The order follows one rule everywhere. The pseudotime is first rounded to
+float32. The cells of the lineage are then sorted in ascending order with a
+stable sort. Cells with equal values keep their cell order, <code>-0</code> equals
+<code>+0</code>, and <code>NaN</code> values come last. This is the order that <code>tnx.load_scrna</code>
+produces for the same pseudotime and lineage, which is
+<code>numpy.argsort(kind="stable")</code> of the float32 pseudotime of the selected
+cells. The order is computed by the native pipeline extension on the device
+of the result.</p>
+<h3 id="from-pseudotime-to-a-gene-regulatory-network-on-one-gpu">From pseudotime to a gene regulatory network on one GPU<a class="headerlink" href="#from-pseudotime-to-a-gene-regulatory-network-on-one-gpu" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">expr</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">as_tensor</span><span class="p">(</span><span class="n">expression</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>      <span class="c1"># genes x cells, float32</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">sling</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"slingshot"</span><span class="p">,</span> <span class="n">pca</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">10</span><span class="p">],</span> <span class="n">clusters</span><span class="o">=</span><span class="n">labels</span><span class="p">,</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>                           <span class="n">start_cluster</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">res</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">trajectory_grn</span><span class="p">(</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="n">expr</span><span class="p">,</span> <span class="n">sling</span><span class="p">,</span> <span class="n">lineage</span><span class="o">=</span><span class="s2">"Lineage1"</span><span class="p">,</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">pipeline</span><span class="o">=</span><span class="n">pipe</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="p">)</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="c1"># Equivalent via Pipeline directly:</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">expr</span><span class="p">,</span> <span class="n">trajectory</span><span class="o">=</span><span class="n">sling</span><span class="p">,</span> <span class="n">lineage</span><span class="o">=</span><span class="s2">"Lineage1"</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="n">res</span><span class="o">.</span><span class="n">grn</span>                          <span class="c1"># device-native GRN (CUDA .pairs and .edge_scores)</span>
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="n">res</span><span class="o">.</span><span class="n">scores</span><span class="o">.</span><span class="n">matrix</span>                <span class="c1"># TE matrix (CUDA torch.Tensor, source x target)</span>
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="n">res</span><span class="o">.</span><span class="n">cell_order</span>                   <span class="c1"># cells in the order used for TE (CUDA int64)</span>
+</code></pre></div>
+<p>The trajectory can also be a method with its settings. The method then runs
+first on the same device.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">res</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">trajectory_grn</span><span class="p">(</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">expr</span><span class="p">,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="p">{</span><span class="s2">"method"</span><span class="p">:</span> <span class="s2">"dpt"</span><span class="p">,</span> <span class="s2">"data"</span><span class="p">:</span> <span class="n">pca_on_gpu</span><span class="p">,</span> <span class="s2">"root"</span><span class="p">:</span> <span class="mi">0</span><span class="p">},</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="p">)</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">res</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">trajectory_grn</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="p">(</span><span class="s2">"dpt"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"root"</span><span class="p">:</span> <span class="mi">0</span><span class="p">}),</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<p>With AnnData, the dense <code>adata.X</code> (cells by genes) is read through a
+transposed view without a copy, <code>var_names</code> are the gene names, and the
+method reads <code>adata.obsm</code>. Pass a <code>Pipeline</code> (supporting <code>HistogramTE</code>, <code>FDR</code>
+or <code>SurrogateTest</code>, and optional post-selection <code>NetworkDeconvolution</code>) via
+<code>pipeline=...</code>, or pass direct options (<code>binning</code>, <code>tau</code>, <code>alpha</code>, <code>dpi_trim</code>,
+<code>n_surrogates</code>). <code>HistogramTE</code> and <code>Pipeline</code> also accept a CUDA tensor or CuPy
+array whose cells are already ordered and read it in place with zero host copy.</p>
+<p>The native pipeline extension performs the whole step from the device
+inputs to the network.</p>
+<ol>
+<li>It selects the cells of the lineage and sorts them by the rule above.</li>
+<li>It gathers their expression columns on the device into the pipeline input.</li>
+<li>It checks the values (no <code>NaN</code> or infinite value, and positive values for
+   the log discretizer), as the Python layer does for a NumPy input.</li>
+<li>It runs discretization, TE, statistics, BH correction and DPI on the GPU.</li>
+</ol>
+<p>Before TE, the host reads only these values from the device.</p>
+<ul>
+<li>The numbers of cells of the lineage with a <code>NaN</code> and with an infinite
+  pseudotime, for the rule above, in one read of two integers.</li>
+<li>The number of selected cells and the result of the value check (four bytes
+  each).</li>
+<li>The gene metadata that the pipeline also reads with a NumPy input.</li>
+</ul>
+<p>The returned <code>TrajectoryResult</code>
+keeps <code>grn</code>, <code>cell_order</code>, and optional <code>scores</code> / surrogate statistics on the
+GPU; call <code>.to_numpy()</code> for explicit host export. The results are bit-identical
+to aligning on host with <code>tnx.io.load_scrna</code> and running the native pipeline.
+A missing extension, an unavailable device, or an unsupported option raises an
+error without falling back.</p>
+<h2 id="diffusion-pseudotime-dpt">Diffusion pseudotime (DPT)<a class="headerlink" href="#diffusion-pseudotime-dpt" title="Permanent link">&para;</a></h2>
+<p><code>tnx.pseudotime.dpt</code> reproduces the diffusion pseudotime of Scanpy
+(<code>sc.pp.neighbors</code>, <code>sc.tl.diffmap</code> and <code>sc.tl.dpt</code> with their defaults).
+It runs on the device of the input by default (<code>device=None</code>): on the CPU for
+a NumPy array. Pass <code>device="auto"</code> or <code>"cuda"</code> for the GPU.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">pca</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"pca.npy"</span><span class="p">)</span>                       <span class="c1"># (n_cells, n_components) float32</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">pt</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">dpt</span><span class="p">(</span><span class="n">pca</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>            <span class="c1"># native eigsh replay (default)</span>
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="n">pt_lanczos</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">dpt</span><span class="p">(</span><span class="n">pca</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">eigensolver</span><span class="o">=</span><span class="s2">"lanczos"</span><span class="p">)</span>
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="n">pt_ref</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">dpt</span><span class="p">(</span><span class="n">pca</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">eigensolver</span><span class="o">=</span><span class="s2">"arpack"</span><span class="p">)</span>  <span class="c1"># native replay of the eigsh call of Scanpy's ARPACK path</span>
+<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="n">order</span> <span class="o">=</span> <span class="n">pt</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">stable</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span>   <span class="c1"># cell order for TENEX</span>
+</code></pre></div>
+<p>The low-level building blocks are available under <code>tenex.pseudotime.ops</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Reference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ops.knn(data, k)</code></td>
+<td><code>NearestNeighbors(n_neighbors=k, algorithm="brute").kneighbors(data)</code> of scikit-learn</td>
+</tr>
+<tr>
+<td><code>ops.scanpy_neighbors(data, 15)</code></td>
+<td>the neighbors that <code>sc.pp.neighbors</code> passes to UMAP</td>
+</tr>
+<tr>
+<td><code>ops.smooth_knn_dist(dist, k)</code></td>
+<td><code>smooth_knn_dist</code> of umap-learn</td>
+</tr>
+<tr>
+<td><code>ops.umap_connectivities(idx, dist)</code></td>
+<td><code>fuzzy_simplicial_set</code> of umap-learn, as called by Scanpy</td>
+</tr>
+<tr>
+<td><code>ops.transitions_sym(conn)</code></td>
+<td><code>Neighbors.compute_transitions</code> of Scanpy</td>
+</tr>
+<tr>
+<td><code>ops.diffusion_map(transitions, 15)</code></td>
+<td><code>Neighbors.compute_eigen</code> of Scanpy: native replay of SciPy 1.18.1 <code>eigsh</code> by default, <code>solver="lanczos"</code> or <code>solver="arpack"</code> optional</td>
+</tr>
+<tr>
+<td><code>ops.dpt_from_diffmap(evals, evecs, root)</code></td>
+<td><code>sc.tl.dpt</code></td>
+</tr>
+<tr>
+<td><code>ops.umap_embedding(pcs)</code></td>
+<td><code>reduce_dimension(reduction_method = "UMAP")</code> of Monocle 3 1.4.27 with its defaults (see <a href="#from-principal-components-the-umap-step-and-cluster_cells">Monocle 3</a>)</td>
+</tr>
+<tr>
+<td><code>ops.cluster_cells(umap)</code></td>
+<td><code>cluster_cells()</code> of Monocle 3 1.4.27 with its defaults</td>
+</tr>
+</tbody>
+</table>
+<h3 id="native-eigensolver-contract">Native eigensolver contract<a class="headerlink" href="#native-eigensolver-contract" title="Permanent link">&para;</a></h3>
+<p>The default eigensolver replays <code>scipy.sparse.linalg.eigsh(T, k=n_comps,
+which="LM", v0=numpy.random.RandomState(random_state).standard_normal(n))</code>
+on the float64 copy of <code>transitions_sym</code> in its stored order. It follows the
+Arnaud implicitly restarted Lanczos code of SciPy 1.18.1 step by step and the
+operation order of the <code>libscipy_openblas</code> 0.3.31 SkylakeX kernels at one BLAS
+thread, including the x87 extended-precision <code>dnrm2</code>. The CPU version uses
+self-contained kernels and refuses to run when the host arithmetic differs
+from that contract. The CUDA version keeps every intermediate on the device.</p>
+<ul>
+<li>On the CPU the loops over the cells (the operator, the DGEMV 'T' blocks and
+  'N' rows of the reorthogonalization, the restart update) run on the ATen
+  intra-op threads (<code>torch.get_num_threads()</code>). The reorthogonalization and
+  restart loops use AVX2 kernels when the CPU has them
+  (the developer hook <code>dpt_cpu_isa</code> requests <code>scalar</code> or <code>avx2</code>, and an
+  unavailable request is an error). A vector lane holds one row, or one of the four DGEMV 'T' lanes of a
+  column, with the operations of the scalar code, so the eigenvectors are the
+  same for every thread count and instruction set.</li>
+<li><code>random_state</code> must be an integer in [0, 2**32 - 1]. <code>None</code> is treated as 0,
+  because Scanpy's global NumPy random state cannot be reproduced natively.</li>
+<li><code>subspace_dim</code> applies only to <code>eigensolver="lanczos"</code>.</li>
+<li>With several OpenBLAS threads, SciPy itself changes the eigenvector bits
+  above about 14,865 cells. Reference runs should pin <code>OPENBLAS_NUM_THREADS=1</code>.</li>
+<li>If the Krylov space becomes exactly invariant, SciPy restarts from an
+  unseeded random vector and is not reproducible. The native solver stops
+  with an error instead. Three cells always lead there in <code>dpt</code> and <code>paga</code>,
+  so with <code>eigensolver="native"</code> or <code>"arpack"</code> they need at least four cells
+  and raise <code>ValueError</code> for three before any computation
+  (<code>eigensolver="lanczos"</code> takes three).</li>
+</ul>
+<h3 id="explicit-reference-settings">Explicit reference settings<a class="headerlink" href="#explicit-reference-settings" title="Permanent link">&para;</a></h3>
+<p>Bit identity with Scanpy depends on how scikit-learn computed the neighbors on
+the reference machine. These settings are keyword arguments of <code>knn</code>, <code>dpt</code>,
+and <code>paga</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Accepted values</th>
+<th>Default when omitted</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ddot_kernel</code></td>
+<td><code>"skylakex"</code>, <code>"haswell"</code>, optionally with <code>"_scalar"</code> or <code>"_vectorized"</code></td>
+<td><code>"skylakex"</code></td>
+</tr>
+<tr>
+<td><code>n_threads</code></td>
+<td>positive integer</td>
+<td><code>1</code></td>
+</tr>
+<tr>
+<td><code>chunk_size</code></td>
+<td>positive integer</td>
+<td><code>256</code></td>
+</tr>
+<tr>
+<td><code>strategy</code></td>
+<td><code>"auto"</code>, <code>"parallel_on_X"</code>, <code>"parallel_on_Y"</code></td>
+<td><code>"auto"</code></td>
+</tr>
+<tr>
+<td><code>sort_variant</code></td>
+<td><code>0</code> (scikit-learn before 1.9), <code>1</code> (1.9 and later)</td>
+<td><code>1</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Invalid explicit settings raise <code>ValueError</code>, including <code>chunk_size=0</code>,
+  booleans and floats. Environment variables and installed reference packages
+  do not determine the native defaults.</li>
+<li>Native <code>dpt</code> and <code>paga</code> use a fixed numerical profile without importing
+  SciPy, scikit-learn, joblib, threadpoolctl or Numba to discover settings.
+  Supply explicit settings to reproduce another supported reference profile.</li>
+<li><code>dpt(return_details=True)</code> checks its keyword arguments and converts its
+  input as the call without details does. Undocumented arguments such as
+  <code>metric</code> raise <code>TypeError</code>, and NumPy arrays with negative strides are
+  rejected. With <code>eigensolver="native"</code> or <code>"lanczos"</code> the details come from
+  the same single native call as the pseudotime, which releases the GIL.</li>
+</ul>
+<p>Bitwise reference results also depend on details below the level of the
+algorithm. The native DPT and PAGA-DPT paths reproduce the following ones.</p>
+<ul>
+<li>The squared norms follow the summation order of the OpenBLAS <code>ddot</code> kernel
+  of the CPU (SkylakeX or Haswell), as scikit-learn computes them.</li>
+<li>When several neighbors are at the same distance, scikit-learn keeps the one
+  that its heaps and its OpenMP split of the cells keep. The module replays
+  these heaps for such cells. <code>n_threads</code> sets the OpenMP threads of the
+  scikit-learn run to reproduce. The native default is one thread and does
+  not inspect <code>OMP_NUM_THREADS</code> or the installed scikit-learn configuration.</li>
+<li><code>exp</code> and <code>expf</code> follow Arm Optimized Routines (the build for CPUs with
+  FMA), the algorithm of the C library (glibc 2.28 and later) that Numba
+  calls inside umap-learn.</li>
+<li><code>np.mean</code> inside umap-learn follows the one-thread reduction of Numba. It
+  only matters for cells whose neighbors are all at distance zero.</li>
+</ul>
+<h3 id="exact-neighbors">Exact neighbors<a class="headerlink" href="#exact-neighbors" title="Permanent link">&para;</a></h3>
+<p>Scanpy computes exact neighbors below 8,192 cells and switches to approximate
+neighbors (PyNNDescent) above that size. <code>tnx.pseudotime.dpt</code> always computes
+exact neighbors, so on large datasets it matches Scanpy run with
+<code>transformer="sklearn"</code>. The GPU proposes candidate neighbors in float32. A
+rigorous error bound then certifies that the exact distances of these
+candidates contain the true neighbors, and any cell that the bound cannot
+certify is scored against all cells.</p>
+<p>On the CPU, from 8,192 cells on, the cells are split by a k-d tree into
+leaves of at most 128 cells, each with the box of its coordinates. The cells
+of a leaf visit the tree nearest first and consider only the leaves that a
+rigorous lower bound (the distance to the box, with the error bound of the
+distance formula) does not rule out. Each pair of such a leaf first gets a
+float32 distance, and only the pairs that a rigorous error bound of this
+float32 distance does not rule out are scored with the distance formula of
+scikit-learn, as on the GPU. The bound covers the float32 rounding for any
+magnitude of the coordinates and any cancellation, and a pair whose float32
+distance overflows is always scored. The visit of a cell stops once the bound
+proves that no other cell can enter its neighbors, so the neighbors and the
+treatment of ties are those of a scan of all cells. Below 8,192 cells every
+cell is scored against all cells, in blocks of cells against blocks of
+cells. Both paths use vector kernels (AVX-512, AVX2 or scalar, chosen
+at run time; the developer hook <code>knn_isa</code> requests one of <code>scalar</code>, <code>avx2</code> or <code>avx512</code>,
+and an unavailable request is an error). In the scan each lane holds one pair and gets the operations of the
+distance formula of scikit-learn. The few pairs that scikit-learn's chunk layout accumulates
+in another order are scored with that order. Both run on the ATen
+intra-op threads, as the other CPU paths of TENEX do: <code>torch.get_num_threads()</code>,
+by default the number of physical cores, set with <code>torch.set_num_threads</code> or
+<code>OMP_NUM_THREADS</code>. The neighbors are the same for every thread count and
+instruction set. <code>n_threads</code> above describes the scikit-learn run to
+reproduce and does not set the threads TENEX uses.</p>
+<h2 id="paga-dpt">PAGA-DPT<a class="headerlink" href="#paga-dpt" title="Permanent link">&para;</a></h2>
+<p><code>tnx.pseudotime.paga</code> calculates the PAGA cluster connectivity matrix and
+maximum-connectivity spanning forest, then returns cell-level DPT. Cluster
+label coding, the exact neighbor graph, cluster edge counting, null-model
+scaling, the spanning forest, graph construction, the diffusion map, and DPT
+run in one native call with CPU and CUDA paths. Labels follow the category
+codes of <code>sc.tl.paga</code> (Categorical order, natural order of strings, sorted
+numbers). As in Scanpy, the first neighbor column of every row is removed, so
+a duplicated cell sorted before the cell itself stays as a self-loop edge.
+The <code>eigensolver</code> argument takes the same values as for DPT (<code>"native"</code>,
+<code>"lanczos"</code>, <code>"arpack"</code>). With the default native eigsh replay, the PAGA-DPT
+pseudotime equals <code>sc.tl.dpt</code> bit for bit under the contract above.</p>
+<p>Cluster labels are coded as <code>sc.tl.paga</code> codes them.</p>
+<ul>
+<li>A pandas <code>Categorical</code> keeps its category order and codes. The cluster
+  matrix has <code>max(code) + 1</code> rows, so an unused interior category keeps an
+  empty row and unused trailing categories are dropped.</li>
+<li>Strings are ordered as AnnData sanitizes them, in natural order (<code>"c2"</code>
+  before <code>"c10"</code>), and must be ASCII. Numbers and booleans are sorted.</li>
+<li>Missing labels, all-distinct string labels, and partitions without any
+  neighbor edge between two clusters raise <code>ValueError</code>, as Scanpy fails on
+  them.</li>
+<li>With <code>return_details=False</code> only the pseudotime leaves the native call. The
+  cluster graph is still built, so these failure conditions are checked in
+  both modes.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">pt</span><span class="p">,</span> <span class="n">details</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">paga</span><span class="p">(</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    <span class="n">pca</span><span class="p">,</span> <span class="n">clusters</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">return_details</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">cluster_graph</span> <span class="o">=</span> <span class="n">details</span><span class="p">[</span><span class="s2">"cluster_connectivities"</span><span class="p">]</span>
+</code></pre></div>
+<h2 id="slingshot">Slingshot<a class="headerlink" href="#slingshot" title="Permanent link">&para;</a></h2>
+<p><code>tnx.pseudotime.slingshot</code> returns one pseudotime column per lineage. Cells
+outside a lineage contain <code>NaN</code>. The native call includes covariance-scaled
+cluster distances, the cluster MST, root-to-leaf lineage construction,
+simultaneous principal-curve fitting, curve projection, and lineage weights.
+If the cluster argument is omitted, all cells form one cluster. Explicit
+<code>None</code> is invalid. Missing hard labels (<code>None</code>, <code>pandas.NA</code>, masked entries and
+the NA payload, a NaN whose low 32 bits are 1954) and numeric or character <code>-1</code>
+labels mark unclustered cells, which are projected onto curves but remain
+outside every inferred lineage. In a numeric label vector, a floating <code>NaN</code>
+label is a value, not a missing label: as in the reference, those cells form a
+cluster named <code>"NaN"</code>, and <code>slingshot</code> emits a <code>UserWarning</code> ("NaN cluster
+labels form a cluster named 'NaN', as in the reference; drop or relabel those
+cells to exclude them"). In a string label vector a <code>NaN</code> entry marks a missing
+label. Empty-string labels are rejected with a <code>ValueError</code> (the reference
+renames such a cluster by its position, which is not reproduced).</p>
+<p>Cluster identity and root or endpoint matching follow the default character
+conversion of the reference. For example, integer label <code>7</code> matches
+<code>start_cluster="7"</code>. Floating labels <code>0.3</code> and <code>0.1 + 0.2</code> identify one cluster
+after conversion. The reserved <code>"-1"</code> rule also applies after conversion.
+Numeric metadata uses a native formatter that writes at most 15
+significant digits and chooses fixed notation unless it is longer than
+scientific notation (decimal point <code>"."</code>). Integer <code>100000</code> and floating
+<code>100000.0</code> therefore have different character names, <code>"100000"</code> and <code>"1e+05"</code>.
+For very small and very large magnitudes the formatter scales the value by a
+binary80 power of ten, which TENEX rounds correctly. The powers that the
+reference uses on x86-64 Linux differ from these in the last bit for 55 decades
+between 1e-296 and 1.8e308 (none between 1e-22 and 1e57). For a value in one of
+those decades whose 16th and later significant digits read 5000 or 4999 to about
+four places (about 6 in a million random values of those decades, and no
+label-like value), the name can therefore differ from the reference in its last
+digits. Public result metadata retains the first original typed label of each
+cluster. This input-label handling is distinct from trajectory arithmetic.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">pt</span><span class="p">,</span> <span class="n">details</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">slingshot</span><span class="p">(</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>    <span class="n">embedding</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>    <span class="n">clusters</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>    <span class="n">start_cluster</span><span class="o">=</span><span class="s2">"progenitor"</span><span class="p">,</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="n">singular_policy</span><span class="o">=</span><span class="s2">"reference"</span><span class="p">,</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>    <span class="n">return_details</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="p">)</span>
+<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="n">weights</span> <span class="o">=</span> <span class="n">details</span><span class="p">[</span><span class="s2">"weights"</span><span class="p">]</span>
+<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="n">lineages</span> <span class="o">=</span> <span class="n">details</span><span class="p">[</span><span class="s2">"lineage_cluster_codes"</span><span class="p">]</span>
+<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="n">cluster_distances</span> <span class="o">=</span> <span class="n">details</span><span class="p">[</span><span class="s2">"cluster_distances"</span><span class="p">]</span>
+</code></pre></div>
+<p>The reference covariance policy uses the sample covariance of each observed
+cluster, the full or diagonal rule of Slingshot hard labels, and the LAPACK
+solve and reciprocal condition threshold of the reference. It applies the
+positive-distance floor before endpoint constraints. Partially coincident
+cluster centers therefore remain valid. A singular covariance raises an
+error. <code>singular_policy="regularized"</code> is a separate TENEX extension for
+datasets that require a ridge. For each cluster pair it regularizes the
+covariance sum S when the full rule is used and the clustered cells of the
+two clusters give fewer degrees of freedom than coordinates, or when S is rank
+deficient: an entry is not finite, or the largest absolute eigenvalue is at
+most <code>DBL_EPSILON</code>, or the smallest is at most 1e-12 times the largest. The
+eigenvalues come from a cyclic Jacobi iteration with a fixed sweep order
+(rows in order, at most 100 sweeps; a matrix on which it does not stop counts
+as rank deficient). A regularized pair solves
+S + 1e-8 max(max_i |S_ii|, <code>DBL_EPSILON</code>) I instead of S. Both kinds of pairs
+use the DGESV and DGEMM order of the reference solve, so a pair that is not
+regularized gets the distance of the reference policy, and on inputs where the
+reference succeeds without a ridge the results equal the reference. No condition
+threshold applies and no reciprocal condition number is reported for this
+policy. The regularized distances are the same on the CPU and on CUDA; the
+reference has no equivalent of them.</p>
+<p>On the CPU, centers and covariances use the reference row order and the
+binary80 accumulator (native x87 where available, integer emulation elsewhere).
+On CUDA, labels are stably segmented and
+each segment is scanned in the identical row order with a software binary80
+accumulator, which gives the bits of the x87 binary80 arithmetic of the
+reference. <code>return_details=True</code> reports the active accumulation and the
+reference contract, which is the same on both devices. Both devices compute the
+same reciprocal condition number of every covariance sum and raise an error when
+it is below <code>DBL_EPSILON</code>.</p>
+<p>The reference solve (<code>dgesv</code>, <code>dlange</code>, <code>dgecon</code> and <code>dgemm</code>) and the
+single-cluster SVD with at most 128 cells or at most 128 coordinates use a
+native reproduction of OpenBLAS 0.3.34 and LAPACK 3.12.0
+(<code>tenex/csrc/openblas_native</code>). The validated source-level fixtures match
+the reference bit for bit. Larger CPU SVDs use the pinned, verified DGESDD
+binary included in the TENEX wheel with one library thread. Numerical libraries
+are not discovered from NumPy, SciPy or system directories.</p>
+<p>The cluster distances (the reference solve with its reciprocal condition
+numbers, the regularized policy and the simple distances), the
+positive-distance floor, the endpoint constraint, the cluster tree, the
+outgroup, the edge gains and the lineages use one implementation for the CPU
+and CUDA (<code>tenex/csrc/slingshot_geometry/</code>). The reference solve follows the
+operation order of the OpenBLAS 0.3.34 reproduction above, and on CUDA it
+runs in one thread per cluster pair; the graph steps run in single-thread
+kernels, the edge gains in one thread per tree edge. CPU and CUDA therefore
+give the same bits, including the decision at <code>DBL_EPSILON</code>. On CUDA
+these numbers stay on the device: the host reads
+back only integer status codes and the lineage cluster indices (and, for the
+message of a singular covariance, its reciprocal condition number). The
+scalars that steer the curve fitting stage (grid ends, shifts, hinges,
+whiskers, fences, the shrinkage abscissae, the loss and its change) are
+computed on the device as well, and the host reads only boolean flags.</p>
+<p>The first principal component of a single-cluster lineage (the column means
+of the member rows and DGESDD of the centered rows) follows the same
+reproduction for at most 128 cells or at most 128 coordinates. On CUDA it
+runs on the device (<code>tenex/csrc/slingshot_pc1/</code>) with the operation order of
+the CPU path and the same bits. Only the diagonal factor and VT of the
+decomposition are formed on the device; U is not needed. The column sums of the means and the DNRM2 kernel of the Householder
+vectors are sequential binary80 reductions in the reference, so on CUDA each
+of them runs in one thread (one thread per column for the means, one thread
+for each of the four partial sums of DNRM2) with an exact integer emulation of
+the binary80 operations. The other steps over the cells run in parallel with
+the operation order of the reference kernels, except the rows of the DGEMV of
+the wide shape (at most 128 cells), each of which the reference evaluates as
+one chain over the coordinates; the bidiagonal SVD of at most 128 x 128 runs
+in one thread block. The host reads back one integer status record. Direct
+cuSOLVER and cuBLAS variants are
+compiled as diagnostic operators and are not selected by the public API.
+Agreement of the principal axis up to its sign does not establish agreement
+of the pseudotime direction.</p>
+<ul>
+<li>CPU single-cluster inputs exceeding both 128 cells and 128 coordinates
+  are supported through the packaged DGESDD provider. On CUDA such inputs
+  raise an error instead of using a CPU SVD implicitly.</li>
+<li>With 256 or more coordinates the reciprocal condition number of <code>dgecon</code>
+  can differ from the reference in the last bits, because the DASUM kernel of
+  the reference depends on the alignment of its buffer. TENEX gives that kernel
+  64-byte aligned buffers on both devices, so CPU and CUDA agree. The number
+  enters only the singularity threshold.</li>
+</ul>
+<p>The center of a single cluster is the weighted column mean that Slingshot
+computes for every cluster, on the CPU and CUDA. Rows with zero total curve
+weight receive the NaN payload of the reference (<code>0xfff8000000000000</code>) on both
+devices, and <code>return_details=True</code> reports the native LAPACK (<code>lapack_provider</code>)
+also for a single cluster.</p>
+<p>The shrinkage of nested lineages toward their average curves weights the
+cells by a survival profile of 512 values on a regular grid. By default
+(<code>shrinkage_profile=None</code>) TENEX computes it once: the share of the cosine
+kernel density of one point at 0 (unit standard deviation, linear binning on
+512 points over [-7, 7], exact convolution, linear interpolation at 512 points
+over [-3, 3], each density value correctly rounded) that lies beyond each grid
+point, with binary80 sums. <code>shrinkage_profile</code> also accepts a one-dimensional
+array of 512 values or the path of a <code>.npy</code> file (finite, in [0, 1],
+non-increasing), used unchanged on the CPU and on CUDA. A supplied stored
+reference profile reproduces the stored reference results bit for bit, and
+<code>details["shrinkage_profile"]</code> records the choice (<code>"computed"</code> or the SHA-256
+of the values).</p>
+<p>The cluster tree, the endpoint constraint, the outgroup (<code>omega</code>), the
+lineages, the curve projection, the tie means of the linear interpolation and
+the smoothing spline (<code>df = 5</code> and its prediction) are native C++ and
+CUDA implementations (<code>tenex/csrc/trajectory/</code>). The curve fitting stage
+(initial curves, weight updates, iterations, the shrinkage of nested lineages
+toward their average curves and the break rule of <code>allow_breaks</code>) is one
+native function on ATen tensors for both devices
+(<code>tenex/csrc/slingshot_curves/</code>). On the 11 real datasets of the reference
+benchmark, with the stored reference shrinkage profile supplied as
+<code>shrinkage_profile</code>, they give the same bits as the Slingshot 2.20.0 reference
+on the CPU and on CUDA. These behaviors need a note:</p>
+<ul>
+<li>If the banded factorization of the smoothing spline fails while the
+  smoothing parameter is searched, or the search meets a criterion value that
+  is not finite or is at least 1e100, the input is outside the supported scope:
+  TENEX raises a <code>RuntimeError</code> and returns no fit. For such inputs the
+  reference returns a fit, so there is no TENEX result to compare with it.</li>
+<li>If all cells shared by the members of a group of nested lineages have one
+  and the same pseudotime, shrinkage is supported only without resampling or
+  with <code>approx_points</code> equal to the number of cells; otherwise TENEX raises a
+  <code>RuntimeError</code> that names the group.</li>
+<li>With <code>return_result=True</code>, <code>messages</code> holds TENEX's own wording: "No cluster
+  labels were given, so all cells form one cluster." when the cluster labels
+  were omitted, and one message per break of <code>allow_breaks</code>, for example "The
+  curves of lineage 1 and lineage 2 point in opposite directions at their
+  shared start, so they are no longer forced to share it (allow_breaks=False
+  keeps them together)."</li>
+<li>If no cluster tree can have every requested end cluster as a leaf, TENEX
+  raises a <code>RuntimeError</code> that names this condition; request fewer end
+  clusters.</li>
+<li>On CUDA, when cells have equal projection position keys, the projection
+  orders them on one CPU core with the host form of the order of the CPU
+  (standard library) sort (<code>curve_host_order.h</code>, including its depth-limit
+  step), so <code>curve_orders</code> and all other outputs equal the CPU result for every
+  key array. The tests <code>test_curve_host_order.py</code> check that routine against
+  the C++ standard library of the build on the host and on the device.</li>
+<li>The CUDA curve stage runs its long ordered chains on one CPU core with the
+  code of the CPU path: the order of tied projection keys, the arc-length and
+  squared-distance sums of every projection, the binary80 cumulative sum and
+  sum of the weight update and the loss, and, in the smoothing spline, the
+  binary80 weight sum and mean, the binary64 df sum of every trial of the
+  smoothing-parameter search with its banded factorizations, and the GCV sums.
+  With at most 16,384 pooled points the leverages of every trial are computed
+  on that core as well. One GPU thread runs such a chain far slower than a CPU
+  core; the copies use page-locked host memory from the PyTorch cache (16 bytes
+  per cell for a projection or a spline, 8 bytes per cell and lineage for the
+  cumulative sum). The other steps of the spline
+  (input checks, normalization, pooling, group sums, basis values, band
+  entries, leverages and predictions) run in grid kernels. The projection
+  kernel evaluates with the binary64 arithmetic of the CPU only the segments
+  that can hold the closest point: a binary32 estimate of every segment's
+  squared distance, with a proven bound on its rounding error, excludes the
+  others (long polylines, such as the first curve through the cells of a
+  lineage, are first split into blocks with a binary64 distance bound, their
+  estimates are made in the local frame of each block, and the cells are
+  sorted by a first candidate before the remaining candidates are evaluated,
+  so that neighboring threads share their work). The selected
+  segment, ties included, is the one of the scan of all segments; the
+  exclusion is used for at most 16 coordinates of magnitude at most 1e100.
+  On the CPU the projection onto a curve of more than 32 segments groups the
+  segments in a tree (32 segments in a leaf, 32 groups in a node) with the
+  same binary64 distance bound, visits the groups nearest first and skips
+  those that the bound excludes, so that a point evaluates the segments near
+  it instead of all of them (up to magnitude 1e100; above it every segment is
+  scanned). The segments of a leaf are evaluated by AVX-512, AVX2 or scalar
+  loops, chosen at run time (the developer hook <code>curve_isa</code> requests one of <code>scalar</code>, <code>avx2</code> or
+  <code>avx512</code>, and an unavailable request is an error), which apply the scalar operations to
+  four or eight segments at once (no fused multiply-add) and keep the same
+  first minimum. The selected segment is the one of the scan of all segments
+  (<code>test_curve_projection_culling.py</code>). The lineages of each curve iteration
+  and the members of each shrinkage group run on the threads of the caller,
+  each on one thread with the arithmetic of the sequential loop, so the
+  outputs do not depend on the thread count (<code>test_slingshot_cpu_threads.py</code>).
+  The order of the pseudotimes of a curve (stable, ties in increasing index) and
+  the sort of the pooling step of its smoothing spline come from the projection
+  order of the cells, along which the pseudotimes do not decrease: one counting
+  pass puts the cells of equal pseudotime in increasing index, which is the
+  stable order, in O(n) instead of a sort (checked, with the sort as before if
+  the order does not hold).
+  All outputs keep the bits of the CPU path
+  (<code>test_slingshot_cuda_host_steps.py</code>).</li>
+</ul>
+<p>The native host entry points of Slingshot, the exact Monocle 3 path, the
+approximate Monocle 3 core, DPT and PAGA run with the default floating-point state (round to nearest, no flush
+to zero, no denormals-are-zero) on the calling thread and restore the caller's
+state afterwards. A caller that enabled flush to zero therefore gets the same
+results as with the default state.</p>
+<h2 id="monocle-3">Monocle 3<a class="headerlink" href="#monocle-3" title="Permanent link">&para;</a></h2>
+<p><code>tnx.pseudotime.monocle3</code> runs Monocle 3 1.4.27 <code>learn_graph</code> and
+<code>order_cells</code> on a UMAP embedding (exact on the CPU; a CUDA device runs the
+CUDA path), with several partitions, loop
+closure and pruning, from the random-number state at <code>learn_graph</code> entry
+(<code>random_seed</code> or the 626-word generator state as <code>rng_state</code>). It returns the
+pseudotime and, on request, the principal graph, the cell projections and the
+generator state after <code>learn_graph</code>. Its stages are native C++
+implementations (<code>tenex/csrc/trajectory/</code>). On 188 Monocle 3 runs
+over the 11 real datasets, synthetic edge cases and a 62,500-cell Tabula
+Sapiens subset (default settings, no partitions, no loop closure, no pruning,
+other node counts and core parameters, several seeds and root policies) every
+output equals the reference bit for bit, including the random-number state after
+<code>learn_graph</code>. The contract is Monocle 3 1.4.27 with OpenBLAS
+0.3.33 at one thread on the Cooperlake/SkylakeX dispatch. The extension
+reproduces those BLAS and LAPACK routines natively
+(<code>tenex/csrc/openblas_native</code>, ported from OpenBLAS 0.3.33 and the LAPACK
+3.12.0 it ships) and loads no BLAS library at run time. Its AVX-512, AVX2 and
+scalar kernels are selected at run time and give identical results
+(the developer hook <code>ob033_isa</code> forces one of <code>scalar</code>, <code>avx2</code> or <code>avx512</code>).</p>
+<p>The steps over the cells run on the ATen intra-op threads
+(<code>torch.get_num_threads()</code>, by default the number of physical cores, set with
+<code>torch.set_num_threads</code> or <code>OMP_NUM_THREADS</code>). These steps are the Annoy
+index builds and queries, the cells x principal points steps of SimplePPT and
+the solve of its principal-point system. Every element keeps the operations
+and every sum keeps the order of the one-thread run, so the outputs
+are the same for every thread count. One Annoy index of each partition serves
+both the density neighbors and the connection graph of <code>close_loop</code>, because
+the first neighbors of a search are those of a search for fewer neighbors.
+The Annoy index of the largest partition is built on one background thread
+while the other indices, the partitions before it and its own k-means run (the
+k-means does not use the neighbors), so for a while at most one thread more
+than <code>torch.get_num_threads()</code> works. The queries run in the Morton order of
+the cells, in chunks that the threads take in turn, and make the candidates of
+each query unique with a stamped visited array instead of a sort. They return
+the neighbors of Annoy's own query, so the outputs are unchanged bit for bit.
+The k-means start-up assigns the cells
+to their nearest centers on the threads. Its later transfer passes test only
+the clusters that can still take a cell, and its tests of all clusters use
+AVX2 kernels when the CPU has them (the developer hook <code>kmeans_isa</code> requests
+<code>scalar</code> or <code>avx2</code>, and an unavailable request is an error). SimplePPT holds its cells x
+principal points assignment in row tiles of about 16 MiB. The whole matrix is
+kept only with <code>return_details=True</code>, which returns it in <code>details["partitions"]</code>.</p>
+<p>In each SimplePPT iteration the weight of a cell on a principal point is
+<code>exp(-(d - d_min) / sigma)</code>, with <code>d</code> their squared distance and <code>d_min</code> the
+smallest one of the cell. It is exactly +0 when the exponent is below -746,
+because the C math library returns +0 there (checked once). The CPU soft
+assignment therefore forms the distances of a cell only to the principal
+points that a certified bound does not rule out. The points are binned on a
+grid, and a bin is skipped only when its distance to the cell proves that the
+exponent of each of its points is below -746, with margins that cover every
+rounding of the computed distance. The weights that are formed, the row and
+column sums and the product with the cells keep the operations and the orders
+of the computation over all points, so the outputs are unchanged bit for bit.</p>
+<p>Every partition (all cells with <code>use_partition=False</code>) needs at least four
+cells; Monocle 3 stops with an error on partitions of one to three cells.
+TENEX checks this and its other input rules before any numerical work and
+raises a <code>ValueError</code> that names the reason, for example
+<code>Monocle 3: input outside the supported reference scope: partition 3 contains
+2 cells; ...</code>. With <code>device="cuda"</code> the same checks run first and raise the
+same errors. Labels that <code>cluster_cells</code> computes on the analyzed cells
+usually meet this rule; cluster and partition labels carried over from a
+larger data set to a subset of its cells can leave partitions of very few
+cells.</p>
+<p>Like the Monocle 3 reference, the exact path takes <code>exp</code>, <code>log</code> and <code>log10</code> from
+the C math library of the host (the SimplePPT soft assignment and objective, the
+cell densities and center count of the initialization, the normal deviates and
+the normal tails of the partition statistics), and the approximate SimplePPT
+core takes <code>exp</code> from ATen, so results can differ in the last bits between
+hosts whose math libraries round these functions differently.</p>
+<p>Each SimplePPT iteration inverts twice the Laplacian of the principal tree plus
+a diagonal. Its LU factors keep a few non-zeros per row, so from 256 principal
+points on the solve forms only the products whose factors are both non-zero,
+in the order and partial sums of the reference DGESV. The pivots and every
+non-zero value of the inverse are those of DGESV, and the principal points are
+unchanged bit for bit. A system whose factors fill in goes back to DGESV.</p>
+<p>Known limit: with 256 or more principal points in a partition, the
+reciprocal condition number that dgecon estimates can differ from the reference
+in the last bits, because the DASUM kernel of the reference depends on the
+64-byte alignment of its buffer, which differs between the reference and TENEX.
+The reference uses that number only for the singularity test of its solve, so a
+difference can matter only for a system at that threshold.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">pseudotime</span><span class="p">,</span> <span class="n">details</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">monocle3</span><span class="p">(</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>    <span class="n">umap</span><span class="p">,</span>                      <span class="c1"># float64, cells x 2</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">root_cells</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="n">clusters</span><span class="o">=</span><span class="n">clusters_codes</span><span class="p">,</span>   <span class="c1"># one-based codes of clusters(cds)</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">partitions</span><span class="o">=</span><span class="n">partition_codes</span><span class="p">,</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">cell_names</span><span class="o">=</span><span class="n">adata</span><span class="o">.</span><span class="n">obs_names</span><span class="p">,</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="n">random_seed</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>    <span class="n">return_details</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="p">)</span>
+</code></pre></div>
+<p><code>tnx.pseudotime.monocle3_simpleppt_approximate</code> keeps an approximate
+SimplePPT core for CPU and CUDA. It uses a different initialization and
+geodesic and is not a Monocle 3 replacement. It requires an explicit
+<code>n_nodes</code>.</p>
+<h3 id="from-principal-components-the-umap-step-and-cluster_cells">From principal components: the UMAP step and <code>cluster_cells</code><a class="headerlink" href="#from-principal-components-the-umap-step-and-cluster_cells" title="Permanent link">&para;</a></h3>
+<p><code>tnx.pseudotime.monocle3</code> and <code>tnx.pseudotime.run("monocle3", ...)</code> also start
+from the principal components: an input with other than two columns, or
+<code>reduce_dimension=True</code> (for AnnData, <code>obsm["X_pca"]</code> when there is no
+<code>obsm["X_umap"]</code>). The two upstream steps of the Monocle 3 pathway then run
+first, on the device of the call. Both are also separate calls in
+<code>tnx.pseudotime.ops</code>:</p>
+<ul>
+<li><code>ops.umap_embedding(pcs)</code> runs Monocle 3 1.4.27
+  <code>reduce_dimension(reduction_method = "UMAP")</code> with its defaults and returns
+  a <code>UMAPEmbedding</code>. It holds the stored UMAP coordinates, the generator state
+  after the step and the initial coordinates that were used (<code>"spectral"</code>, or
+  <code>"pca"</code> for a disconnected neighbor graph). When the UMAP step runs inside
+  <code>monocle3</code> and neither <code>rng_state</code> nor <code>random_seed</code> is given, <code>learn_graph</code>
+  starts from that generator state.</li>
+<li><code>ops.cluster_cells(embedding)</code> runs <code>cluster_cells()</code> with its defaults
+  (Leiden communities with the CPM quality, resolution <code>1e-4</code>, two
+  repetitions, seed 42, and the partitions at <code>partition_qval = 0.05</code>) and
+  returns a <code>CellClusters</code> with the one-based clusters and partitions.
+  <code>monocle3</code> runs it on the UMAP coordinates when neither <code>clusters</code> nor
+  <code>partitions</code> is given. <code>partitions</code> without <code>clusters</code> raises <code>ValueError</code>.</li>
+</ul>
+<p><code>umap_options</code> and <code>cluster_options</code> of <code>monocle3</code> pass keyword arguments to
+the two steps (<code>device</code> and <code>return_details</code> are those of the call). With
+<code>return_details=True</code>, <code>details["reduce_dimension"]</code> and
+<code>details["cluster_cells"]</code> hold the results of the steps that ran.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">pseudotime</span><span class="p">,</span> <span class="n">details</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">monocle3</span><span class="p">(</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>    <span class="n">pcs</span><span class="p">,</span>                       <span class="c1"># cells x principal components (float32 or float64)</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>    <span class="n">root_cells</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    <span class="n">return_details</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="p">)</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="n">umap</span> <span class="o">=</span> <span class="n">details</span><span class="p">[</span><span class="s2">"reduce_dimension"</span><span class="p">]</span><span class="o">.</span><span class="n">embedding</span>     <span class="c1"># the stored UMAP coordinates</span>
+</code></pre></div>
+<p>On the CPU both steps are exact. The angular Annoy neighbors, the fuzzy
+neighbor graph, the spectral initial coordinates, the gradient descent of the
+layout, the placement of the cells into that layout (the coordinates that
+Monocle 3 stores), the generator state after the step, the neighbor graph of
+the clusters, the Leiden membership, quality and modularity, and the
+partitions equal Monocle 3 1.4.27 in R at one thread bit for bit, on every
+<code>torch.get_num_threads()</code>. So do the pseudotime and the principal points of
+<code>learn_graph</code> and <code>order_cells</code> that follow. The spectral start uses the
+eigensolver of Spectra 0.9.0 on Eigen 3.4.0 (MPL-2.0, vendored in
+<code>tenex/csrc/third_party</code>). The principal-component start of a disconnected
+graph needs at least six input dimensions.</p>
+<p>With a CUDA device the stages over every cell run on the GPU. The results are
+deterministic for a fixed seed on one GPU model whatever the memory plan: a
+stage splits into batches when the device memory is short, and a device
+without room for the least unit of a stage raises an error before it.</p>
+<ul>
+<li>Up to 200,000 cells (the defaults <code>neighbor_search=None</code> and <code>layout=None</code>)
+  the Annoy index of the exact path is built on the host and searched on the
+  GPU with the same walk, and the layout and the placement run the serial
+  method of the exact path on the host. The coordinates, the generator state,
+  the clusters and the partitions are then those of the exact path bit for
+  bit.</li>
+<li>Above 200,000 cells the defaults take the exact nearest cells by the
+  binary32 angular distance of the index on the GPU (<code>neighbor_search="exact"</code>,
+  no index to build) and the parallel layout (<code>layout="parallel"</code>): the edges
+  are colored so that the edges of a color move distinct cells, and the
+  negative samples come from a counter-based generator. Its results are another
+  sample of the variation of Monocle 3 across seeds, not the bits of the exact
+  path. Both options can be set explicitly at every size on a CUDA device and
+  raise <code>ValueError</code> on the CPU.</li>
+<li><code>cluster_cells</code> searches the same two-dimensional Annoy index on the GPU up
+  to 200,000 cells and takes the exact nearest cells above
+  (<code>neighbor_search</code>). The communities and the partitions run on the host.</li>
+</ul>
+<h3 id="approximate-simpleppt-core">Approximate SimplePPT core<a class="headerlink" href="#approximate-simpleppt-core" title="Permanent link">&para;</a></h3>
+<p>Two implementations of the same algorithm are available through <code>path</code>.
+<code>"auto"</code>, the default, runs <code>"tiled"</code>.</p>
+<ul>
+<li><code>"dense"</code> is kept as a reference. It forms
+  cells x nodes matrices for the k-means and soft assignments and nodes x
+  nodes matrices for the spanning tree and the update of the principal points
+  (a dense solve) with PyTorch operations. Their reductions round differently
+  on different GPU models, so its results depend on the GPU model: about
+  1e-13 relative, and about one changed discrete choice (such as a closest
+  edge) per 7,490 to 10,000 cells. Its peak device memory is about 49 bytes for
+  each pair of a cell and a node, plus the K x K matrices. On an RTX 2080 Ti
+  (11,264 MiB) it fits up to products N K of about 1.97e8 (development
+  measurements: for example 1,965 nodes for 100,000 cells and 7,917 for
+  25,000), fewer when K approaches N.</li>
+<li><code>"tiled"</code> keeps O(N D + K D) memory and one tile of partial sums. The passes
+  over the cells run on tiles of whole chunks of 256 cells. The spanning tree
+  is grown from the principal points without the distance matrix, and the
+  update solves the system with the
+  sparsity of the tree by elimination from the leaves, in O(K D) operations
+  instead of O(K^3).</li>
+<li>Both paths refuse a <code>sigma</code> so large that every soft weight of the first
+  soft assignment rounds to 1 (far above the squared distances): that
+  assignment carries no information and the update puts every principal
+  point at the mean of the cells, so they raise <code>ValueError</code>. A smaller
+  <code>sigma</code> that is still above the squared distances passes and pulls the
+  principal points toward the mean.</li>
+<li>The spanning tree of the tiled path is the one minimum spanning tree
+  (forest) under the order of the edges by (weight, smaller index, larger
+  index). The order is strict, so the tree does not depend on the algorithm
+  that finds it. The CPU and the GPU run Boruvka rounds (each component adds
+  its smallest edge to another component). They give the tree that Kruskal's
+  algorithm gives in that order, and that a scan from point 0 gives (each step
+  adds the smallest edge that leaves the tree). Equal weights arise when principal
+  points coincide or are equally spaced, for example when nodes without cells
+  are placed exactly between their neighbors. Without equal weights the tree
+  is the cluster tree of the dense path. With them the order selects one tree
+  of minimum total weight, which can differ from the tree of the dense path
+  (the heap rules of the cluster tree); both are equally valid minimum
+  spanning trees. Coinciding points (zero weight) are not joined directly.</li>
+<li>On the CPU and the GPU the cells and the principal points are ordered along
+  a space-filling curve, in groups of 32 nearby points (the threads of a warp
+  on the GPU). Lower bounds with rounding margins then skip the principal
+  points that cannot be the nearest one of a cell, the soft weights that are
+  exactly zero, and the edges that cannot be the closest edge of a cell (the
+  boxes of the edges are widened to hold every point that the rounded
+  projection can compute). The skipped terms would add nothing or lose every
+  comparison, so the results do not change. The passes over the cells thus
+  take time for the pairs of nearby cells and principal points instead of all
+  N K pairs.</li>
+<li>In each Boruvka round every component keeps the smallest weight found so far
+  for an edge that leaves it, and the search of each principal point skips the
+  points that are farther than that weight. A skipped edge is heavier than an
+  edge already found from the same component, so it can be neither the
+  smallest edge of the component nor equal to it, and the tree is the same in
+  every run. On the GPU the search of the points of a warp is split over
+  several warps.</li>
+<li>Every sum over cells of the tiled path adds the cells of a chunk in order
+  and then the chunk sums in chunk order, exp and log are the table functions
+  shared by the host and the device, and every other step is one binary64
+  operation in a fixed order. The tiled path therefore gives the same bits on
+  the CPU (for every thread count) and on every GPU model for every
+  <code>tile_cells</code>. Tests compare them on <code>sm_75</code>, <code>sm_89</code> and <code>sm_120</code>.</li>
+<li>On the CPU the soft-assignment passes and the nearest-point searches run
+  AVX-512, AVX2 or scalar loops, chosen at run time
+  (the developer hook <code>tiled_isa</code> requests one of <code>scalar</code>, <code>avx2</code> or
+  <code>avx512</code>, and an unavailable request is an error). The vector loops apply the scalar operations lane by lane (no
+  fused multiply-add, the same table exp, the same smallest (distance, index)
+  rule), so all three give the same bits.</li>
+<li><code>"tiled"</code> is not slower than <code>"dense"</code> at any size measured (development
+  timings, 459 to 1,136,218 cells). Up to 1,000 cells on an RTX PRO 6000 both
+  take 13 to 22 ms (within 3%, below the run-to-run variation); from 5,000
+  cells the tiled path is faster there, from 1.6 times (skin) to 15 times
+  (Tabula Sapiens, 100,000 cells). At 459 to 10,000 cells it is 2.3 to 13
+  times faster on an RTX 2080 Ti, 3 to 5 times on an RTX 4090 and 3 to 11
+  times on one CPU core.</li>
+</ul>
+<p>The two paths compute the same quantities with sums in different orders. On
+the 18 inputs of the pseudotime benchmark that the dense path completes (459
+to 100,955 cells, 90 to 8,175 nodes) the pseudotime of the tiled path differs
+from that of the dense path by at most 1.7e-10 (5.2e-12 of its range). One
+minus the Pearson or Spearman correlation is at most 2.2e-16, and the
+principal points differ by at most 8.7e-12. The principal graphs are the same
+except one of 8,174 edges for CeNGEN with 100,000 cells. The closest edge of a
+cell is the same for 99.6% to 100% of the cells. For the other cells the
+closest point is the node that both edges share, at squared distances that
+differ by at most 8e-15.</p>
+<h2 id="license-notices">License notices<a class="headerlink" href="#license-notices" title="Permanent link">&para;</a></h2>
+<p>TENEX is distributed under the TENEX Non-Commercial License, which does not
+apply to the third-party code listed in <code>THIRD_PARTY_NOTICES</code>. Parts of
+<code>tenex.pseudotime</code> contain code ported or derived from permissively licensed
+projects, among them NumPy, SciPy (ARNAUD and ARPACK),
+scikit-learn, Scanpy, umap-learn, Numba, OpenBLAS, LAPACK, and Arm
+Optimized Routines. Their notices and license texts are listed
+in <code>THIRD_PARTY_NOTICES</code>, which is installed as <code>tenex/THIRD_PARTY_NOTICES</code>,
+and copied under <code>tenex/csrc/third_party/</code>. Source files that follow such code
+name their origin and point to these notices. The binary80 arithmetic of
+<code>tenex/csrc/trajectory/curve</code> adapts Berkeley SoftFloat 3e and
+<code>tenex/csrc/trajectory/elementary</code> ports Arm Optimized Routines (both notices
+are retained). The exact Monocle 3 path follows the control flow of Monocle 3
+(MIT). It compiles the Annoy headers (two comments shortened; on Windows the
+memory-mapped index paths are compiled out, other code unchanged)
+and uses modified adaptations of the Annoy index build and query code
+(Apache-2.0, entry 14 of <code>THIRD_PARTY_NOTICES</code>, with the changes stated in
+each file). The Slingshot path reproduces the results of Slingshot 2.20.0
+(Street et al., 2018) without including its code; Slingshot and the other
+methods reproduced this way are cited in <a href="../references/">References</a>. The random-number generator of the exact Monocle 3 path
+retains the notice of the CPython statistics module (PSF-2.0), and the PCG32 generator
+of its layout optimizer follows the PCG C library (MIT, entry 24 of
+<code>THIRD_PARTY_NOTICES</code>). The spectral start of
+the Monocle 3 UMAP step compiles the headers of Eigen 3.4.0 and Spectra 0.9.0
+(MPL-2.0, file-level copyleft: those files keep their license; entry 23 of
+<code>THIRD_PARTY_NOTICES</code> lists the one modified Spectra header and the Eigen
+files under Apache-2.0, BSD-3-Clause or other permissive notices).</p>
+<h2 id="cpu-cuda-and-reference-benchmark">CPU, CUDA, and reference benchmark<a class="headerlink" href="#cpu-cuda-and-reference-benchmark" title="Permanent link">&para;</a></h2>
+<p><code>benchmarks/pseudotime_reference.py</code> generates one input, runs TENEX on the
+CPU and CUDA (DPT, PAGA, Slingshot and the approximate Monocle 3 core) and
+executes Scanpy in its Python environment, given with <code>--reference-python</code> (default: <code>python3</code> on the <code>PATH</code>). It records wall time, direct pseudotime agreement, finite-value
+agreement and PAGA connectivity error.</p>
+<h3 id="speed">Speed<a class="headerlink" href="#speed" title="Permanent link">&para;</a></h3>
+<p>On all 1,136,218 cells of Tabula Sapiens 2.0 (one NVIDIA RTX PRO
+6000 Blackwell Max-Q GPU; medians of five timed runs after one warm-up for
+TENEX and Scanpy with 8 OpenMP threads and exact neighbors):</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Original package (CPU)</th>
+<th>TENEX (1 GPU)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DPT</td>
+<td>11.2 min (Scanpy 1.12.4)</td>
+<td><strong>27.8 s</strong></td>
+</tr>
+<tr>
+<td>PAGA-DPT</td>
+<td>11.3 min (Scanpy 1.12.4)</td>
+<td><strong>27.8 s</strong></td>
+</tr>
+<tr>
+<td>Slingshot</td>
+<td>62.3 h (Slingshot 2.20.0, 1 thread)</td>
+<td><strong>83.4 s</strong></td>
+</tr>
+<tr>
+<td>Monocle 3 (5,539 centers)</td>
+<td>7.3 h (Monocle 3 1.4.27, 1 thread)</td>
+<td><strong>28.0 s</strong></td>
+</tr>
+</tbody>
+</table>
+<p>Given matching inputs and settings (and the reference shrinkage profile for Slingshot),
+TENEX DPT, PAGA-DPT, and Slingshot match the original packages bit for bit,
+while GPU Monocle 3 reaches Spearman correlation <code>&gt;= 0.99996</code> with the exact
+C++ implementation.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; Daewon Lee
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      
+    
+  </body>
+</html>

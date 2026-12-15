@@ -16,14 +16,14 @@
         <link rel="prev" href="../pipeline/">
       
       
-        <link rel="next" href="../agents/">
+        <link rel="next" href="../pseudotime/">
       
       
         
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -756,6 +756,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pseudotime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -930,6 +958,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1018,9 +1074,9 @@
 
 <h1 id="supported-kernels">Supported Kernels<a class="headerlink" href="#supported-kernels" title="Permanent link">&para;</a></h1>
 <p>Counting the 3-D joint histogram is the bottleneck of TE computation, so TENEX
-provides several CUDA kernels and <code>auto_select()</code> picks one from <code>b_max</code> (the
-largest bin count of any gene after dense remapping) and the available GPU shared
-memory.</p>
+provides several kernels and <code>tenex.kernels.select_kernel()</code> picks one from <code>bin_max_alg</code>
+(the largest bin count of any gene after dense remapping, before any limit or
+coarsening) and the available GPU shared memory.</p>
 <table>
 <thead>
 <tr>
@@ -1032,55 +1088,87 @@ memory.</p>
 <tbody>
 <tr>
 <td><strong>GEMM-B2</strong></td>
-<td>all genes are binary after remapping (<code>b_max = 2</code>), CUDA available, no TF-gene filter</td>
-<td>Recasts the counting for all <code>n(n-1)</code> pairs as three matrix multiplications, run on Tensor Cores through cuBLAS, followed by one fused Triton kernel. No per-pair histogram is built.</td>
+<td><code>backend="torch"</code> only (the default native backend counts binary data with Full-SMEM), all genes are binary after remapping (<code>bin_max_alg = 2</code>), one bin for each sample (<code>K = 1</code>, not <code>FSBW-B</code> or <code>FSBW-T</code>), CUDA available, no TF-gene filter</td>
+<td>Recasts the counting for all <code>n(n-1)</code> pairs as three matrix multiplications, run on Tensor Cores through cuBLAS, followed by one fused Triton kernel (PyTorch operations when Triton is not installed, with a <code>RuntimeWarning</code> once per process). No per-pair histogram is built.</td>
 </tr>
 <tr>
 <td><strong>Full-SMEM</strong></td>
-<td>the full 3-D joint histogram fits on chip (<code>b_max^3 &lt;= 65,536</code> and within the shared-memory capacity)</td>
+<td>the full 3-D joint histogram fits on chip (<code>bin_max_alg^3 &lt;= 65,536</code> and within the shared-memory capacity)</td>
 <td>Holds the entire joint-count histogram in shared memory, one gene pair per CUDA block, using on-chip atomics that are roughly 80x faster than global-memory atomics.</td>
 </tr>
 <tr>
 <td><strong>Adaptive-SMEM</strong></td>
-<td><code>b_max</code> is too large for a uniform shared-memory histogram (CUDA available)</td>
+<td><code>bin_max_alg</code> is too large for a uniform shared-memory histogram (CUDA available)</td>
 <td>Sizes the shared-memory histogram per pair (<code>b_i * b_i * b_j</code>) instead of the global maximum, and coarsens bins for the few high-cardinality genes whose histogram would still overflow the on-chip capacity.</td>
 </tr>
 <tr>
-<td><strong>scatter_add</strong></td>
-<td>no CUDA device is available</td>
-<td>CPU fallback that accumulates the histograms directly in host memory.</td>
+<td><strong>CPU-Kernel</strong></td>
+<td>CPU selected, at most 1,024 bins for each gene</td>
+<td>Counts histograms in C++ over the samples off the dominant value of the source or off the dominant row of the target (whichever list is shorter; the other cells follow from integer totals), parallelizes independent pairs, and accumulates in a fixed bin order with a correctly rounded log2, evaluated over the occupied cells of several pairs at once, eight values at a time with AVX-512 or four with AVX2, as the CPU has them (the same bits on every CPU).</td>
+</tr>
+<tr>
+<td><strong>Scatter-Add</strong></td>
+<td>requested by name only (<code>kernel="Scatter-Add"</code>), on the CPU or a GPU</td>
+<td>Retained PyTorch reference implementation. Automatic selection never picks it, and a failed AOT load never retries through it.</td>
 </tr>
 </tbody>
 </table>
 <h2 id="discretization-and-remapping">Discretization and remapping<a class="headerlink" href="#discretization-and-remapping" title="Permanent link">&para;</a></h2>
-<p>Continuous expression is first discretized with the bandwidth-based FSBW-L
-scheme. Because most genes use only a few of the possible bins, TENEX then
-renumbers the bins that each gene actually uses to consecutive integers
-<code>0, 1, 2, ...</code>. The largest count across all genes, <code>b_max</code>, drives kernel
-selection.</p>
+<p>Continuous expression is discretized with one of the FastTENET/MATE methods:
+FSBW, FSBW-L, FSBW-R, FSBW-B, FSBW-I, FSBW-T, FSBN, FSBQ, k-means, or log.
+TENEX then renumbers the states that each gene actually uses to consecutive
+integers <code>0, 1, 2, ...</code>; this injective relabeling leaves TE unchanged. The
+largest count across all genes is <code>bin_max_alg</code>. It drives kernel selection in
+every mode, so a bin limit or coarsening does not change the kernel.</p>
+<p>The original FastTENET/MATE implementation on the matrix returned by its
+cell-alignment step is the semantic reference. That matrix is F-contiguous, so
+NumPy reduces each gene's strided row sequentially in float32. The TENEX NumPy
+path canonicalizes to this layout and the CUDA port reproduces the same
+reduction, boundary, and tie rules. Thus backend choice and caller input layout
+change where discretization runs, not the resulting partition. The native
+pipeline, the default backend, implements all ten methods in C++/CUDA, and the
+CUDA binning backend of <code>backend="torch"</code> accelerates FSBW-L.</p>
 <h2 id="bin-coarsening">Bin coarsening<a class="headerlink" href="#bin-coarsening" title="Permanent link">&para;</a></h2>
 <p>A few highly variable genes can produce histograms too large for shared memory.
-When <code>b_max</code> exceeds the largest count the device shared memory can hold
-(<code>b_safe</code>, derived from the opt-in shared-memory capacity), TENEX coarsens those
+When <code>bin_max_alg</code> exceeds the largest count the device shared memory can hold
+(<code>bin_max_dev</code>, derived from the opt-in shared-memory capacity), TENEX coarsens those
 genes once, before computation, by uniformly merging adjacent bins so that every
-pair fits on chip. Coarsening is lossy but its accuracy impact is small.</p>
+pair fits on chip. Merging occupied bins can change TE scores and selected edges.
+To preserve the original partition, use <code>coarsening=False</code> without a fixed cap.</p>
+<p>Set <code>bin_max_fix=N</code> to apply an explicit maximum before TE computation.
+Genes with more than <code>N</code> bins are coarsened to at most <code>N</code> bins, and TENEX
+disables the additional device-dependent coarsening step. This setting is
+useful when every device must use an identical maximum bin count.</p>
+<p>Set <code>coarsening=False</code> together with <code>bin_max_fix=N</code> to apply the maximum
+during FSBW-L binning instead. A gene whose FastTENET bins occupy more than <code>N</code>
+values is then binned again with the wider bin width <code>(max - min) / (N - 1)</code>,
+and no bins are merged afterwards. Genes with at most <code>N</code> occupied bins keep
+their FastTENET bins.</p>
 <h2 id="how-the-kernel-is-selected">How the kernel is selected<a class="headerlink" href="#how-the-kernel-is-selected" title="Permanent link">&para;</a></h2>
-<p>You do not choose a kernel directly. <code>auto_select()</code> walks the kernels in
+<p>You do not choose a kernel directly. <code>tenex.kernels.select_kernel()</code> walks the kernels in
 priority order and picks the first one whose <code>supports()</code> predicate holds for the
-current data and device. Because those predicates depend on <code>b_max</code>, whether the
+current data and device. Because those predicates depend on <code>bin_max_alg</code>, whether the
 data is binary, whether a source filter is active, GPU availability, and the
 device shared-memory capacity, the same dataset can select a different kernel on
-different hardware. A histogram that fits in shared memory on one GPU, for
+different hardware. Kernels whose <code>supports_components(K)</code> is false for the
+number of bins of each sample <code>K</code> are skipped (<code>tenex.kernels.component_exclusions</code>):
+GEMM-B2 takes <code>K = 1</code> only, so the three-grid bins of <code>FSBW-B</code> and <code>FSBW-T</code>
+go to a histogram kernel. A histogram that fits in shared memory on one GPU, for
 example, may exceed it on another and fall through from Full-SMEM to
 Adaptive-SMEM.</p>
-<p>You can request a specific kernel by name. The request is checked against the
-same <code>supports()</code> predicate, so a kernel that does not fit the data or device
-raises <code>ValueError</code> instead of running. This path is intended for benchmarking
-and debugging, not normal use:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span> <span class="n">kernel</span><span class="o">=</span><span class="s2">&quot;Full-SMEM&quot;</span><span class="p">)</span>
+<p>A specific kernel can be requested by name on the <code>"torch"</code> backend of
+<code>HistogramTE</code> (<code>backend="torch"</code>; with <code>backend="auto"</code> or <code>"native"</code> a kernel
+raises <code>ValueError</code>). The default coarsening applies to the bins of a requested
+kernel as to an automatic choice (<code>coarsening=None</code> merges them to the
+shared-memory limit of the device), so <code>coarsening=False</code> keeps every bin. The
+request is checked against the same <code>supports()</code> predicate,
+so a kernel that does not fit the data or device (or the number of bins of each
+sample) raises <code>ValueError</code> instead of running. This path is intended for benchmarking and debugging, not normal use:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">te</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">"torch"</span><span class="p">,</span> <span class="n">kernel</span><span class="o">=</span><span class="s2">"Full-SMEM"</span><span class="p">)</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">te</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
-<p>Available names are reported by <code>tenex.registered_kernels()</code> (<code>GEMM-B2</code>,
-<code>Full-SMEM</code>, <code>Adaptive-SMEM</code>, <code>scatter_add</code>). Names are case-insensitive.</p>
+<p>Available names are reported by <code>tenex.kernels.registered_kernels()</code> (<code>GEMM-B2</code>,
+<code>Full-SMEM</code>, <code>Adaptive-SMEM</code>, <code>CPU-Kernel</code>, <code>Scatter-Add</code>). Names are case-insensitive, and <code>_</code> or a space is read as <code>-</code>.</p>
 
 
 
@@ -1140,10 +1228,10 @@ and debugging, not normal use:</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       

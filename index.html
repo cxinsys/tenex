@@ -21,7 +21,7 @@
       
       
       <link rel="icon" href="assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -29,10 +29,10 @@
       
     
     
-      <link rel="stylesheet" href="assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -771,6 +771,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="pseudotime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -945,6 +973,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1054,89 +1110,121 @@
 
 
 <h1 id="tenex">TENEX<a class="headerlink" href="#tenex" title="Permanent link">&para;</a></h1>
-<p><strong>TENEX</strong> (TENET eXtremely optimized) computes pairwise transfer entropy (TE) on
-the GPU to infer gene regulatory networks (GRNs) from single-cell RNA-seq data.
-It is a high-performance reimplementation of
-<a href="https://github.com/cxinsys/fasttenet">FastTENET</a>, achieving up to a
-<strong>2,203x speedup</strong> while preserving numerical accuracy.</p>
+<p><strong>TENEX</strong> (TENET eXtremely optimized) computes pairwise and multivariate
+transfer entropy (TE) on the GPU to infer gene regulatory networks (GRNs) from
+single-cell RNA-seq and time-series data. It is a high-performance GPU
+implementation of TENET-style TE. The default histogram estimator can merge
+bins to fit GPU shared memory. This approximation can affect scores and
+edges. Use <code>HistogramTE(coarsening=False)</code> to retain the original bins.</p>
 <h2 id="why-tenex">Why TENEX<a class="headerlink" href="#why-tenex" title="Permanent link">&para;</a></h2>
-<p>Transfer entropy quantifies directed information flow between genes along
-pseudotime. Estimating it for every ordered gene pair requires counting a
-3-D joint histogram over discretized expression values, and this counting is the
-bottleneck. TENEX accelerates it by</p>
+<p>Transfer entropy quantifies directed statistical dependence between genes along
+pseudotime or time series. Adjacent observations along pseudotime can come
+from different cells. A directed edge alone does not establish causality.
+Estimating histogram TE for every ordered gene pair requires
+counting a 3-D joint histogram over discretized expression values, and this
+counting is the bottleneck. TENEX accelerates it by</p>
 <ul>
-<li>packing each histogram triplet into a single integer address and counting
-  directly on the GPU, replacing the sort-based counting of FastTENET, and</li>
+<li>compacting occupied bins to consecutive integers (dense bin remapping) and
+  counting histograms directly in on-chip shared memory without sorting, and</li>
 <li>selecting, per dataset and device, the fastest of several CUDA kernels.</li>
 </ul>
 <h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
-<p>Matched single-GPU comparison on NVIDIA PRO 6000 Blackwell (median of 3 runs).</p>
+<p>The table covers TE matrix computation from aligned data, excluding
+pseudotime and edge selection. We compared both implementations on NVIDIA RTX PRO 6000 Blackwell Max-Q GPUs using
+FastTENET 0.1.18 (1 GPU baseline) and TENEX 0.2.0 (<code>TNX-HTE-C</code>, default
+automatic coarsening). TENEX runtimes are medians of five timed runs after one
+warm-up run. FastTENET runtimes are medians of three timed runs without warm-up.</p>
 <table>
 <thead>
 <tr>
 <th>Dataset</th>
 <th style="text-align: right;">Genes</th>
-<th style="text-align: right;">FastTENET</th>
-<th style="text-align: right;">TENEX</th>
-<th style="text-align: right;">Speedup</th>
+<th style="text-align: right;">Cells</th>
+<th style="text-align: right;">FastTENET (1 GPU)</th>
+<th style="text-align: right;">TENEX (1 GPU)</th>
+<th style="text-align: right;">Speedup (1 GPU)</th>
+<th style="text-align: right;">TENEX (4 GPUs)</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>mESC</td>
 <td style="text-align: right;">3,281</td>
-<td style="text-align: right;">33.28 s</td>
-<td style="text-align: right;">0.334 s</td>
-<td style="text-align: right;"><strong>100x</strong></td>
+<td style="text-align: right;">459</td>
+<td style="text-align: right;">30.90 s</td>
+<td style="text-align: right;">0.045 s</td>
+<td style="text-align: right;"><strong>688x</strong></td>
+<td style="text-align: right;">0.038 s</td>
 </tr>
 <tr>
 <td>Skin</td>
 <td style="text-align: right;">1,960</td>
-<td style="text-align: right;">115.76 s</td>
-<td style="text-align: right;">0.216 s</td>
-<td style="text-align: right;"><strong>536x</strong></td>
+<td style="text-align: right;">7,490</td>
+<td style="text-align: right;">114.77 s</td>
+<td style="text-align: right;">0.028 s</td>
+<td style="text-align: right;"><strong>4,103x</strong></td>
+<td style="text-align: right;">0.020 s</td>
 </tr>
 <tr>
 <td>Zebrafish</td>
 <td style="text-align: right;">25,258</td>
-<td style="text-align: right;">18.06 h</td>
-<td style="text-align: right;">42.92 s</td>
-<td style="text-align: right;"><strong>1,515x</strong></td>
+<td style="text-align: right;">26,022</td>
+<td style="text-align: right;">17.50 h</td>
+<td style="text-align: right;">5.32 s</td>
+<td style="text-align: right;"><strong>11,845x</strong></td>
+<td style="text-align: right;">1.39 s</td>
 </tr>
 <tr>
 <td>CeNGEN</td>
 <td style="text-align: right;">22,469</td>
-<td style="text-align: right;">52.99 h</td>
-<td style="text-align: right;">86.60 s</td>
-<td style="text-align: right;"><strong>2,203x</strong></td>
+<td style="text-align: right;">100,955</td>
+<td style="text-align: right;">53.25 h</td>
+<td style="text-align: right;">4.96 s</td>
+<td style="text-align: right;"><strong>38,639x</strong></td>
+<td style="text-align: right;"><strong>1.37 s (139,620x)</strong></td>
 </tr>
 </tbody>
 </table>
-<p>Across all datasets TENEX reproduces FastTENET TE values within float32
-precision when no bin coarsening is applied, with Pearson correlation
-<code>r &gt;= 0.9999</code>.</p>
+<p>Across all datasets, uncoarsened <code>TNX-HTE-NC</code> reproduces FastTENET within
+float32 rounding, and default coarsened <code>TNX-HTE-C</code> shares all top 1,000 TE
+pairs on every dataset (TE Pearson <code>r &gt;= 0.9967</code>, DPI-trimmed edge Jaccard
+<code>&gt;= 0.922</code>). On Tabula Sapiens 2.0 (1.14 million cells, 3,333-gene panel), a
+full single-GPU workflow including GPU DPT pseudotime finishes in <strong>2.7 min</strong>.</p>
 <h2 id="features">Features<a class="headerlink" href="#features" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Adaptive kernel selection</strong>: automatic selection of the best CUDA kernel for
-  the data and hardware characteristics.</li>
-<li><strong>Multi-GPU support</strong>: thread-based parallelism with no spawn overhead.</li>
-<li><strong>GPU-native preprocessing</strong>: discretization and bin remapping entirely on GPU.</li>
-<li><strong>Multiple inference methods</strong>: FDR, CLR, Network Deconvolution, and a
-  surrogate-based statistical test.</li>
+<li><strong>Composable, PyTorch-style API</strong>: <code>HistogramTE</code>, <code>GaussianTE</code>,
+  <code>MultivariateGaussianTE</code>, <code>MultivariateHistogramTE</code>, <code>NetworkDeconvolution</code>,
+  <code>CLR</code>, <code>FDR</code>, <code>SurrogateTest</code>, <code>TRACE</code>, <code>POINT</code>, and <code>Pipeline</code> (<code>|</code>).</li>
+<li><strong>Device-native results</strong>: <code>ScoreMatrix</code>, <code>GRN</code>, <code>NetworkResult</code>,
+  and <code>PseudotimeResult</code> expose PyTorch tensors. Compatible pipelines fuse
+  into a single C++/CUDA call. Analytic p-value selection uses host memory.</li>
+<li><strong>Adaptive kernel selection &amp; multi-GPU support</strong>: automatic selection of the
+  best CUDA kernel and explicit multi-GPU execution (<code>device=[0, 1]</code> or
+  <code>device="cuda:all"</code>).</li>
+<li><strong>Native GPU/CPU pseudotime</strong>: DPT, PAGA, Slingshot, and Monocle 3 graph
+  learning and ordering connected directly to <code>trajectory_grn</code>.</li>
 </ul>
 <h2 id="where-to-next">Where to next<a class="headerlink" href="#where-to-next" title="Permanent link">&para;</a></h2>
 <ul>
 <li><a href="installation/">Installation</a></li>
 <li><a href="quickstart/">Quick Start</a></li>
-<li><a href="kernels/">Supported Kernels</a></li>
-<li><a href="inference/">Link Inference</a></li>
+<li><a href="compute/">Computing Transfer Entropy</a></li>
+<li><a href="inference/">Inferring Gene Networks</a></li>
+<li><a href="pipeline/">Running a Pipeline</a></li>
+<li><a href="kernels/">Kernels and Performance</a></li>
+<li><a href="pseudotime/">Pseudotime</a></li>
+<li><a href="agents/">AI Agents</a></li>
 <li><a href="api/">API Reference</a></li>
 </ul>
 <h2 id="license">License<a class="headerlink" href="#license" title="Permanent link">&para;</a></h2>
 <p>TENEX is released under the <strong>TENEX Non-Commercial License</strong>. Use is permitted
 for non-commercial purposes only, and the license must be reproduced in copies
 and derivative works. For commercial licensing, contact Daewon Lee
-(dwlee@cau.ac.kr).</p>
+(dwlee@cau.ac.kr). This license does not apply to the third-party code
+listed in <code>THIRD_PARTY_NOTICES</code> (the files under <code>tenex/csrc/third_party/</code>
+and the portions of other files ported or derived from that code), which is
+governed by its own license. The methods and software that TENEX reproduces
+without including their code are cited in <a href="references/">References</a>.</p>
 
 
 
@@ -1196,10 +1284,10 @@ and derivative works. For commercial licensing, contact Daewon Lee
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       

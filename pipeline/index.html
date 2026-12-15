@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -80,7 +80,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#running-a-pipeline" class="md-skip">
+        <a href="#composing-pipelines" class="md-skip">
           Skip to content
         </a>
       
@@ -687,10 +687,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#the-basic-workflow" class="md-nav__link">
+  <a href="#building-a-pipeline" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The basic workflow
+        Building a pipeline
       
     </span>
   </a>
@@ -698,10 +698,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#reading-the-result" class="md-nav__link">
+  <a href="#pre-selection-vs-post-selection-transforms" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Reading the result
+        Pre-selection vs. post-selection transforms
       
     </span>
   </a>
@@ -709,10 +709,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#choosing-the-methods" class="md-nav__link">
+  <a href="#automatic-native-fusion-explain" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Choosing the methods
+        Automatic native fusion &amp; explain()
       
     </span>
   </a>
@@ -720,10 +720,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#feeding-data-through-run" class="md-nav__link">
+  <a href="#retaining-scores-and-intermediates" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Feeding data through run()
+        Retaining scores and intermediates
       
     </span>
   </a>
@@ -731,10 +731,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#when-to-use-the-engine-directly" class="md-nav__link">
+  <a href="#reusing-one-te-matrix-across-multiple-methods" class="md-nav__link">
     <span class="md-ellipsis">
       
-        When to use the engine directly
+        Reusing one TE matrix across multiple methods
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#end-to-end-trajectory-to-grn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        End-to-end trajectory to GRN
       
     </span>
   </a>
@@ -765,6 +776,34 @@
     
   
     Kernels and Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pseudotime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
   
 
     
@@ -952,6 +991,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -986,10 +1053,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#the-basic-workflow" class="md-nav__link">
+  <a href="#building-a-pipeline" class="md-nav__link">
     <span class="md-ellipsis">
       
-        The basic workflow
+        Building a pipeline
       
     </span>
   </a>
@@ -997,10 +1064,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#reading-the-result" class="md-nav__link">
+  <a href="#pre-selection-vs-post-selection-transforms" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Reading the result
+        Pre-selection vs. post-selection transforms
       
     </span>
   </a>
@@ -1008,10 +1075,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#choosing-the-methods" class="md-nav__link">
+  <a href="#automatic-native-fusion-explain" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Choosing the methods
+        Automatic native fusion &amp; explain()
       
     </span>
   </a>
@@ -1019,10 +1086,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#feeding-data-through-run" class="md-nav__link">
+  <a href="#retaining-scores-and-intermediates" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Feeding data through run()
+        Retaining scores and intermediates
       
     </span>
   </a>
@@ -1030,10 +1097,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#when-to-use-the-engine-directly" class="md-nav__link">
+  <a href="#reusing-one-te-matrix-across-multiple-methods" class="md-nav__link">
     <span class="md-ellipsis">
       
-        When to use the engine directly
+        Reusing one TE matrix across multiple methods
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#end-to-end-trajectory-to-grn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        End-to-end trajectory to GRN
       
     </span>
   </a>
@@ -1060,84 +1138,126 @@
   
 
 
-<h1 id="running-a-pipeline">Running a Pipeline<a class="headerlink" href="#running-a-pipeline" title="Permanent link">&para;</a></h1>
-<p><code>Pipeline</code> is the convenience layer that ties the two steps together. It computes
-the transfer-entropy (TE) matrix once and reuses it across several inference
-methods, so you do not recompute the expensive part for every method.</p>
-<p>Use it when you want more than one view of the same data, for example an
-FDR-thresholded network and a surrogate test side by side.</p>
-<h2 id="the-basic-workflow">The basic workflow<a class="headerlink" href="#the-basic-workflow" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">&quot;expression_data.csv&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">&quot;pseudotime.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;branch.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">engine</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TransferEntropyEngine</span><span class="p">(</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">data</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">data</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">variable_names</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">gene_names</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">Pipeline</span><span class="p">(</span><span class="n">engine</span><span class="p">,</span> <span class="n">fdr</span><span class="o">=</span><span class="mf">0.05</span><span class="p">)</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">pr</span> <span class="o">=</span> <span class="n">pipe</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">methods</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;fdr&quot;</span><span class="p">,</span> <span class="s2">&quot;surrogate_test&quot;</span><span class="p">],</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">method_kwargs</span><span class="o">=</span><span class="p">{</span><span class="s2">&quot;surrogate_test&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;n_surrogates&quot;</span><span class="p">:</span> <span class="mi">100</span><span class="p">}},</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="p">)</span>
+<h1 id="composing-pipelines">Composing Pipelines<a class="headerlink" href="#composing-pipelines" title="Permanent link">&para;</a></h1>
+<p><code>tenex.Pipeline</code> unifies end-to-end execution across estimators, score
+transforms, link selectors, and post-selection edge transforms in a single
+immutable object.</p>
+<p>Every pipeline follows one grammar:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>[Estimator?, *ScoreTransforms, Selector?, *EdgeTransforms]
 </code></pre></div>
-<p>The TE matrix is computed on the first method and cached, so the second method
-reuses it. The keyword defaults passed at construction (here <code>fdr=0.05</code>) apply to
-every method unless a per-method override is given.</p>
-<h2 id="reading-the-result">Reading the result<a class="headerlink" href="#reading-the-result" title="Permanent link">&para;</a></h2>
-<p><code>run()</code> returns a <code>PipelineResult</code>. Each requested method is available as an
-attribute named after the method, and the shared TE matrix is on <code>.matrix</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">grn</span><span class="p">,</span> <span class="n">trimmed</span> <span class="o">=</span> <span class="n">pr</span><span class="o">.</span><span class="n">fdr</span>           <span class="c1"># (grn, trimmed): FDR + DPI-trimmed edges</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">st</span> <span class="o">=</span> <span class="n">pr</span><span class="o">.</span><span class="n">surrogate_test</span>          <span class="c1"># SurrogateTestResult: effective TE, p-values, edges</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">te</span> <span class="o">=</span> <span class="n">pr</span><span class="o">.</span><span class="n">matrix</span>                  <span class="c1"># the cached (n_genes, n_genes) TE matrix</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">grn</span><span class="p">)</span><span class="si">}</span><span class="s2"> edges, </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">st</span><span class="o">.</span><span class="n">grn</span><span class="p">)</span><span class="si">}</span><span class="s2"> significant under the surrogate test&quot;</span><span class="p">)</span>
+<h2 id="building-a-pipeline">Building a pipeline<a class="headerlink" href="#building-a-pipeline" title="Permanent link">&para;</a></h2>
+<p>Pass a list of components to <code>Pipeline(...)</code> or chain them with the pipe
+operator (<code>|</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">te</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">binning</span><span class="o">=</span><span class="s2">"FSBW-L"</span><span class="p">)</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">nd</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">)</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">clr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">CLR</span><span class="p">()</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">fdr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">te</span> <span class="o">|</span> <span class="n">nd</span> <span class="o">|</span> <span class="n">clr</span> <span class="o">|</span> <span class="n">fdr</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="c1"># Equivalent to: tnx.Pipeline([te, nd, clr, fdr])</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
-<p><code>pr.get("fdr")</code> is the explicit form of <code>pr.fdr</code>, and <code>pr.te_result</code> is the full
-<code>TransferEntropyResult</code> behind <code>pr.matrix</code>.</p>
-<h2 id="choosing-the-methods">Choosing the methods<a class="headerlink" href="#choosing-the-methods" title="Permanent link">&para;</a></h2>
-<p><code>methods</code> accepts any registered inference method. The matrix-based methods read
-only the TE matrix, while the surrogate test reuses the discretized bins that the
-pipeline already holds:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">pr</span> <span class="o">=</span> <span class="n">pipe</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">methods</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;fdr&quot;</span><span class="p">,</span> <span class="s2">&quot;clr&quot;</span><span class="p">,</span> <span class="s2">&quot;nd&quot;</span><span class="p">,</span> <span class="s2">&quot;surrogate_test&quot;</span><span class="p">])</span>
+<p>Structural incompatibilities (such as placing <code>CLR</code> after a selector, or placing
+<code>SurrogateTest</code> / <code>TRACE</code> / <code>POINT</code> after score transforms) are rejected
+immediately at pipeline construction time, before any GPU work runs.</p>
+<h2 id="pre-selection-vs-post-selection-transforms">Pre-selection vs. post-selection transforms<a class="headerlink" href="#pre-selection-vs-post-selection-transforms" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Placing <code>NetworkDeconvolution</code> <strong>before</strong> a selector deconvolves the full
+  <code>(n, n)</code> score matrix prior to thresholding.</li>
+<li>Placing <code>NetworkDeconvolution</code> <strong>after</strong> a selector reweights only the
+  selected directed edges on the GPU without copying data to the host.
+  The original selected graph is preserved on <code>result.raw_grn</code>.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">weighted</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">)</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">weighted</span><span class="o">.</span><span class="n">grn</span>       <span class="c1"># deconvolved edge weights</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">weighted</span><span class="o">.</span><span class="n">raw_grn</span>   <span class="c1"># original effective-TE edge weights</span>
 </code></pre></div>
-<p>Per-method parameters go in <code>method_kwargs</code>, keyed by method name:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">pr</span> <span class="o">=</span> <span class="n">pipe</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">methods</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;fdr&quot;</span><span class="p">,</span> <span class="s2">&quot;surrogate_test&quot;</span><span class="p">],</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="n">method_kwargs</span><span class="o">=</span><span class="p">{</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>        <span class="s2">&quot;fdr&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;is_trimming&quot;</span><span class="p">:</span> <span class="kc">True</span><span class="p">},</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>        <span class="s2">&quot;surrogate_test&quot;</span><span class="p">:</span> <span class="p">{</span><span class="s2">&quot;n_surrogates&quot;</span><span class="p">:</span> <span class="mi">200</span><span class="p">,</span> <span class="s2">&quot;shuffle_method&quot;</span><span class="p">:</span> <span class="s2">&quot;block&quot;</span><span class="p">},</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="p">},</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="p">)</span>
+<h2 id="automatic-native-fusion-explain">Automatic native fusion &amp; <code>explain()</code><a class="headerlink" href="#automatic-native-fusion-explain" title="Permanent link">&para;</a></h2>
+<p>Inspect how TENEX will execute a pipeline before running it:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">pipe</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># {'mode': 'staged_device', 'device': 'cuda:0', 'estimator': 'histogram', ...}</span>
 </code></pre></div>
-<p>See <a href="../inference/">Inferring Gene Networks</a> for what each method returns.</p>
-<h2 id="feeding-data-through-run">Feeding data through run()<a class="headerlink" href="#feeding-data-through-run" title="Permanent link">&para;</a></h2>
-<p>You do not have to build the engine yourself. A <code>Pipeline</code> can take the data
-directly in <code>run()</code>, and <code>configure()</code> sets the keywords forwarded to the compute
-step. This is the recommended form for a one-shot analysis:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">pr</span> <span class="o">=</span> <span class="p">(</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">Pipeline</span><span class="p">(</span><span class="n">fdr</span><span class="o">=</span><span class="mf">0.05</span><span class="p">)</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="o">.</span><span class="n">configure</span><span class="p">(</span><span class="n">binning_method</span><span class="o">=</span><span class="s2">&quot;FSBW-L&quot;</span><span class="p">,</span> <span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="o">.</span><span class="n">run</span><span class="p">(</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>        <span class="n">data</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">data</span><span class="p">,</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>        <span class="n">variable_names</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">gene_names</span><span class="p">,</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>        <span class="n">methods</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;fdr&quot;</span><span class="p">],</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>    <span class="p">)</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="p">)</span>
+<p>Execution modes chosen deterministically before execution:</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Triggered when</th>
+<th>Memory behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>native_trajectory</code></td>
+<td><code>trajectory=...</code> is passed</td>
+<td>Single C++/CUDA call (<code>run_device</code>): cell selection, stable sort, column gather, binning, TE, testing, DPI on one GPU</td>
+</tr>
+<tr>
+<td><code>native_surrogate</code></td>
+<td>Single GPU + <code>HistogramTE</code> + <code>SurrogateTest(shuffle="auto"\|"mirror"\|"circular", p_method="auto"\|"pooled")</code></td>
+<td>Single C++/CUDA call (<code>native_pipeline</code>) with device-resident outputs</td>
+</tr>
+<tr>
+<td><code>native_gaussian_surrogate</code></td>
+<td>GPU(s) + <code>GaussianTE</code> + <code>SurrogateTest</code></td>
+<td>Native CUDA Gaussian surrogate kernels</td>
+</tr>
+<tr>
+<td><code>native_point</code></td>
+<td>GPU(s) + <code>POINT</code> (standalone or after <code>HistogramTE</code>/<code>GaussianTE</code>)</td>
+<td>Native CUDA POINT engine</td>
+</tr>
+<tr>
+<td><code>staged_device</code></td>
+<td>All other combinations (e.g. <code>NetworkDeconvolution</code>, <code>CLR</code>, <code>FDR</code>, <code>TRACE</code>, multi-GPU, CPU)</td>
+<td>Stage-by-stage execution keeping <code>ScoreMatrix</code> and <code>GRN</code> tensors resident on device</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p><strong>Note on <code>NetworkDeconvolution(spectral_norm=...)</code></strong>:
+<code>spectral_norm="auto"</code> consistently uses <span class="arithmatex">\(O(n^2)\)</span> Lanczos across both eager
+calls and <code>Pipeline</code> (bit-identical across GPUs and CPU, scaling to 25,000+
+genes). Pass <code>spectral_norm="svd"</code> explicitly when you want exact cuSOLVER SVD.</p>
+</blockquote>
+<h2 id="retaining-scores-and-intermediates">Retaining scores and intermediates<a class="headerlink" href="#retaining-scores-and-intermediates" title="Permanent link">&para;</a></h2>
+<p>Pass <code>keep_scores=True</code>, <code>keep_statistics=True</code>, or <code>return_intermediates=True</code>
+to inspect intermediate GPU-resident stages without copying them to the host:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">return_intermediates</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">te_tensor</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">intermediates</span><span class="p">[</span><span class="s2">"te"</span><span class="p">]</span><span class="o">.</span><span class="n">to_torch</span><span class="p">()</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">clr_cupy</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">intermediates</span><span class="p">[</span><span class="s2">"clr"</span><span class="p">]</span><span class="o">.</span><span class="n">to_cupy</span><span class="p">()</span>
 </code></pre></div>
-<p>Calling <code>run()</code> again with a different data array rebuilds the engine and drops
-the cached matrix. Changing a <code>configure()</code> value also invalidates the cache, so
-the next access recomputes with the new settings.</p>
-<h2 id="when-to-use-the-engine-directly">When to use the engine directly<a class="headerlink" href="#when-to-use-the-engine-directly" title="Permanent link">&para;</a></h2>
-<p>If you only need one network, the engine plus <code>NetWeaver</code> is simpler and just as
-fast. Reach for <code>Pipeline</code> when you want the TE matrix reused across several
-inference methods without recomputing it. The two styles share the same compute
-path, so the resulting matrix is identical.</p>
+<h2 id="reusing-one-te-matrix-across-multiple-methods">Reusing one TE matrix across multiple methods<a class="headerlink" href="#reusing-one-te-matrix-across-multiple-methods" title="Permanent link">&para;</a></h2>
+<p>In eager mode, compute <code>ScoreMatrix</code> once and pass it to as many transforms and
+selectors as needed. Analytic p-value selection uses host copies. <code>TRACE</code> reads the TE of every pair, so this example assumes that <code>data</code>
+carries no source list (a <code>ScoreMatrix</code> computed with sources raises
+<code>ValueError</code> in <code>TRACE</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">r_fdr</span>   <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">r_clr</span>   <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">CLR</span><span class="p">()</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">))(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">r_nd</span>    <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">()</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">))(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">r_surr</span>  <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">r_trace</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TRACE</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="end-to-end-trajectory-to-grn">End-to-end trajectory to GRN<a class="headerlink" href="#end-to-end-trajectory-to-grn" title="Permanent link">&para;</a></h2>
+<p>The fused trajectory pipeline computes histogram TE. Use the default
+<code>FDR(use_p_values=False)</code> or <code>SurrogateTest</code>. Requesting analytic p-values
+through <code>FDR(use_p_values=True)</code> raises <code>ValueError</code>.</p>
+<p>Pass a <code>PseudotimeResult</code> (or method specification) directly to any compatible
+<code>Pipeline</code> or to <code>tnx.trajectory_grn</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">pt</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"slingshot"</span><span class="p">,</span> <span class="n">adata</span><span class="p">,</span> <span class="n">basis</span><span class="o">=</span><span class="s2">"X_pca"</span><span class="p">,</span> <span class="n">cluster_key</span><span class="o">=</span><span class="s2">"leiden"</span><span class="p">,</span> <span class="n">start_cluster</span><span class="o">=</span><span class="s2">"0"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">()</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="n">trajectory</span><span class="o">=</span><span class="n">pt</span><span class="p">,</span> <span class="n">lineage</span><span class="o">=</span><span class="s2">"Lineage1"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
 
 
 
@@ -1197,10 +1317,10 @@ path, so the resulting matrix is identical.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       

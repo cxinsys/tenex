@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -642,10 +642,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-compute-does" class="md-nav__link">
+  <a href="#what-histogramte-does" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What compute() does
+        What HistogramTE does
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#device-resident-end-to-end-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Device-resident end-to-end execution
       
     </span>
   </a>
@@ -664,6 +675,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#choosing-the-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing the backend
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#setting-the-time-lag" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -671,6 +693,161 @@
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gaussian-transfer-entropy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gaussian transfer entropy
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Gaussian transfer entropy">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#total-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Total counts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multivariate-gaussian-transfer-entropy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multivariate Gaussian transfer entropy
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Multivariate Gaussian transfer entropy">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#analytic-p-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Analytic p-values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#precision-and-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Precision and memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preprocessing-and-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preprocessing and outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multivariate-histogram-transfer-entropy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multivariate histogram transfer entropy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lags
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gemm-path-and-precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GEMM path and precision
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sparse-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approximations-and-pinned-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approximations and pinned settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#memory-and-gpus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory and GPUs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#surrogate-test-of-the-gaussian-te" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surrogate test of the Gaussian TE
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -694,16 +871,50 @@
     </span>
   </a>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#understanding-the-result" class="md-nav__link">
+    <nav class="md-nav" aria-label="Numerical reproducibility">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reproducibility-across-devices" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Understanding the result
+        Reproducibility across devices
       
     </span>
   </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understanding-scorematrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Understanding ScoreMatrix
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Understanding ScoreMatrix">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#choosing-storage-and-export-dtypes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing storage and export dtypes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -853,6 +1064,34 @@
     
   
     Kernels and Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pseudotime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
   
 
     
@@ -1040,6 +1279,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1085,10 +1352,21 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-compute-does" class="md-nav__link">
+  <a href="#what-histogramte-does" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What compute() does
+        What HistogramTE does
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#device-resident-end-to-end-execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Device-resident end-to-end execution
       
     </span>
   </a>
@@ -1107,6 +1385,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#choosing-the-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing the backend
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#setting-the-time-lag" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1114,6 +1403,161 @@
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gaussian-transfer-entropy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gaussian transfer entropy
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Gaussian transfer entropy">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#total-counts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Total counts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multivariate-gaussian-transfer-entropy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multivariate Gaussian transfer entropy
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Multivariate Gaussian transfer entropy">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#analytic-p-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Analytic p-values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#precision-and-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Precision and memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preprocessing-and-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preprocessing and outputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#multivariate-histogram-transfer-entropy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multivariate histogram transfer entropy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lags" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lags
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gemm-path-and-precision" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GEMM path and precision
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sparse-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#approximations-and-pinned-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approximations and pinned settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#memory-and-gpus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory and GPUs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#surrogate-test-of-the-gaussian-te" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Surrogate test of the Gaussian TE
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1137,16 +1581,50 @@
     </span>
   </a>
   
-</li>
-      
-        <li class="md-nav__item">
-  <a href="#understanding-the-result" class="md-nav__link">
+    <nav class="md-nav" aria-label="Numerical reproducibility">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reproducibility-across-devices" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Understanding the result
+        Reproducibility across devices
       
     </span>
   </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understanding-scorematrix" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Understanding ScoreMatrix
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Understanding ScoreMatrix">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#choosing-storage-and-export-dtypes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choosing storage and export dtypes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1239,110 +1717,1173 @@
 <h1 id="computing-transfer-entropy">Computing Transfer Entropy<a class="headerlink" href="#computing-transfer-entropy" title="Permanent link">&para;</a></h1>
 <p>This page covers the workflow most users run every day. It loads a dataset,
 computes the pairwise transfer-entropy (TE) matrix, and inspects or saves it.
-Every snippet is runnable as-is once you point it at your own files.</p>
+Later examples assume the indicated inputs and device are available.</p>
 <h2 id="the-basic-workflow">The basic workflow<a class="headerlink" href="#the-basic-workflow" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="c1"># 1. Load and align the data (filter by branch, order by pseudotime).</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">&quot;expression_data.csv&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">&quot;pseudotime.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;branch.txt&quot;</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">data</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">io</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">"expression_data.csv"</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">"pseudotime.txt"</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">"branch.txt"</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="c1"># 2. Compute the n x n TE matrix. The kernel and device are chosen automatically.</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">engine</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TransferEntropyEngine</span><span class="p">(</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">data</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">data</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">variable_names</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">gene_names</span><span class="p">,</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="p">)</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="c1"># 3. Use the result.</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="n">te</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">matrix</span>          <span class="c1"># (n_genes, n_genes) float32, te[i, j] = TE(i -&gt; j)</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="nb">print</span><span class="p">(</span><span class="n">te</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">kernel</span><span class="p">)</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">te</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">binning</span><span class="o">=</span><span class="s2">"FSBW-L"</span><span class="p">)</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">te</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="c1"># 3. Use the device-native ScoreMatrix (torch.Tensor on scores.device).</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">scores</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">scores</span><span class="o">.</span><span class="n">device</span><span class="p">,</span> <span class="n">scores</span><span class="o">.</span><span class="n">kernel</span><span class="p">)</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="n">te_numpy</span> <span class="o">=</span> <span class="n">scores</span><span class="o">.</span><span class="n">matrix_numpy</span><span class="p">()</span>       <span class="c1"># explicit host NumPy copy when needed</span>
 </code></pre></div>
-<p><code>result</code> is a <code>TransferEntropyResult</code>. Its <code>.matrix</code> is a NumPy-compatible array,
-and it also carries the metadata that the inference step reuses.</p>
-<h2 id="what-compute-does">What <code>compute()</code> does<a class="headerlink" href="#what-compute-does" title="Permanent link">&para;</a></h2>
-<p>A single call runs the whole pipeline:</p>
+<p><code>scores</code> is a device-native <code>ScoreMatrix</code>. Its <code>.matrix</code> is a <code>torch.Tensor</code>
+on <code>.device</code> (<code>cuda:0</code> or <code>cpu</code>), and it carries the discretized bins and
+metadata that downstream transforms and selectors reuse without host copies.</p>
+<h2 id="what-histogramte-does">What <code>HistogramTE</code> does<a class="headerlink" href="#what-histogramte-does" title="Permanent link">&para;</a></h2>
+<p>A single call runs the whole estimation pipeline:</p>
 <ol>
 <li><strong>Discretization and dense remapping.</strong> Continuous expression is binned with
    the bandwidth-based FSBW-L scheme, then the used bins of each gene are
    renumbered to consecutive integers. The largest count across genes is
-   <code>result.b_max</code>.</li>
+   <code>scores.bin_max_alg</code>. The largest count in the TE computation, after
+   coarsening or a bin limit, is <code>scores.bin_max</code>.</li>
 <li><strong>Kernel selection.</strong> TENEX picks the fastest CUDA kernel that fits the data
-   and the device, or the CPU fallback when no GPU is present. The choice is
-   deterministic, and the selected kernel is reported as <code>result.kernel</code>. See
+   and the device, or the native C++ CPU kernel when running on CPU. The choice
+   is deterministic and reported as <code>scores.kernel</code>. See
    <a href="../kernels/">Kernels and Performance</a>.</li>
 <li><strong>TE computation.</strong> The kernel counts the joint histograms and evaluates the
    TE formula for every ordered gene pair.</li>
 </ol>
+<p>These stages run by default in one native call (<code>backend="auto"</code> → <code>"native"</code>):
+C++/CUDA on a GPU, and C++ on the CPU for FSBW-L binning. <code>scores.backend</code>
+reports which implementation ran. See
+<a href="#choosing-the-backend">Choosing the backend</a>.</p>
 <p>You do not need to configure any of this for a normal run. The options below are
 there when you want to control the device, the lag, or the output.</p>
-<h2 id="choosing-the-device">Choosing the device<a class="headerlink" href="#choosing-the-device" title="Permanent link">&para;</a></h2>
-<p>By default <code>accelerator="auto"</code> uses the GPU when one is available and falls back
-to the CPU otherwise. <code>devices</code> accepts a list of GPU indices, an integer count,
-or <code>"auto"</code>/<code>-1</code> for all GPUs:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># A specific GPU, by index</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    <span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>    <span class="n">devices</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">)</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="c1"># Several specific GPUs (work is split across them)</span>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>    <span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span>
-<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>    <span class="n">devices</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">],</span>
-<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="p">)</span>
-<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
-<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># The first N GPUs (an integer is a count, not an index)</span>
-<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span>
-<a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>    <span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;gpu&quot;</span><span class="p">,</span>
-<a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>    <span class="n">devices</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
-<a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="p">)</span>
-<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>
-<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="c1"># CPU only</span>
-<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;cpu&quot;</span><span class="p">)</span>
+<h2 id="device-resident-end-to-end-execution">Device-resident end-to-end execution<a class="headerlink" href="#device-resident-end-to-end-execution" title="Permanent link">&para;</a></h2>
+<p>On CUDA, <code>HistogramTE</code> keeps its outputs in device memory: <code>scores.matrix</code> and
+<code>scores.bins</code> are CUDA <code>torch.Tensor</code> objects, and no host copy is performed
+unless you call <code>.to_numpy()</code>, <code>.matrix_numpy()</code>, or <code>.cpu()</code>. With fewer
+sources than genes the result holds only the computed pair values (<code>4 * s * (n - 1)</code>
+bytes) and materializes the full <code>(n, n)</code> tensor on the GPU only when <code>.matrix</code>
+is accessed. <code>FDR(scores)</code> reads those pair values in place on the GPU:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>   <span class="c1"># TE matrix and bins on GPU</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">res</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>       <span class="c1"># thresholded in place on GPU</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">te_np</span> <span class="o">=</span> <span class="n">scores</span><span class="o">.</span><span class="n">matrix_numpy</span><span class="p">()</span>                          <span class="c1"># explicit host copy, only when needed</span>
 </code></pre></div>
-<p>For large datasets, multiple GPUs shorten the compute phase roughly linearly.
-The preprocessing phases are unaffected, because they run before the work is
-distributed across devices, so the speedup is largest when the compute phase
-dominates (the atlas-scale datasets).</p>
+<p><code>Pipeline</code> chains estimation, optional transforms, and selection into a single
+native GPU workflow with zero intermediate host copies:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">net</span> <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">))(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">src</span><span class="p">,</span> <span class="n">tgt</span> <span class="o">=</span> <span class="n">net</span><span class="o">.</span><span class="n">grn</span><span class="o">.</span><span class="n">pairs</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">net</span><span class="o">.</span><span class="n">grn</span><span class="o">.</span><span class="n">pairs</span><span class="p">[:,</span> <span class="mi">1</span><span class="p">]</span>    <span class="c1"># CUDA int64 tensors</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">test</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_statistics</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">effective_te</span> <span class="o">=</span> <span class="n">test</span><span class="o">.</span><span class="n">grn</span><span class="o">.</span><span class="n">edge_scores</span>                     <span class="c1"># CUDA float32 tensor</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">p</span> <span class="o">=</span> <span class="n">test</span><span class="o">.</span><span class="n">p_values</span>                                       <span class="c1"># (n, n) CUDA tensor</span>
+</code></pre></div>
+<p>Both produce the exact same edges bit for bit as the established reference path.
+The native entries return unused PyTorch cache blocks to the device before
+planning memory from free VRAM, and restore the caller's current device
+afterwards.</p>
+<p>This is a native pipeline rather than one monolithic kernel: global operations
+such as sorting and BH correction require synchronization between kernel
+launches. Runs without coarsening (TENEX-NC) use shared-memory histograms where
+they fit and route only oversized gene pairs through a batched global-memory
+histogram kernel. The <code>"torch"</code> backend of <code>HistogramTE</code> remains the reference
+implementation. For every supported native configuration, the final bins, TE
+matrix, statistical outputs, selected edge pairs, and selected-edge values
+match the established path bit for bit.</p>
+<p>For the pooled empirical null, raw surrogate TE values remain in CUDA memory
+when they fit, and otherwise stream through planned tiles. The native backend
+standardizes and sorts one sparsity stratum at a time; strata exceeding one
+radix-sort call are split into sorted chunks whose exceedance counts are
+summed, producing the exact same empirical p-values.</p>
+<h2 id="choosing-the-device">Choosing the device<a class="headerlink" href="#choosing-the-device" title="Permanent link">&para;</a></h2>
+<p>All TENEX estimators, transforms, selectors, pipelines, and pseudotime entry
+points use a single <code>device</code> parameter:</p>
+<ul>
+<li><code>"auto"</code> / <code>None</code> <em>(default)</em>: stays on the input's CUDA device if input is
+  already on CUDA; otherwise selects the current default CUDA GPU (single GPU)
+  if available, or <code>"cpu"</code> otherwise.</li>
+<li><code>"cpu"</code>: force CPU execution.</li>
+<li><code>"cuda"</code> / <code>"cuda:i"</code> / <code>i</code> (<code>int</code>): specific single CUDA GPU.</li>
+<li><code>[0, 1]</code> / <code>"cuda:all"</code>: explicit multi-GPU execution.</li>
+</ul>
+<p>Running a small CPU-originated dataset on CUDA emits a one-time
+<code>tnx.SmallDataCUDAWarning</code> advising that <code>device="cpu"</code> may be faster, without
+ever switching devices automatically.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">te</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">coarsening</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># Single GPU (GPU 0)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">te</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1"># Several specific GPUs (work is split across them)</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">te</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">])</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1"># All available GPUs</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">te</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda:all"</span><span class="p">)</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="c1"># CPU only</span>
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">te</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cpu"</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="choosing-the-backend">Choosing the backend<a class="headerlink" href="#choosing-the-backend" title="Permanent link">&para;</a></h2>
+<p><code>backend</code> selects the implementation of <code>HistogramTE</code>, independently of the device:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># One native call (the default)</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">"native"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1"># Stage-by-stage execution from Python, for explicit kernel selection</span>
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">"torch"</span><span class="p">,</span> <span class="n">kernel</span><span class="o">=</span><span class="s2">"Full-SMEM"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><code>"native"</code> runs discretization, dense remapping, coarsening, the TE
+  computation, and the assembly of the matrix in one C++/CUDA call. On the CPU
+  it runs FSBW-L binning, dense remapping, merge to <code>bin_max_fix</code>, CPU-Kernel
+  TE, and assembly in one C++ call, matching <code>"torch"</code> bit for bit.</li>
+<li><code>"torch"</code> runs the stages one by one from Python with PyTorch tensors
+  between them. It is required for <code>kernel</code>, <code>binning_backend="numpy"</code> and
+  <code>binarization_backend</code>, and on the CPU for binarization and binning methods
+  other than FSBW-L.</li>
+<li><code>"auto"</code> (the default) is <code>"native"</code>. One of these settings with <code>"auto"</code> or
+  <code>"native"</code> raises <code>ValueError</code> that names it; give <code>backend="torch"</code> to run it.</li>
+</ul>
+<p>The selection is made before the computation. A failure of the selected backend
+raises an error and is never retried on the other backend. Both backends return
+identical matrices and bins bit for bit, so <code>SurrogateTest</code> and <code>TRACE</code> work on
+either result.</p>
+<p><code>scores.backend_reason</code> records why <code>"torch"</code> ran (or <code>None</code> for <code>"native"</code>).
+On GPUs with different shared-memory sizes, the native backend merges the bins
+of every GPU to the limit of the smallest one, as <code>"torch"</code> does.</p>
+<p>For large datasets, multiple GPUs shorten the compute phase roughly linearly.</p>
 <h2 id="setting-the-time-lag">Setting the time lag<a class="headerlink" href="#setting-the-time-lag" title="Permanent link">&para;</a></h2>
 <p>The lag <code>tau</code> controls how far ahead the future of a gene is read. The default
 of <code>1</code> matches FastTENET:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">2</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
+<h2 id="gaussian-transfer-entropy">Gaussian transfer entropy<a class="headerlink" href="#gaussian-transfer-entropy" title="Permanent link">&para;</a></h2>
+<p><code>tnx.GaussianTE</code> computes the TE of a linear Gaussian model from continuous
+values instead of histogram bins. It equals Granger causality divided by
+<code>2 ln 2</code>, in bits:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>TE(y -&gt; x) = -0.5 log2(1 - r^2)
+</code></pre></div>
+<p>where <code>r</code> is the partial correlation of <code>x(t + tau)</code> and <code>y(t)</code> given the own
+lags <code>x(t), ..., x(t - history + 1)</code> and the optional conditions at <code>t + tau</code>
+and <code>t</code>. Samples are pooled over segments (for example the time series of
+individual cells), a lag pair never crosses a segment boundary, and every
+variable is standardized within each segment by default.</p>
+<p>On the CPU the TE, partial correlation and p-value of each pair use their own
+logarithm, exponential and complementary error function, built from float64
+additions, multiplications and divisions in a fixed order (within one unit in
+the last place of the exact values). The CPU results are therefore the same
+bits on every host, whatever its C library or instruction set (see
+<a href="#reproducibility-across-devices">Reproducibility across devices</a>).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="c1"># X: cells x time points x genes</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="c1"># total_counts: cells x time points, total counts (UMIs) of each cell over all genes</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">gte</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>                          <span class="c1"># lag in time steps</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">history</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>                       <span class="c1"># own lags of the target</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">conditions</span><span class="o">=</span><span class="s2">"log_total_counts"</span><span class="p">,</span>   <span class="c1"># removes the factor shared by every gene of a cell</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="p">)</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">gte</span><span class="p">(</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>    <span class="n">X</span><span class="p">,</span>
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>    <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span>
+<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>    <span class="n">sources</span><span class="o">=</span><span class="n">tfs</span><span class="p">,</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>    <span class="n">total_counts</span><span class="o">=</span><span class="n">total_counts</span><span class="p">,</span>
+<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>    <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span>
+<a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a><span class="p">)</span>
+<a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a><span class="n">scores</span><span class="o">.</span><span class="n">matrix</span>                        <span class="c1"># TE(i -&gt; j) as CUDA torch.Tensor</span>
+<a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a><span class="n">scores</span><span class="o">.</span><span class="n">partial_correlation</span><span class="p">,</span> <span class="n">scores</span><span class="o">.</span><span class="n">p_values</span>
+</code></pre></div>
+<p>The segments follow from the shape of <code>X</code>. Other forms of the same data:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># cells joined in one samples x genes matrix, with a cell label for each row</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">segment_ids</span><span class="o">=</span><span class="n">cell_id</span><span class="p">,</span> <span class="n">conditions</span><span class="o">=</span><span class="n">log_total_counts</span><span class="p">,</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="p">)(</span><span class="n">M</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span> <span class="n">layout</span><span class="o">=</span><span class="s2">"samples_first"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="c1"># one series for each cell, of any lengths</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">20</span><span class="p">)([</span><span class="n">X_cell1</span><span class="p">,</span> <span class="n">X_cell2</span><span class="p">,</span> <span class="n">X_cell3</span><span class="p">],</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a>
+<a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="c1"># several named conditions</span>
+<a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span>
+<a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">conditions</span><span class="o">=</span><span class="p">{</span><span class="s2">"log_total_counts"</span><span class="p">:</span> <span class="s2">"auto"</span><span class="p">,</span> <span class="s2">"cycle"</span><span class="p">:</span> <span class="n">cycle_score</span><span class="p">},</span>
+<a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="p">)(</span><span class="n">X</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span> <span class="n">total_counts</span><span class="o">=</span><span class="n">total_counts</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<h3 id="total-counts">Total counts<a class="headerlink" href="#total-counts" title="Permanent link">&para;</a></h3>
+<p><code>conditions="log_total_counts"</code> asks TENEX for <code>log(1 + n)</code> of the total
+counts <code>n</code> (UMIs) of each sample over all genes. The counts are summed in
+int64, which is exact and independent of the order of the sums. The sums are
+converted to float64, and the logarithm uses only IEEE basic operations
+(<code>+</code>, <code>-</code>, <code>*</code> and <code>/</code>, each rounded once, and the exact <code>np.frexp</code>). The
+values are therefore the same bits on every machine. They equal
+<code>tnx.log_total_counts(...)</code> of the same counts bit for bit, and so do the TE
+results of the two forms. TENEX takes the counts from the first source that
+applies:</p>
+<ol>
+<li><code>total_counts=</code> on <code>ExpressionData</code> or the <code>GaussianTE(...)</code> call, in sample order.</li>
+<li>An <code>AnnData</code> given as <code>data</code>:</li>
+<li><code>adata.obs["total_counts"]</code> (<code>scanpy.pp.calculate_qc_metrics</code>)</li>
+<li><code>adata.obs["nCount_RNA"]</code> (objects converted from Seurat)</li>
+<li>the row sums of <code>adata.layers["counts"]</code>, <code>adata.raw.X</code>, and <code>adata.X</code>
+     when holding non-negative integers (non-integer layers are skipped with a warning).</li>
+<li>The expression data itself when it holds non-negative integer counts.</li>
+</ol>
+<p>A sum over only the provided variables issues a warning unless
+<code>total_counts_over_given_genes=True</code>. When no source applies, an error is
+raised listing how to provide total counts. The resolved source is recorded in
+<code>scores.condition_sources</code> and printed when <code>verbose=True</code>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># an AnnData with log-normalized X and the raw counts summed by scanpy.pp.calculate_qc_metrics</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="c1"># (adata.obs["total_counts"]), its cells taken in pseudotime order</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">order</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">adata</span><span class="o">.</span><span class="n">obs</span><span class="p">[</span><span class="s2">"dpt_pseudotime"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(),</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"stable"</span><span class="p">)</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="n">ordered</span> <span class="o">=</span> <span class="n">adata</span><span class="p">[</span><span class="n">order</span><span class="p">]</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">conditions</span><span class="o">=</span><span class="s2">"log_total_counts"</span><span class="p">)(</span><span class="n">ordered</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="n">scores</span><span class="o">.</span><span class="n">condition_sources</span>       <span class="c1"># {"log_total_counts": "adata.obs['total_counts']"}</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="c1"># the same values as an explicit array of the same cells</span>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="n">X</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">ordered</span><span class="o">.</span><span class="n">X</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="o">.</span><span class="n">T</span>        <span class="c1"># genes x cells</span>
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="n">genes</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">ordered</span><span class="o">.</span><span class="n">var_names</span><span class="p">)</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>    <span class="n">conditions</span><span class="o">=</span><span class="p">{</span><span class="s2">"log_total_counts"</span><span class="p">:</span> <span class="n">tnx</span><span class="o">.</span><span class="n">log_total_counts</span><span class="p">(</span><span class="n">ordered</span><span class="o">.</span><span class="n">obs</span><span class="p">[</span><span class="s2">"total_counts"</span><span class="p">]</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">())}</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="p">)(</span><span class="n">X</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">genes</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<p>The logarithm writes <code>1 + n = m 2^k</code> with <code>m</code> in <code>[sqrt(2)/2, sqrt(2))</code> and
+<code>f = m - 1</code>, and takes <code>log(1 + n) = k ln 2 + 2 atanh(f / (2 + f))</code>. The
+series of <code>atanh</code> runs to the power 21, and <code>ln 2</code> is split in two parts so
+that <code>k ln 2</code> keeps its accuracy. <code>1 + n</code> is exact for integers below <code>2^53</code>,
+and a correction term covers the rounding of <code>1 + x</code> for other values. The
+error against mpmath (160 bits) is at most 0.592 ulp over 5.6 million
+integers, and at most 0.765 ulp over 262,144 random non-integers.</p>
+<p>The total counts must follow the samples of the data. <code>tnx.io.load_scrna(..., total_counts=...)</code>
+filters and orders the counts with the expression columns and attaches them on
+the returned <code>ExpressionData.total_counts</code>, which <code>GaussianTE</code> reads
+automatically.</p>
+<h3 id="multivariate-gaussian-transfer-entropy">Multivariate Gaussian transfer entropy<a class="headerlink" href="#multivariate-gaussian-transfer-entropy" title="Permanent link">&para;</a></h3>
+<p>The mGTE estimator, <code>tnx.MultivariateGaussianTE</code>, takes a contiguous count
+array or CUDA tensor of shape <code>(cells, time, genes)</code>. Each cell is a separate
+series. For each target it fits its current expression, every candidate TF
+other than itself, and optional expression PCs to predict the target's future
+expression. The score of a TF is its Gaussian conditional TE given the other
+predictors at the current time.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">mv</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">MultivariateGaussianTE</span><span class="p">(</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">half_life</span><span class="o">=</span><span class="mf">24.0</span><span class="p">,</span> <span class="n">n_components</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">burn_in</span><span class="o">=</span><span class="mi">48</span><span class="p">,</span> <span class="n">deconvolve</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">p_values</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="p">)</span>
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="n">fit</span> <span class="o">=</span> <span class="n">mv</span><span class="p">(</span><span class="n">counts</span><span class="p">,</span> <span class="n">sources</span><span class="o">=</span><span class="n">tf_indices</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>  <span class="c1"># integer indices into the gene axis</span>
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="n">fit</span><span class="o">.</span><span class="n">matrix</span>               <span class="c1"># conditional Gaussian TE in bits, CUDA tensor (n_sources, n_genes)</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="n">fit</span><span class="o">.</span><span class="n">partial_correlation</span>  <span class="c1"># signed partial correlation tensor on CUDA</span>
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="n">fit</span><span class="o">.</span><span class="n">p_values</span>             <span class="c1"># two-sided float64 p-values on CUDA (when p_values=True)</span>
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">fit</span><span class="o">.</span><span class="n">deconvolved</span>          <span class="c1"># directed ND of absolute partial correlations on CUDA</span>
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">net</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">use_p_values</span><span class="o">=</span><span class="kc">True</span><span class="p">)(</span><span class="n">fit</span><span class="p">)</span>
+</code></pre></div>
+<h4 id="analytic-p-values">Analytic p-values<a class="headerlink" href="#analytic-p-values" title="Permanent link">&para;</a></h4>
+<p>Set <code>p_values=True</code> to test each source coefficient in the regression for
+its target. The model predicts expression at <code>t + tau</code> from the target,
+other candidate sources and PCs at <code>t</code>, without an intercept. For each target,
+let <code>p</code> count the predictors retained after excluding the target from the
+source list and dropping dependent columns. The pivot threshold is <code>1e-12</code>
+times the column variance. Self-pairs and unidentifiable effects get a p-value
+of 1.</p>
+<ul>
+<li>For <code>C &gt;= max(20, p + 2)</code> independent cells, TENEX uses a cluster-robust
+  variance estimate scaled by <code>C / (C - p)</code>. The t distribution has
+  <code>max(1, (C_eff - 1)(C - p) / C)</code> degrees of freedom, where <code>C_eff</code> is
+  the effective number of cells based on their regression weights.</li>
+<li>With fewer cells, TENEX uses a Bartlett adjustment for autocorrelation
+  in the residuals within each cell. It uses the larger of the pooled and
+  maximum individual adjustment factors. The degrees of freedom are limited
+  by the least informative cell, with a further division of that limit by
+  <code>tau</code> when <code>tau &gt;= 2</code>.</li>
+</ul>
+<p>For an identifiable source with a nondegenerate reduced fit, a full residual
+norm at most <code>1e-12</code> times the reduced norm gives the minimum p-value
+<code>2^-149</code>. TENEX compares both norms in float64. A partial correlation can
+round to +1 or −1 even when the residual exceeds this threshold. For such
+inexact fits, negligible cluster variance gives a p-value of 1.</p>
+<p><strong>Limitations.</strong> The test assumes independent cells. Nearly identical cells
+or a source that varies in only one cell can make inference unreliable.
+In simulations with independent genes and BH at <code>q = 0.01</code> (20 to 40 data
+sets in each setting), the cluster test selected no false edges with 25 or
+60 cells. At most 0.5% of pairs had a p-value at or below 0.01. The Bartlett
+adjustment selected no false edges in the settings with 5 or 24 cells.
+For a single slowly varying trajectory, up to 4.8% of pairs passed the
+nominal 0.01 threshold and up to 12 of 40 data sets had a false edge.
+Treat single-trajectory p-values as approximate.</p>
+<p>TENEX performs the regression in float64 for this test. SciPy evaluates
+the t distribution on the CPU and TENEX returns the two-sided float64
+p-values on the selected GPU. See <a href="../inference/#analytic-p-values">analytic selection</a>
+for how to select edges.</p>
+<h4 id="precision-and-memory">Precision and memory<a class="headerlink" href="#precision-and-memory" title="Permanent link">&para;</a></h4>
+<p>The default score computation uses float32 matrix products over fixed
+blocks and accumulates them in float64. It retries poorly conditioned fits
+in exact form. With the default <code>gemm_precision="float64"</code>, set
+<code>exact_form=True</code> to use integer sums of digit products for reproducible
+scores across GPU models. Explicit <code>gemm_precision="float32"</code> keeps
+regression products in float32 even with <code>exact_form=True</code>. Poorly
+conditioned fits in that mode raise an error. <code>output_dtype</code> controls
+storage separately.</p>
+<p>The default regression partitions the input into segments of 16,384 lagged
+rows and splits wide inputs into column tiles. Available memory and
+<code>batch_cells</code> affect how many segments run together. They leave product
+shapes unchanged on a given GPU model. The p-value calculation uses fixed
+blocks determined by the input shape <strong>and</strong> <code>batch_cells</code>. Free memory
+affects caching between passes. Keep <code>batch_cells</code> fixed when comparing
+p-values on the same GPU model. If a required block or the PCA workspace
+cannot fit on the GPU, TENEX raises <code>ValueError</code>.</p>
+<h4 id="preprocessing-and-outputs">Preprocessing and outputs<a class="headerlink" href="#preprocessing-and-outputs" title="Permanent link">&para;</a></h4>
+<p>Passing a half-life applies exponential accumulation to the TF counts before
+taking <code>log1p</code> and standardizing, with a fresh filter for each cell. The fit
+excludes predictor times before <code>burn_in</code> and never forms a pair across cells.
+PCA uses at most 50,000 rows selected with seed 0 by default. The optional
+<code>pca_sample_indices</code> parameter pins the flattened row indices.</p>
+<p>The CUDA extension computes the preprocessing, PCA, cross products and
+regressions, and optional deconvolution. Only the final matrices are exposed
+as GPU tensors. Host counts are uploaded in cell batches, and a CUDA input
+from PyTorch, CuPy or another DLPack producer is read in place. The accepted
+input dtypes are signed integers through int64, uint8, uint16, uint32,
+float32 and float64. Host inputs are uploaded in their original dtype.
+The TE and partial correlation outputs are float32 by default and support
+<code>output_dtype="float64"</code>. The optional ND output is float32. Set <code>nd_scale</code>
+strictly between zero and one to control the strength of the correction.
+It defaults to <code>0.99</code>.
+<code>torch.from_dlpack(fit)</code> and
+<code>cupy.from_dlpack(fit)</code> share the TF-by-gene TE matrix on CUDA. Pass a result
+attribute such as <code>fit.deconvolved</code> to share that matrix instead.</p>
+<p>PCA accumulates the covariance over cell batches, with one batch of sampled
+rows in device memory at a time. Deconvolution solves a system of size equal
+to the number of candidate TFs.
+The combined number of TFs, PCs, and the target's current value can be at
+most 72.</p>
+<h3 id="multivariate-histogram-transfer-entropy">Multivariate histogram transfer entropy<a class="headerlink" href="#multivariate-histogram-transfer-entropy" title="Permanent link">&para;</a></h3>
+<p>The mHTE estimator, <code>tnx.MultivariateHistogramTE</code>, computes conditional
+histogram TE on 3-D <code>(cells, time, genes)</code> count series on either CUDA or CPU.
+For each target it constructs linear summaries of the conditioning TFs and
+optional expression PCs, applies exact quantile binning (<code>num_bins</code>, default
+<code>2</code>), and estimates <span class="arithmatex">\(I(x_i(t); F_g \mid \hat{y}, \hat{x})\)</span> in bits. Results are
+bit-identical across CUDA GPUs, CPU, and batch plans.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">mvhte</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">MultivariateHistogramTE</span><span class="p">(</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span>
+<a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>    <span class="n">half_life</span><span class="o">=</span><span class="mf">24.0</span><span class="p">,</span>
+<a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>    <span class="n">n_components</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>    <span class="n">burn_in</span><span class="o">=</span><span class="mi">48</span><span class="p">,</span>
+<a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>    <span class="n">num_bins</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+<a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>    <span class="n">target_form</span><span class="o">=</span><span class="s2">"change"</span><span class="p">,</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>    <span class="n">conditioning</span><span class="o">=</span><span class="s2">"summaries"</span><span class="p">,</span>
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>    <span class="n">clr</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="p">)</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="n">fit</span> <span class="o">=</span> <span class="n">mvhte</span><span class="p">(</span><span class="n">counts</span><span class="p">,</span> <span class="n">sources</span><span class="o">=</span><span class="n">tf_indices</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="n">fit</span><span class="o">.</span><span class="n">matrix</span>   <span class="c1"># conditional histogram TE in bits (n_sources, n_genes)</span>
+<a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a><span class="n">fit</span><span class="o">.</span><span class="n">clr</span>      <span class="c1"># CLR-normalized score matrix (when clr=True)</span>
+</code></pre></div>
+<p>Setting <code>conditioning="target"</code> evaluates pairwise histogram TE (<code>TNX-HTE</code>) on
+the exact same aligned rows, while <code>target_form="level"</code> predicts <span class="arithmatex">\(y_g(t+\tau)\)</span>
+instead of the change <span class="arithmatex">\(y_g(t+\tau) - y_g(t)\)</span>.</p>
+<h3 id="lags">Lags<a class="headerlink" href="#lags" title="Permanent link">&para;</a></h3>
+<p><code>history</code> sets the number of own lags of the target and <code>history_step</code> their
+spacing, so that the conditioning set can reach as far back as the lag
+itself. <code>source_lags</code> enters several lags of the source as one block:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">history</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">history_step</span><span class="o">=</span><span class="mi">10</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span> <span class="n">source_lags</span><span class="o">=</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">20</span><span class="p">,</span> <span class="mi">30</span><span class="p">))(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<h3 id="gemm-path-and-precision">GEMM path and precision<a class="headerlink" href="#gemm-path-and-precision" title="Permanent link">&para;</a></h3>
+<p>On a GPU the products of the sources and the targets dominate the time of
+all-pairs problems. They run on int8 tensor cores by default (<code>gemm_path="int8"</code>,
+on every GPU of the Turing generation or newer after a short accuracy probe on
+first use): the values are rounded to integers, the products are computed modulo
+small primes with exact integer sums, and the exact integer result is rebuilt by
+the Chinese remainder theorem. The sums are exact, so the int8 path gives the
+same bits on every GPU model, GPU count and memory bound.</p>
+<p><code>gemm_path="auto"</code> (the default) takes this path at every precision level wherever
+int8 tensor cores pass the probe. Without them, as on Volta, it takes <code>"fp64"</code>,
+and <code>"fp32"</code> or <code>"fp16"</code> below the float64 level. The rule reads only the
+precision level and the GPU model (its architecture and the accuracy probe). It
+never reads a measured rate or the load, so the same input takes the same path
+and gives the same bits in every process and under any load. cuBLAS float64
+(<code>"fp64"</code>), the FP64 emulation of cuBLAS 13 (<code>"fp64_emulated"</code>), the int8 slices
+(<code>"int8_slices"</code>), <code>"fp32"</code> and <code>"fp16"</code> run only on request. Their last bits can
+differ between GPU models. Measured rates (cached under <code>$XDG_CACHE_HOME/tenex</code>, by default <code>~/.cache/tenex</code>) choose only the GPU count and the split of a call, which change
+no bit. <code>result.path_choice</code> shows the path, the reason and the arguments that
+give the same bits again (<code>"pinned"</code>).</p>
+<p>The rule follows the GEMM rates measured on an RTX 2080 Ti, an RTX 4090 and an
+RTX PRO 6000 without other processes. The int8 path of each level was the
+fastest path of the level, or within 10% of it, for blocks of 512 sources on
+all three GPUs. Its rates were 1.2 to 4.7 times those of the int8 slices and of
+cuBLAS at float64 and float32. FP16 was within 10% at float16. Only blocks of 32
+sources on the RTX PRO 6000 ran faster on the slices (1.2 times at float64 and
+1.7 times at float32), where the products take a small share of a call.</p>
+<p><code>gemm_precision</code> sets the accuracy of these products; every other moment stays
+in float64, and <code>"auto"</code> never lowers the level. Maximum difference of the
+partial correlation from a float64 GEMM on the CeNGEN matrix (300 sources, all
+targets) and time of all pairs (22,469 genes, 100,955 cells) on RTX PRO 6000
+GPUs with the default <code>gemm_path="auto"</code>:</p>
+<table>
+<thead>
+<tr>
+<th><code>gemm_precision</code></th>
+<th>Dense path</th>
+<th>Max difference</th>
+<th>All pairs, 1 GPU</th>
+<th>All pairs, 3 GPUs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"float64"</code></td>
+<td>int8, 16 moduli</td>
+<td>1.8e-13 (the rounding of the float64 GEMM itself)</td>
+<td>4.7 s</td>
+<td>2.8 s</td>
+</tr>
+<tr>
+<td><code>"float32"</code></td>
+<td>int8, 8 moduli</td>
+<td>2.7e-6</td>
+<td>3.8 s</td>
+<td>2.5 s</td>
+</tr>
+<tr>
+<td><code>"float16"</code></td>
+<td>int8, 7 moduli</td>
+<td>4.4e-5</td>
+<td>not measured</td>
+<td>not measured</td>
+</tr>
+</tbody>
+</table>
+<p>At <code>"float16"</code> the int8 path takes 7 moduli, the fewest that meet the limit of the
+level (1e-4) on CeNGEN. 6 moduli reach 7.0e-4 there, and FP16 tensor cores
+(<code>gemm_path="fp16"</code>, on request) 1.6e-4.</p>
+<p>At <code>"float64"</code> and <code>"float32"</code>, 18,386 of the 22,469 sources of CeNGEN take the
+sparse path (see <a href="#sparse-data">Sparse data</a>); without it the same calls take
+9.6 s and 5.5 s on one GPU.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">()(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>                               <span class="c1"># float64, int8</span>
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">gemm_precision</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>       <span class="c1"># faster products</span>
+<a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">gemm_path</span><span class="o">=</span><span class="s2">"fp64"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>               <span class="c1"># cuBLAS float64</span>
+</code></pre></div>
+<p>Below <code>"float64"</code>, a call of at least 1e13 source rows x variables x samples
+first checks its path on a fixed sample of its own data against the float64 int8
+path and raises an error when the partial correlation differs by more than the
+limit of the level. Whether the check runs, and its result, depend only on the
+data and the arguments.</p>
+<p><code>gemm_precision</code> also takes the NumPy names <code>"half"</code>, <code>"single"</code> and <code>"double"</code>
+and the float types of NumPy and PyTorch, which are resolved once at the call to
+the level name:</p>
+<table>
+<thead>
+<tr>
+<th>Level</th>
+<th>Accepted values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"float64"</code></td>
+<td><code>"double"</code>, <code>np.float64</code>, <code>np.dtype("float64")</code>, <code>torch.float64</code>, <code>torch.double</code>, <code>float</code></td>
+</tr>
+<tr>
+<td><code>"float32"</code></td>
+<td><code>"single"</code>, <code>np.float32</code>, <code>np.dtype("float32")</code>, <code>torch.float32</code>, <code>torch.float</code></td>
+</tr>
+<tr>
+<td><code>"float16"</code></td>
+<td><code>"half"</code>, <code>np.float16</code>, <code>np.dtype("float16")</code>, <code>torch.float16</code>, <code>torch.half</code></td>
+</tr>
+</tbody>
+</table>
+<p>Strings are case-insensitive and stripped of surrounding spaces. The string
+<code>"float"</code> raises a <code>ValueError</code> because it is ambiguous (<code>torch.float</code> is
+float32 and the NumPy <code>float</code> is float64). bfloat16 and other types raise one
+too. <code>result.kernel</code> and <code>result.path_choice["precision"]</code> hold the level name.
+The two arguments are different. <code>gemm_precision="float64"</code> sets the accuracy
+level, whereas <code>gemm_path="fp64"</code> selects the cuBLAS float64 path.</p>
+<p><code>gemm_path="int8_slices"</code> keeps the 7-bit slices of earlier builds for
+reproducing their results.</p>
+<h3 id="sparse-data">Sparse data<a class="headerlink" href="#sparse-data" title="Permanent link">&para;</a></h3>
+<p>Snapshot single-cell data are mostly zeros. With <code>gemm_path="auto"</code>, a source
+whose products touch few nonzero entries is summed over its nonzero samples
+only, from compressed (CSR) copies of the data on the GPU. The compressed copy
+is built once on the host by several threads and copied to every GPU, which
+makes its second copy itself. Zeros still count as
+samples, so the estimator is the same as on the dense path; the two differ only
+in float64 rounding (at most 5.5e-15 in partial correlation with one segment and
+5e-14 with several standardized segments in our tests). Each
+output value is one chain of fused multiply-adds over the samples in a fixed
+order, so the sparse path gives the same bits on every GPU model and GPU count.</p>
+<p>A source takes the sparse path when the entries its products touch are at most
+0.001 of the dense work at <code>"float64"</code> and <code>"float32"</code> and 0.0005 at
+<code>"float16"</code>, whose dense products are faster. The rule reads only the data and <code>gemm_precision</code>, never the GPU
+count or memory, so every machine takes the same paths. The rows that stay
+dense get their own GPU count and split. The sparse path covers own lags
+(<code>history</code>, <code>history_step</code>), source lags, conditions and segments, every shape
+of the dense path. With several standardized segments, each value is divided by the
+standard deviation of its segment (zeros stay zeros), and the segment means
+enter through sums over the segments where a variable has nonzero values. Their
+cost counts in the rule, so data with many short segments stay dense. Data
+whose CSR copies would exceed 4 GiB stay dense. CSR copies above half of the
+memory bound of the GPU go to the GPU piece by piece (blocks of targets and
+groups of sources), which takes more time and gives the same bits. The sources that took the
+sparse path appear in <code>result.kernel</code> (for example <code>/sparse-18386of22469</code>) and
+in <code>result.path_choice["sparse"]</code>, whose <code>"mask"</code> marks them among the sources. The rows of the other sources and of the
+targets are then made on the GPU from the compressed copy that the sparse path
+keeps there, instead of being copied from the host input once for each block.
+They have the same values. Data with NaN, infinite or -0.0 values and several
+standardized segments copy them from the host. The rule applies with any
+<code>gemm_path</code>. <code>sparse=False</code> turns the sparse path off, and the dense results
+then differ in their last bits. <code>sparse=True</code> sums every source over its
+nonzero samples.</p>
+<h3 id="approximations-and-pinned-settings">Approximations and pinned settings<a class="headerlink" href="#approximations-and-pinned-settings" title="Permanent link">&para;</a></h3>
+<p>Every element of a Gaussian call that rounds values or that changes the last bits
+by an automatic choice is controlled by a parameter of <code>GaussianTE</code>. The automatic choices
+follow fixed rules of the data, the arguments and the GPU model, never of the
+load or of a measured time.</p>
+<table>
+<thead>
+<tr>
+<th>Element</th>
+<th>Argument</th>
+<th>Default (<code>"auto"</code> rule)</th>
+<th>Same bits on every GPU</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Accuracy level of the products</td>
+<td><code>gemm_precision</code></td>
+<td><code>"float64"</code></td>
+<td>yes</td>
+</tr>
+<tr>
+<td>GEMM path</td>
+<td><code>gemm_path</code></td>
+<td><code>"int8"</code> where int8 tensor cores exist</td>
+<td><code>"int8"</code>, <code>"int8_slices"</code></td>
+</tr>
+<tr>
+<td>Integer rounding and moduli of the int8 path</td>
+<td><code>gemm_precision</code></td>
+<td>16, 8 and 7 moduli at float64, float32 and float16</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Sparse route (sums over nonzero samples)</td>
+<td><code>sparse</code></td>
+<td><code>"auto"</code>, a rule of the data sparsity and the level</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Target tile</td>
+<td><code>target_tile</code></td>
+<td>from the number of variables</td>
+<td>changes bits on the float paths only</td>
+</tr>
+<tr>
+<td>Standardization within segments</td>
+<td><code>segment_standardize</code></td>
+<td><code>True</code></td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p>GPU count, split, memory bound, blocks, steps and the tiles of the integer
+products change no bit. <code>result.path_choice["pinned"]</code> holds the arguments that
+reproduce the bits of a call on the same input. The pinned exact configuration
+gives the same bits on every GPU model, GPU count and host:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># the default: the rules above (the int8 path, the sparse route by the data)</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">()(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="c1"># the same configuration, pinned (as scores.path_choice["pinned"] shows it)</span>
+<a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">gemm_precision</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">,</span> <span class="n">gemm_path</span><span class="o">=</span><span class="s2">"int8"</span><span class="p">,</span> <span class="n">sparse</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="c1"># exact without the sparse route: every source on the int8 path</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">gemm_precision</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">,</span> <span class="n">gemm_path</span><span class="o">=</span><span class="s2">"int8"</span><span class="p">,</span> <span class="n">sparse</span><span class="o">=</span><span class="kc">False</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="c1"># GPU-model-dependent last bits, on request only</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">gemm_path</span><span class="o">=</span><span class="s2">"fp64"</span><span class="p">,</span> <span class="n">target_tile</span><span class="o">=</span><span class="mi">256</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<h3 id="memory-and-gpus">Memory and GPUs<a class="headerlink" href="#memory-and-gpus" title="Permanent link">&para;</a></h3>
+<p>The work is split automatically into sample chunks and target and source tiles
+based on available device memory, so memory usage on each GPU stays bounded and
+the result does not depend on GPU memory or GPU count:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">()(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">])</span>
+</code></pre></div>
+<p>A call takes a block of sources and, as a rule, every target. Within each chunk the
+targets go to the GPU in steps of at most 2,048 targets (whole target tiles). The
+sources of the chunk are copied and converted once, and the targets step by step.
+So the chunk buffers grow with a step and not with all targets. A smaller bound
+splits the sources into more blocks of equal size, each of which passes over
+every target once per chunk, or takes smaller steps. The step changes no value.
+For CeNGEN (22,469 genes, 100,955 cells, 4,083 sources on the dense path) an
+RTX 2080 Ti runs 2 calls instead of 30, an RTX 4090 1 call instead of 8, and an
+RTX PRO 6000 uses 13 GB instead of 66 GB for its call.</p>
+<p>The int8 GEMM paths (<code>"crt"</code> and <code>"ozaki"</code>) make their exact integer products
+for every source of a block at once when they fit the memory bound, and for
+1,024 sources at a time when the bound requires it. The tiled workspace grows
+with the targets of a block and not with its pairs: with history 1 and 4,096
+genes, a block needs 40 bytes per pair on the CRT path instead of 114, and 54 on
+the Ozaki path instead of 79 (RTX 2080 Ti). The memory model of the blocks
+counts these tiles and the outputs that a call builds, so a memory bound fits
+larger blocks with the same values.</p>
+<p>On a GPU <code>GaussianTE</code> keeps the TE (float32), the partial correlation and the
+p-value (float64) on the first GPU of the call when they take at most a quarter
+of its memory bound. <code>scores.matrix</code>, <code>scores.partial_correlation</code> and
+<code>scores.p_values</code> are then CUDA <code>torch.Tensor</code>s (use <code>.to_numpy()</code> or
+<code>.matrix_numpy()</code> to copy them to the host). The blocks of
+the other GPUs reach it through page-locked host memory.</p>
+<p>On the host, the result arrays dominate the memory of all-pairs problems.
+Each GPU copies a large result block to page-locked pieces and goes on, while
+eight host threads of the process write the pieces into the result arrays
+(writing new arrays costs page faults, which several threads share); a block of
+at most 4 MB is written directly. <code>outputs=("te",)</code> returns the TE matrix only and skips the partial correlation
+and the p-value (for CeNGEN, 22,469 genes, the peak drops from about 22 GB to
+about 14 GB). The GPUs then compute and keep only the TE, in float32 (4 bytes
+per pair instead of 24 for three float64 outputs), with the same values:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">outputs</span><span class="o">=</span><span class="p">(</span><span class="s2">"te"</span><span class="p">,))(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<p>With <code>gemm_path="auto"</code>, the GEMM path is chosen from the rates measured on one
+GPU, so the same call takes the same path and gives the same bits on one or
+several GPUs. The calibration then chooses only the GPU count and the split:
+target and source blocks for many sources, sample chunks for few sources and
+many samples. Samples-first input prefers the sample split, since a block
+split copies the whole input to each GPU. A call predicted to take less than
+10 ms stays on one GPU. <code>target_tile</code> sets the targets of a target tile (a multiple of 64); a
+non-default tile can change the last bits on the <code>"fp64"</code> and
+<code>"fp64_emulated"</code> paths only.</p>
+<h3 id="surrogate-test-of-the-gaussian-te">Surrogate test of the Gaussian TE<a class="headerlink" href="#surrogate-test-of-the-gaussian-te" title="Permanent link">&para;</a></h3>
+<p>The p-value of <code>GaussianTE</code> is the chi-square test of the partial correlation
+with one sample for each time step. It assumes independent samples. Cells
+ordered along a pseudotime and time series are autocorrelated, so their samples
+carry less information than as many independent ones, and these p-values are
+too small. Composing <code>GaussianTE | SurrogateTest</code> measures the empirical null
+distribution on the data instead:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="n">pipe</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">history</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">conditions</span><span class="o">=</span><span class="s2">"log_total_counts"</span><span class="p">)</span>
+<a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
+<a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="p">)</span>
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="n">net</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">keep_statistics</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="n">net</span><span class="o">.</span><span class="n">grn</span>            <span class="c1"># device-native GRN: BH-adjusted p &lt; alpha and positive effective TE</span>
+<a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="n">net</span><span class="o">.</span><span class="n">p_values</span>       <span class="c1"># (n, n) CUDA float32 p-values, 1 outside tested pairs</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="n">net</span><span class="o">.</span><span class="n">effective_te</span>   <span class="c1"># observed TE minus mean surrogate TE (CUDA tensor)</span>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="n">net</span><span class="o">.</span><span class="n">scores</span>         <span class="c1"># ScoreMatrix of GaussianTE (TE matrix only, .p_values and .partial_correlation are None)</span>
+</code></pre></div>
+<p>Every option of <code>GaussianTE</code> applies (<code>tau</code>, <code>history</code>, <code>history_step</code>,
+<code>source_lags</code>, <code>conditions</code>, <code>segments</code>, <code>segment_ids</code>, <code>segment_standardize</code>,
+<code>gemm_path</code>, <code>gemm_precision</code>, <code>sparse</code>, <code>target_tile</code>). <code>SurrogateTest</code>
+contributes <code>alpha</code>, <code>n_surrogates</code>, <code>seed</code>, <code>shuffle</code>, <code>p_method</code>, <code>n_strata</code>,
+<code>min_distinct</code>, and <code>shift_targets</code>; <code>net.plan</code> records what ran.</p>
+<ul>
+<li><strong>Surrogates.</strong> A surrogate replaces the series of a variable, within each
+  segment, by a window of the segment length taken from the mirrored segment
+  <code>[x, reversed(x)]</code> at a random offset in <code>[ceil(0.1 L), floor(1.9 L)]</code>
+  (<code>shuffle="mirror"</code>, default), or by a circular shift with an offset
+  in <code>[ceil(0.1 L), floor(0.9 L)]</code> (<code>"circular"</code>), and standardizes it again
+  within the segment. The TE of a surrogate is the TE of <code>GaussianTE</code> on the
+  replaced series: the same samples, centering, own lags, conditions and
+  source lags, so a lag pair never crosses a segment boundary.</li>
+<li><strong>Which variables are shifted</strong> (<code>shift_targets</code>). Without conditions
+  (<code>shift_targets=None</code>, default), every variable is shifted with its own
+  offset, the source and the target with its own lags, as in the histogram
+  surrogate test. With conditions only the source is shifted, because the
+  conditions (for example the log total counts) describe each sample of the
+  target, so the target, its own lags and the conditions stay aligned.
+  <code>shift_targets=False</code> shifts only the source in every case.
+  <code>shift_targets=True</code> with conditions shifts the target and its conditions
+  as one block: each condition is read at the offset of the target and
+  standardized again within the segment, so the target, its own lags and the
+  conditions stay aligned while the source moves. Why the default shifts the
+  targets without conditions, and why it keeps the source-only shift with
+  them, is explained below.</li>
+<li><strong>Random offsets.</strong> The offset of variable <code>v</code> in segment <code>g</code> of surrogate
+  <code>s</code> is the first output of Philox4x32-10 with key <code>seed + s</code> at subsequence
+  <code>g * n_vars + v</code>, reduced to the range of the segment. With one segment
+  these are the offsets of the histogram surrogate test for the same seed
+  (<code>torch.randint</code> after <code>manual_seed(seed + s)</code>).</li>
+<li><strong>p-values</strong> (<code>p_method</code>). With <code>R^2 = 1 - 2^(-2 TE)</code>, the squared partial
+  correlation (the squared multiple partial correlation of a block of <code>d</code>
+  source lags):</li>
+<li><code>"scaled_chi2"</code> (default): the upper tail of the chi-square distribution
+    with <code>d</code> degrees of freedom at <code>d R^2 / mean(R^2 of the surrogates)</code>, which
+    is the analytic test with the sample count replaced by the effective
+    sample count <code>d / mean(R^2)</code> of the null. Its p-values have no floor. With
+    several source lags <code>d</code> is estimated from the surrogates as
+    <code>2 mean(R^2)^2 / variance(R^2)</code> (Satterthwaite), within <code>[1, lags]</code>: the lags
+    of a smooth source are almost collinear, so the block has fewer than
+    <code>lags</code> degrees of freedom.</li>
+<li><code>"pooled"</code>: the pooled empirical null of the histogram surrogate test. The
+    observed TE is standardized by the mean and sample standard deviation of
+    its own surrogates, every surrogate value by those of the other surrogates
+    of its pair, and <code>p = (1 + #pool &gt;= z) / (1 + #pool)</code>. <code>n_strata=1</code>
+    (default) pools all tested pairs, and <code>n_strata</code> above 1 pools within that
+    many quantile strata of the fraction of samples outside the most frequent
+    value of the sparser variable of a pair. Pairs whose surrogates take fewer than
+    <code>min_distinct</code> values or have no spread get <code>p = 1</code>.</li>
+<li><code>"parametric"</code>: the upper Gaussian tail of the z-score of the observed TE.</li>
+<li><code>"mc"</code>: <code>(1 + #surrogates &gt;= observed) / (1 + n_surrogates)</code>.</li>
+<li><strong>Edges.</strong> Benjamini-Hochberg runs over the tested pairs (the sources times
+  the other variables); an edge has a BH-adjusted p-value below <code>alpha</code> and a
+  positive effective TE, and the GRN holds its effective TE.</li>
+</ul>
+<p>The defaults come from the calibration below: synthetic data of 30 variables
+with 100 surrogates, 8 datasets for each condition, run through
+<code>GaussianTE | SurrogateTest</code> (<code>gemm_path="int8"</code>). AR(1) series with coefficients 0.5, 0.9,
+0.98 or mixed (0 to 0.98); smooth trajectories, Gaussian-filtered noise with a
+correlation length of 2%, 10% or 30% of the series plus noise; counts, Poisson
+draws of smooth latent levels (correlation length 5% or 20%) with mean levels
+from 0.05 to 20, as log1p values; the same counts with a shared smooth size
+factor and the log total counts as the condition; 20 segments of AR(1) series.
+Each cell holds the share of independent pairs with p below 0.01, then below
+0.05, then the share of datasets with at least one BH discovery at FDR 0.05
+(every discovery is false). "z-score" is the threshold of
+<code>GaussianTE | FDR</code>, which ranks the pairs against each other. The last
+two columns are <code>"scaled_chi2"</code> with every variable shifted (the default
+without conditions) and with the source only (the default with conditions).</p>
+<table>
+<thead>
+<tr>
+<th>Null data (T samples)</th>
+<th>analytic</th>
+<th>z-score</th>
+<th><code>"parametric"</code></th>
+<th><code>"mc"</code></th>
+<th><code>"pooled"</code></th>
+<th><code>"scaled_chi2"</code>, every variable</th>
+<th><code>"scaled_chi2"</code>, source only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AR(1) 0.5, T 2,000</td>
+<td>0.011/0.055/0.12</td>
+<td>0.041/0.068/1.00</td>
+<td>0.049/0.076/1.00</td>
+<td>0.011/0.053/0.00</td>
+<td>0.012/0.054/0.00</td>
+<td>0.014/0.057/0.12</td>
+<td>0.013/0.057/0.00</td>
+</tr>
+<tr>
+<td>AR(1) 0.98, T 500</td>
+<td>0.023/0.088/0.00</td>
+<td>0.043/0.073/1.00</td>
+<td>0.052/0.089/1.00</td>
+<td>0.007/0.050/0.00</td>
+<td>0.007/0.050/0.00</td>
+<td>0.006/0.050/0.00</td>
+<td>0.012/0.056/0.12</td>
+</tr>
+<tr>
+<td>20 segments, AR(1) 0.9, T 2,000</td>
+<td>0.016/0.065/0.25</td>
+<td>0.039/0.070/1.00</td>
+<td>0.041/0.070/1.00</td>
+<td>0.009/0.049/0.00</td>
+<td>0.009/0.051/0.00</td>
+<td>0.009/0.053/0.00</td>
+<td>0.010/0.049/0.25</td>
+</tr>
+<tr>
+<td>smooth 2%, T 2,000</td>
+<td>0.208/0.326/1.00</td>
+<td>0.036/0.064/1.00</td>
+<td>0.054/0.085/1.00</td>
+<td>0.005/0.038/0.00</td>
+<td>0.005/0.038/0.00</td>
+<td>0.008/0.043/0.00</td>
+<td>0.016/0.059/0.12</td>
+</tr>
+<tr>
+<td>smooth 10%, T 2,000</td>
+<td>0.629/0.703/1.00</td>
+<td>0.042/0.073/1.00</td>
+<td>0.089/0.133/1.00</td>
+<td>0.003/0.036/0.00</td>
+<td>0.002/0.037/0.00</td>
+<td>0.004/0.042/0.00</td>
+<td>0.032/0.093/0.50</td>
+</tr>
+<tr>
+<td>smooth 30%, T 2,000</td>
+<td>0.822/0.869/1.00</td>
+<td>0.037/0.097/0.00</td>
+<td>0.090/0.167/1.00</td>
+<td>0.008/0.064/0.00</td>
+<td>0.005/0.059/0.00</td>
+<td>0.002/0.047/0.00</td>
+<td>0.015/0.074/0.00</td>
+</tr>
+<tr>
+<td>counts 5%, T 2,000</td>
+<td>0.441/0.554/1.00</td>
+<td>0.038/0.061/1.00</td>
+<td>0.070/0.115/1.00</td>
+<td>0.008/0.051/0.00</td>
+<td>0.007/0.052/0.00</td>
+<td>0.007/0.052/0.00</td>
+<td>0.017/0.071/0.25</td>
+</tr>
+<tr>
+<td>counts 20%, T 2,000</td>
+<td>0.674/0.753/1.00</td>
+<td>0.043/0.072/1.00</td>
+<td>0.067/0.135/1.00</td>
+<td>0.012/0.085/0.00</td>
+<td>0.011/0.084/0.25</td>
+<td>0.006/0.081/0.12</td>
+<td>0.006/0.053/0.12</td>
+</tr>
+<tr>
+<td>counts 5% with size factor, condition, T 2,000</td>
+<td>0.450/0.553/1.00</td>
+<td>0.037/0.060/1.00</td>
+<td>0.072/0.117/1.00</td>
+<td>0.033/0.079/0.00</td>
+<td>0.030/0.077/0.62</td>
+<td>(not with conditions)</td>
+<td>0.023/0.073/0.38</td>
+</tr>
+<tr>
+<td>smooth 10%, source lags (0, 1), T 2,000</td>
+<td>0.613/0.701/1.00</td>
+<td>0.042/0.070/1.00</td>
+<td>0.089/0.128/1.00</td>
+<td>0.003/0.038/0.00</td>
+<td>0.002/0.037/0.00</td>
+<td>0.006/0.047/0.00</td>
+<td>0.044/0.102/0.88</td>
+</tr>
+<tr>
+<td>smooth 10%, source lags (0, 2, 4), T 2,000</td>
+<td>0.585/0.666/1.00</td>
+<td>0.040/0.069/1.00</td>
+<td></td>
+<td>0.003/0.035/0.00</td>
+<td>0.001/0.035/0.00</td>
+<td>0.006/0.045/0.00</td>
+<td>0.046/0.103/0.88</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>"mc"</code> and <code>"pooled"</code> columns shift every variable, as the default does without
+conditions (only the source on the row with a condition), and the parametric
+column only the source. Over the 22 null conditions without conditions and with one source
+lag (T 500 and 2,000, history 1 and 3), the share of independent pairs below
+0.01 was 0.002 to 0.014 with the default (every variable shifted,
+<code>"scaled_chi2"</code>), against 0.006 to 0.032 when only the source was shifted, and
+0.010 to 0.822 with the analytic p-values. With two or three source lags the
+default gave 0.003 to 0.010. On 10 coupled pairs among 30 variables
+(<code>x_j(t + 1) += c x_i(t)</code>) the default kept the power of the source-only shift
+on AR(1) series: at the weakest couplings, 24 to 30 datasets each, the BH power
+at FDR 0.05 was 0.55, 0.09 and 0.44 for both conventions within 0.02, and the
+power at 0.01 within 0.02. On smooth trajectories (c = 0.2) the BH power was
+0.32 to 0.35 with no false discovery, against 0.32 to 0.37 with a false
+discovery proportion up to 0.15 for the source-only shift. <code>"mc"</code> cannot reach
+the p-values that BH needs (its floor is <code>1 / (n_surrogates + 1)</code>), and
+<code>"parametric"</code> reported false discoveries in every null dataset.</p>
+<p>Why the default shifts the targets. With only the source shifted, the null
+scale <code>mean(R^2)</code> comes from shifts of one realization of the source against
+one realization of the target, and every shift shares their spectra. On smooth
+series few frequencies carry the cross-correlation, so the scale has only about
+8 to 12 independent values (the R^2 of two shifts stays correlated over 150 to
+220 samples of offset at T 2,000, against 4 samples for AR(1) series), and the
+ratio of R^2 to the scale is F-like rather than chi-square. Measured on smooth
+trajectories with a correlation length of 10% of the series (20 variables, 8
+datasets): the scale of 100 surrogates, of 1,000 surrogates and of every
+offset put 2.9%, 3.0% and 2.9% of independent pairs below 0.01, so more
+surrogates do not help; a minimum offset of 0.25 L gave 3.0%, and the
+standardization of the shifted series changed no value. The scale of 400 fresh
+independent draws of the source against the same target gave 0.95%, and the
+rank of R^2 among those draws 0.86%. The surrogate scale differed from that
+true scale by a factor with a median of 0.83 and a log standard deviation of
+0.50 (AR(1) 0.9: 0.99 and 0.19). Shifting the target too gives every surrogate
+its own window of the target, which removes the excess. An F test with the
+degrees of freedom of the spectra (Satterthwaite) over-corrected: 0.03% to 0.56%
+below 0.01 on smooth trajectories, with a BH power of 0.00 to 0.02 instead of
+0.32 to 0.37. With conditions the default still shifts only the source; there
+the rate stayed at 0.016 to 0.023 on the counts with a shared size factor.</p>
+<p>The block shift with conditions (<code>shift_targets=True</code>) was measured on the
+float64 reference of the test (30 variables, 8 datasets for each condition,
+<code>"scaled_chi2"</code>, T 500 and 2,000). It brought the moderately smooth cases to
+the level. The counts with a size factor and the log total counts as the
+condition (correlation length 5%) went from 1.6% and 2.3% of independent pairs
+below 0.01 with the source only to 1.2% and 1.5%. Smooth trajectories with the
+exact shared factor as the condition (5% and 10%) went from 1.9% to 2.5% to
+0.7% to 0.9%, and smooth trajectories with an independent smooth condition
+(10%) from 1.7% and 2.1% to 0.7% and 0.9%. On the smoothest series it exceeded
+the level instead: 3.7% and 2.8% on the counts with the size factor at 20%,
+3.3% on smooth trajectories with the shared factor at 30% (T 500), and 1.6%
+and 2.9% on counts at 20% with an independent condition, where the source
+only stayed between 0.6% and 1.5%. In each mirrored window the target and its
+conditions turn at the same sample, a shared event that the conditioning set
+absorbs. A circular block shift (a jump at one sample instead of a turn) gave
+4% to 16% on smooth trajectories. The AR(1) power was unchanged: at the
+weakest coupling (24 datasets) the power at 0.01 was 0.44 against 0.45 and
+the BH power 0.07 for both. Neither convention stays within the level in every
+condition, so the default keeps the source-only shift with conditions.</p>
+<p>With conditions and several source lags, the Satterthwaite degrees of freedom
+lowered the source-only rate below 0.01 from 4.7% to 6.1% (<code>d</code> fixed at 2) to
+3.4% to 4.1%, which is still above the level. The block shift gave 1.0% to 1.9%
+there (lags (0, 1): counts with the size factor, smooth trajectories with the
+shared factor or with the mean of the variables as the condition), and AR(1)
+series stayed at 0.85% to 1.0% in every convention.</p>
+<p>The same checks with 300 variables (4 datasets of 89,700 independent pairs for
+each condition, the native test) gave 0.25% to 1.4% below 0.01 with the
+default over 20 single-lag null conditions without conditions (the most, 1.4%
+and 1.2%, on 20 segments of AR(1) series) and 0.45% to 0.96% with source lags
+(0, 1). With the log total counts or a shared factor as the condition (source
+only) the rate was 0.94% to 2.1%. The power at 0.01 with 50 coupled pairs
+matched the source-only shift (AR(1) 0.5 with c = 0.1: 0.87; AR(1) 0.9 with
+c = 0.05: 0.78), and the BH power at FDR 0.05 fell with the number of tested
+pairs for both conventions (0.18 and 0.08 against 0.17 and 0.12).</p>
+<ul>
+<li><code>shift_targets=None</code>: the measurements above.</li>
+<li><code>shuffle="mirror"</code>: the circular shift of the source put 2.5% to
+  43% of independent pairs below 0.01 on smooth trajectories and counts,
+  against 1.5% to 5.7% for the mirrored window (pooled p-values, source only,
+  a float64 reference of the same test).</li>
+<li><code>p_method="scaled_chi2"</code>: the rates above. On real data (TF sources, 100
+  surrogates, FDR 0.01, source only), <code>"pooled"</code> gave 0 edges on mESC, CeNGEN
+  and zebrafish (0 at FDR 0.05 on the last two): over millions of pairs the pool
+  holds the most extreme standardized surrogates of all pairs, which almost no
+  observed value exceeds. With the default, <code>"scaled_chi2"</code> gave 8 edges on
+  mESC (log1p of the counts; 22 with the source only), 5,192 on skin (6,706),
+  179,124 on a CeNGEN subset (every 5th cell; 180,245) and 281,569 on
+  zebrafish (295,457), against 8,857, 1,522, 279 and 186,202 for the z-score
+  FDR before DPI.</li>
+<li>Satterthwaite degrees of freedom for several source lags: with <code>d</code> fixed at
+  the number of lags the rate was 0.020 to 0.025 for lags (0, 1) on smooth and
+  count data (every variable shifted, the float64 reference), with the
+  estimated <code>d</code> 0.003 to 0.008, with the same power on AR(1) series (BH 0.94
+  against 0.95).</li>
+<li><code>n_surrogates=100</code>: with 50 surrogates the AR(1) rate below 0.01 rose to
+  0.016 (0.012 with 100), and 200 surrogates changed no rate by more than
+  0.006 (source only).</li>
+<li><code>n_strata=1</code>: the strata of the fraction of nonzero samples changed
+  the rate of <code>"pooled"</code> below 0.01 by at most 0.002 in every condition, so
+  the pool is not split.</li>
+<li><code>min_distinct=10</code> (<code>"pooled"</code> only, as in the histogram test): on
+  zebrafish (1,052 TFs x 25,258 genes) 23,859 of 26.6 million pairs (0.09%)
+  fell below it, pairs of sources with few nonzero cells.</li>
+</ul>
+<p><strong>Computation.</strong> Everything that does not depend on the source is made once
+for each block of targets and reused by every surrogate: the standardized
+target rows and their lags, the target and condition moments, and the
+Cholesky factor of the conditioning set of each target with the forward
+solution of its future. A surrogate then costs the products of its source rows
+with the target rows, on the GEMM path and precision of the observed TE
+(<code>result.path_choice</code>), and one forward substitution per pair. The surrogate
+rows are made on the device from the source rows. The work is split into
+units of a group of sources with all their surrogates times a block of
+targets, and the blocks go to the GPUs in turn. On the int8 paths every
+product is an exact integer sum and every other sum runs in a fixed order for
+each pair, so the results do not depend on the units: they are the same bits
+on every GPU model and GPU count, and the units grow with the free memory (up
+to 40% of it and 24 GiB for the rows of a block, 8 GiB for the products of a
+unit, and blocks of 4,096 targets) and with the size of the problem (at most 8
+times the bytes of the surrogate values of all pairs and of the data as
+float64; at least 2.5 GiB for a block and 256 MiB for a unit), so a small
+problem leaves the memory of a shared GPU free. With the source-only shift the
+peak device memory of the test was 1.2 GiB on mESC (2.3 GiB with units of at
+least 2.5 GiB, at the same time), and 14.5 GiB on zebrafish (21.5 GiB with
+units of up to 24 GiB, within 3% of the time), below the 15.8 GiB of its
+observed TE. On the other paths the units
+follow from the problem sizes only (a working set of at most 2.5 GiB, which
+fits an 11 GB GPU, and blocks of at most 1,024 targets), so the results are
+the same bits on every GPU count of one GPU model.
+With every variable shifted the target rows, their moments and factors depend
+on the surrogate, so they are made for each block and surrogate, and a call
+holds one surrogate of a group of sources. With one segment a shifted series
+is the series standardized once over the segment and read at the shifted
+positions: the standardization of a window is an affine map of the series,
+which leaves the TE unchanged when there is one segment. On the CRT int8 path
+its residues take the exponent of the whole series, so the int8 products read
+them straight from the residue planes of the series, made once for each block
+as one period of the shifted sequence (mirror: the segment and its reverse, 2L
+columns; circular: L) and its first columns again. The rows of a target are
+runs of that period at the offset of the target, so no conversion and no
+gathered copy is made for each surrogate (<code>crt_cross_windows</code> of
+<code>gaussian_te_cuda</code>: int8 tensor-core products whose rows start at any byte,
+with exact int32 sums, so the same bits as gathered residues; on <code>sm_75</code> the
+units with 512 or more source rows keep the gathered residues and cuBLAS, which
+are faster there). Every row of a shifted block reads a sequence of period 2L
+(mirror: the segment, then its reverse; circular: L) over N consecutive
+positions, so the moments of every surrogate are range sums: the sums of a
+row and the products of two rows (the product sequence at their lag) come from
+segment trees of these sequences, made once for each block, in O(n L) for the
+block instead of O(S n L) for its surrogates, with pairwise sums that do not
+depend on the chunks. The tests check the window products against gathered
+residues and against rows made as float64 and converted, and the moments
+against their definition computed on the host, bit for bit, on every GEMM path.
+With several segments and the mirror shift each shifted window is standardized
+again within its segment, which is part of the definition there: the series
+standardized once within each segment keeps the mean and sd of the mirrored
+window, and on smooth segmented series that inflated the null (30 variables, 8
+datasets, independent pairs below 0.01 with <code>scaled_chi2</code>: 7.5% against 1.7%
+with 4 segments of smooth series of length scale 30% of the segment, 5.6%
+against 0.8% with 20 segments; standardizing only the mean of each window gave
+3.0% and 1.9%). These rows are made for every surrogate by two kernels: one
+makes the rows of each target with their moments and the exponent of each row,
+the other their residue planes, with the arithmetic of <code>target_rows</code>,
+<code>target_moments</code> and <code>crt_residues</code>, so with the same bits (tests). With the
+circular shift the window of a segment holds the values of the segment, so its
+mean and sd are those of the segment and the series standardized once within
+each segment gives the same TE: the rows are gathered from the series with the
+offset of each segment, and the moments are range sums of a segment tree for
+each segment, added in segment order (with one segment these are the sums of
+one segment; the tests check the gathered rows and the moments against
+references made from this definition, bit for bit). On CeNGEN every 10th cell
+(TF sources, 100 surrogates, development timings on an RTX PRO 6000) the test
+with 4 and 20 equal segments took 4.8 s and 4.6 s with the circular shift
+(7.1 s and 7.0 s with every window standardized again; the same p-values and
+edges) and 6.0 s and 5.9 s with the mirror shift (7.1 s and 6.9 s with the
+rows of <code>target_rows</code>, <code>target_moments</code> and <code>crt_residues</code>; the same bits),
+against 3.5 s with one segment.
+With one segment, on the small tier the gathered rows took 12% to 36% off the test
+(mESC, skin, the first 1,000, 2,000 and 4,000 zebrafish genes, the first 2,000
+CeNGEN genes and CeNGEN every 10th cell: 0.13 s to 5.0 s against 0.16 s to
+7.1 s with every window standardized again; the float32 outputs differed in 5
+mean surrogate values of 10.1 million pairs and in no p-value or edge).</p>
+<p><strong>Sparse sources.</strong> A source that the observed TE sums over its nonzero
+samples (<code>sparse</code> of <code>compute(density="gaussian")</code>: <code>"auto"</code>, the rule of the
+data sparsity and the precision level, <code>True</code> or <code>False</code>) takes the same sparse
+products for its surrogates: the test follows the route of each source in the
+observed call. With one segment a shifted series is used as it is, so it keeps
+its zeros: its rows are a CSR made from the nonzeros of the series, at most two
+runs of positions per window, and their products with the target rows come
+from the sparse products of the observed TE, one chain of fused multiply-adds
+over the nonzeros of the source in increasing order for each output. With
+every variable shifted the targets are a CSR by sample of their shifted series,
+and the surrogates of a batch run in one call, each on its own copy of the
+sample axis. With the block shift the conditions read at the offset of each
+target are dense rows, and their products with a sparse row are summed over
+its nonzeros in the same way. The CSR of the observed call goes whole to every
+device (one that does not fit raises), so the route never depends on the free
+memory. <code>net.plan["sparse_sources"]</code> counts the sources on this route.</p>
+<p>With several segments the surrogates of sparse sources take the GEMM path,
+while their observed TE takes the sparse route (with its corrections for the
+standardization of each segment): the surrogate values do not depend on
+<code>sparse</code>, and the observed TE differs from the GEMM path within float64
+rounding. On CeNGEN every 10th cell (449 TFs, 4 or 20 equal segments) the
+observed TE of the two routes differed by a relative 4e-16 at the median, at
+most 5e-13 for 99.99% of the pairs and 2.5e-9 at most below 10 bits; 146 of
+10.1 million pairs fit perfectly on one route (10 bits or more), and up to 120
+of them differed by more than one bit. The surrogate test gave the same float32
+p-values and edges with <code>sparse="auto"</code>, <code>True</code> and <code>False</code> there.</p>
+<p>Development timings (TF sources, 100 surrogates, FDR 0.01, median of 3 timed
+runs after a warm-up run, RTX PRO 6000 on a shared host), with every variable
+shifted and with the source only: mESC 0.09 s and 0.08 s, skin 0.11 s and
+0.07 s, zebrafish (1,052 TFs, 433 of them sparse) 12.7 s and 9.4 s, the CeNGEN
+subset (every 5th cell) 3.7 s and 2.1 s, with 8 and 22, 5,192 and 6,706,
+281,569 and 295,457, and 179,124 and 180,245 edges. Of the GPU time of zebrafish
+with every variable shifted, 67% are the int8 window products and their CRT
+rebuild, 13% the sparse products, 6% the source rows and 6% the TE of the
+pairs.</p>
+<p><code>"scaled_chi2"</code>, <code>"parametric"</code> and <code>"mc"</code> reduce the surrogates of each unit
+at once. <code>"pooled"</code> reads them twice: they stay on the GPUs when they fit in
+half of the free memory, else in host memory when they fit in half of the
+available memory, else every unit recomputes them for the second pass, with
+the same outputs. On the CRT int8 path the residues of the target rows of a
+block are made once and reused by every group of sources (the same bits as one
+conversion per product with the same exponents). <code>net.plan</code> records the units,
+the sizes and what ran (<code>shift_targets</code>, <code>block_shift</code>, <code>shifted_rows</code>:
+<code>"gathered"</code> or <code>"rebuilt"</code>, <code>store</code>, <code>sparse_sources</code>, <code>gemm_path</code>), and
+<code>net.timings</code> the stages.</p>
+<p><strong>Pinned runs.</strong> The results are the same bits on every GPU model and GPU
+count when the observed TE is pinned (<code>result.path_choice["pinned"]</code>: an int8
+<code>gemm_path</code> and <code>sparse</code>): the units, blocks, batches and the store of the
+pooled null follow the free memory but change no bit on the int8 paths and the
+sparse products.</p>
 <h2 id="binary-data">Binary data<a class="headerlink" href="#binary-data" title="Permanent link">&para;</a></h2>
-<p>When every gene is binary after discretization (<code>b_max == 2</code>), TENEX selects the
-GEMM-B2 kernel, which recasts the counting as matrix multiplication and is the
-fastest path. You can force binarization at load time:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">&quot;expression_data.csv&quot;</span><span class="p">,</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">&quot;pseudotime.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;branch.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>    <span class="n">make_binary</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="p">)</span>
+<p>The default native backend counts binary data (<code>bin_max_alg == 2</code>) with the
+Full-SMEM kernel on a GPU and the CPU-Kernel on the CPU. The GEMM-B2 kernel,
+which recasts the counting as matrix multiplication, runs only with
+<code>backend="torch"</code>. That backend selects it on a GPU when every gene is binary
+after discretization, no source filter is active, and each sample has one bin
+(the bins of every method except <code>FSBW-B</code> and <code>FSBW-T</code>, which bin each sample
+on three grids). Binary bins of three grids take a histogram kernel instead, and
+<code>HistogramTE(kernel="GEMM-B2", backend="torch")</code> for them raises <code>ValueError</code>
+before any work. You can force binarization at load time:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">"expression_data.csv"</span><span class="p">,</span>
+<a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">"pseudotime.txt"</span><span class="p">,</span>
+<a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">"branch.txt"</span><span class="p">,</span>
+<a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>    <span class="n">make_binary</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="p">)</span>
 </code></pre></div>
 <h2 id="numerical-reproducibility">Numerical reproducibility<a class="headerlink" href="#numerical-reproducibility" title="Permanent link">&para;</a></h2>
-<p>TENEX reproduces FastTENET TE values within float32 precision. The one knob that
-affects exactness is where the discretization runs, controlled by
-<code>use_numpy_bins</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Default (None): follow the device.</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="c1">#   On CUDA  -&gt; GPU binning, about 5x faster, correlation ~1.0 but not bit-for-bit.</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="c1">#   On CPU   -&gt; NumPy binning, bit-for-bit identical to FastTENET.</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">use_numpy_bins</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="c1"># Force FastTENET-exact binning even on the GPU:</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">use_numpy_bins</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<p>TENEX uses the FastTENET/MATE discretizers as one semantic reference. The
+NumPy path ports those routines directly, including float interpolation for
+FSBW-I, <code>digitize</code> for FSBN and log, <code>qcut</code> tie handling for FSBQ, and the
+scikit-learn K-means defaults. The CUDA path reproduces the same partitions,
+including the boundary-sensitive sequential float32 reduction order used on
+FastTENET's aligned matrix.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="c1"># Follow the device. FSBW-L uses its exact CUDA port on a GPU.</span>
+<a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">binning_backend</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="c1"># Force the FastTENET/MATE NumPy reference on any device (a setting of the "torch" backend).</span>
+<a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">"torch"</span><span class="p">,</span> <span class="n">binning_backend</span><span class="o">=</span><span class="s2">"numpy"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>
+<a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="c1"># Select the compiled FSBW-L CUDA port explicitly.</span>
+<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">binning_backend</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a>
+<a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="c1"># FastTENET binning_opt={"num_bins": 5} equivalent for supported methods.</span>
+<a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">binning</span><span class="o">=</span><span class="s2">"FSBQ"</span><span class="p">,</span> <span class="n">num_bins</span><span class="o">=</span><span class="mi">5</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
-<p>The only other source of difference is bin coarsening, which is applied
-automatically to the largest datasets when a histogram would not fit in GPU
-shared memory (see <a href="../kernels/">Kernels and Performance</a>).</p>
-<h2 id="understanding-the-result">Understanding the result<a class="headerlink" href="#understanding-the-result" title="Permanent link">&para;</a></h2>
-<p><code>TransferEntropyResult</code> is more than the matrix. The downstream inference and
-the surrogate test reuse its discretized bins, so keep the object around rather
-than extracting only <code>.matrix</code>:</p>
+<p>Backend selection and bin coarsening are independent. <code>binning_backend</code> chooses
+where the original discretizer is evaluated. Coarsening, when requested, is a
+subsequent lossy merge of already occupied states. Use <code>coarsening=False</code> for
+the unmodified FastTENET partition.</p>
+<p>To apply an identical maximum state count on every device, set
+<code>bin_max_fix</code>. For example, the following call merges adjacent dense states
+only for genes with more than 24 states:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">bin_max_fix</span><span class="o">=</span><span class="mi">24</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<p>A raw bin is <code>floor((x - origin) / width)</code> in float32. When the shifted
+origin or <code>x - origin</code> overflows, or a floored quotient exceeds <code>2^24</code> in
+magnitude (a very large <code>kp</code>, or a very small one for <code>FSBW</code>), float32 can no
+longer tell neighboring bins apart. For such a gene with more than one value,
+every route (NumPy, C++ and CUDA, for <code>FSBW</code>, <code>FSBW-L</code>, <code>FSBW-R</code>, <code>FSBW-B</code> and
+<code>FSBW-T</code>) raises the same
+<code>ValueError</code> that names the method and the row, instead of putting distinct
+values into one bin. Scale the values or change <code>kp</code>. A gene of one value keeps
+one bin for any <code>kp</code>.</p>
+<p>When <code>coarsening=False</code> is also set, the maximum applies during FSBW-L binning
+and no states are merged afterwards. A gene whose FastTENET bins occupy more
+than 24 values is binned again with the bin width <code>(max - min) / 23</code>, and the
+other genes keep their FastTENET bins:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">coarsening</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">bin_max_fix</span><span class="o">=</span><span class="mi">24</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<h3 id="reproducibility-across-devices">Reproducibility across devices<a class="headerlink" href="#reproducibility-across-devices" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Histogram TE on CUDA.</strong> Given the same bin partition, the native CUDA
+  backend reproduces scores across GPU models and GPU counts. Automatic
+  coarsening can change the partition when devices have different amounts
+  of shared memory. Disable coarsening or choose a fixed cap for comparisons.</li>
+<li><strong>CPU TE, TRACE and Gaussian TE.</strong> The CPU-Kernel and the CPU TRACE evaluate
+  log2 with a correctly rounded implementation in C++, and the CPU Gaussian TE
+  evaluates log1p, exp and erfc with fixed algorithms. All of them use IEEE
+  basic operations only, so the CPU results are the same on every CPU, C
+  library and compiler. The CPU and the GPU do not compute the same bits,
+  because the CUDA kernels evaluate log2 in float32.</li>
+<li><strong>FDR.</strong> The z-score p-values equal <code>1.0 - scipy.stats.norm.cdf(z)</code> of the
+  running host. The native conversion is checked against SciPy once per
+  process and device, and SciPy converts them when the check fails. A host
+  with another C library or SciPy build can therefore select different pairs
+  at the cutoff.</li>
+<li><strong>NumPy version.</strong> The mean and standard deviation of the FDR rule, the
+  TRACE cutoff and the other host sums add the values as one pairwise tree on
+  every NumPy version, the order of <code>np.add.reduce</code> from NumPy 2.3 on. NumPy
+  2.2 and earlier add blocks of 8,192 values one after another, so FastTENET
+  gives the FDR edges of TENEX bit for bit only with NumPy 2.3 or later.</li>
+<li><strong>Network deconvolution on the CPU.</strong> It uses the LAPACK of PyTorch (<code>gesdd</code>
+  and <code>getrf</code>/<code>getrs</code>), whose results depend on the instruction set and the
+  number of threads.</li>
+<li><strong><code>log</code> binning.</strong> It follows the <code>np.log10</code> and <code>np.logspace</code> of the
+  FastTENET/MATE reference, whose last bits differ between AVX-512 and AVX2
+  hosts because NumPy evaluates them with its own vector code on CPUs with
+  AVX-512. The native backend computes one fixed result on every host, equal
+  to the NumPy reference on an AVX-512 host. The NumPy path takes the decades
+  of <code>np.log10</code> from fixed tables of those results but computes the edges with
+  <code>np.logspace</code> of the running host, so a value at a bin edge can still fall
+  into another bin on another host.</li>
+</ul>
+<h2 id="understanding-scorematrix">Understanding <code>ScoreMatrix</code><a class="headerlink" href="#understanding-scorematrix" title="Permanent link">&para;</a></h2>
+<p><code>ScoreMatrix</code> is more than the matrix. Downstream transforms and selectors
+(<code>FDR</code>, <code>SurrogateTest</code>, <code>TRACE</code>) reuse its device-resident tensors and bins
+without copying them to the host:</p>
 <table>
 <thead>
 <tr>
@@ -1353,127 +2894,138 @@ than extracting only <code>.matrix</code>:</p>
 <tbody>
 <tr>
 <td><code>.matrix</code></td>
-<td><code>(n_genes, n_genes)</code> float32, <code>matrix[i, j] = TE(i -&gt; j)</code></td>
+<td><code>(n_genes, n_genes)</code> <code>torch.Tensor</code> on <code>.device</code>, <code>matrix[i, j] = TE(i -&gt; j)</code></td>
 </tr>
 <tr>
 <td><code>.variable_names</code></td>
 <td>gene names aligned to the matrix</td>
 </tr>
 <tr>
-<td><code>.kernel</code>, <code>.b_max</code></td>
-<td>the kernel that ran and the global max bin count</td>
+<td><code>.kernel</code></td>
+<td>the kernel that ran</td>
+</tr>
+<tr>
+<td><code>.bin_max_alg</code>, <code>.bin_max</code></td>
+<td>the largest number of bins of a gene set by the binning algorithm without a limit, and in the TE computation</td>
 </tr>
 <tr>
 <td><code>.tau</code></td>
 <td>the lag used</td>
 </tr>
 <tr>
-<td><code>.bin_arrs</code>, <code>.n_per_var</code></td>
-<td>discretized bins consumed by the surrogate test and TRACE</td>
+<td><code>.bins</code>, <code>.n_per_var</code></td>
+<td>discretized bins consumed by <code>SurrogateTest</code> and <code>TRACE</code> (device-resident)</td>
 </tr>
 <tr>
 <td><code>.timings</code></td>
-<td>per-phase durations (populated when <code>profile=True</code>)</td>
+<td>per-phase durations in seconds and three entries that are not durations (populated when <code>profile=True</code>, see <a href="#profiling-the-run">Profiling the run</a>)</td>
 </tr>
 </tbody>
 </table>
-<p>The object is NumPy-compatible, so <code>result.shape</code>, indexing, and
-<code>np.asarray(result)</code> all work directly on the TE matrix.</p>
+<h3 id="choosing-storage-and-export-dtypes">Choosing storage and export dtypes<a class="headerlink" href="#choosing-storage-and-export-dtypes" title="Permanent link">&para;</a></h3>
+<p><code>GaussianTE</code> and <code>MultivariateGaussianTE</code> accept <code>gemm_precision</code> independently
+of <code>output_dtype</code>. For <code>GaussianTE</code>, <code>output_dtype="float32"</code> stores both TE and
+partial correlation in float32, including on CUDA. Gaussian pairwise p-values
+use float64. The default is float32 TE and float64 partial correlation.</p>
+<p>Explicit host export via <code>.to_numpy(dtype=..., index_dtype=...)</code> accepts
+<code>dtype="float16"</code>, <code>"float32"</code>, or <code>"float64"</code>. Boolean arrays and p-values keep their
+original dtypes, and <code>index_dtype="auto"</code> picks the smallest lossless integer
+dtype for index arrays:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">()(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="n">arrays</span> <span class="o">=</span> <span class="n">scores</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"float16"</span><span class="p">,</span> <span class="n">index_dtype</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="n">net</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">POINT</span><span class="p">(</span><span class="n">density</span><span class="o">=</span><span class="s2">"histogram"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">net</span><span class="o">.</span><span class="n">grn</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">,</span> <span class="n">index_dtype</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="n">trajectory</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"dpt"</span><span class="p">,</span> <span class="n">pca</span><span class="p">,</span> <span class="n">root</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">input_dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">)</span>
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a><span class="n">pseudotime</span> <span class="o">=</span> <span class="n">trajectory</span><span class="o">.</span><span class="n">to_numpy</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">)[</span><span class="s2">"pseudotime"</span><span class="p">]</span>
+</code></pre></div>
+<p>The pseudotime <code>input_dtype</code> applies to the representation; each method retains
+its own reduction, solver, and cell-ordering precision. Monocle 3 requires a
+float64 representation.</p>
 <h2 id="inspecting-the-matrix">Inspecting the matrix<a class="headerlink" href="#inspecting-the-matrix" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">te</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">matrix</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">names</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">variable_names</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">n</span> <span class="o">=</span> <span class="n">te</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="c1"># The strongest directed relationships (ignoring the zero diagonal).</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">order</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">te</span><span class="o">.</span><span class="n">ravel</span><span class="p">())[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="k">for</span> <span class="n">fi</span> <span class="ow">in</span> <span class="n">order</span><span class="p">[:</span><span class="mi">10</span><span class="p">]:</span>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>    <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="o">=</span> <span class="nb">divmod</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">fi</span><span class="p">),</span> <span class="n">n</span><span class="p">)</span>
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>    <span class="k">if</span> <span class="n">i</span> <span class="o">!=</span> <span class="n">j</span><span class="p">:</span>
-<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">names</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="si">}</span><span class="s2"> -&gt; </span><span class="si">{</span><span class="n">names</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="si">}</span><span class="s2">  TE=</span><span class="si">{</span><span class="n">te</span><span class="p">[</span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="n">j</span><span class="p">]</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="n">te</span> <span class="o">=</span> <span class="n">scores</span><span class="o">.</span><span class="n">matrix_numpy</span><span class="p">()</span>
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="n">names</span> <span class="o">=</span> <span class="n">scores</span><span class="o">.</span><span class="n">variable_names</span>
+<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="n">n</span> <span class="o">=</span> <span class="n">te</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a>
+<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a><span class="c1"># The strongest directed relationships (ignoring the zero diagonal).</span>
+<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a><span class="n">order</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">argsort</span><span class="p">(</span><span class="n">te</span><span class="o">.</span><span class="n">ravel</span><span class="p">())[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a><span class="k">for</span> <span class="n">fi</span> <span class="ow">in</span> <span class="n">order</span><span class="p">[:</span><span class="mi">10</span><span class="p">]:</span>
+<a id="__codelineno-23-10" name="__codelineno-23-10" href="#__codelineno-23-10"></a>    <span class="n">i</span><span class="p">,</span> <span class="n">j</span> <span class="o">=</span> <span class="nb">divmod</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">fi</span><span class="p">),</span> <span class="n">n</span><span class="p">)</span>
+<a id="__codelineno-23-11" name="__codelineno-23-11" href="#__codelineno-23-11"></a>    <span class="k">if</span> <span class="n">i</span> <span class="o">!=</span> <span class="n">j</span><span class="p">:</span>
+<a id="__codelineno-23-12" name="__codelineno-23-12" href="#__codelineno-23-12"></a>        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">names</span><span class="p">[</span><span class="n">i</span><span class="p">]</span><span class="si">}</span><span class="s2"> -&gt; </span><span class="si">{</span><span class="n">names</span><span class="p">[</span><span class="n">j</span><span class="p">]</span><span class="si">}</span><span class="s2">  TE=</span><span class="si">{</span><span class="n">te</span><span class="p">[</span><span class="n">i</span><span class="p">,</span><span class="w"> </span><span class="n">j</span><span class="p">]</span><span class="si">:</span><span class="s2">.6f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="saving-the-matrix">Saving the matrix<a class="headerlink" href="#saving-the-matrix" title="Permanent link">&para;</a></h2>
-<p><code>result.matrix</code> is a plain array, so use any NumPy writer. The labelled-table
-example below also needs pandas, which is not a TENEX dependency (install it
-separately with <code>pip install pandas</code>):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1"># Compact binary form.</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">np</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">&quot;te_matrix.npy&quot;</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">matrix</span><span class="p">)</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>
-<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="c1"># Labelled table, convenient for sharing or loading elsewhere.</span>
-<a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span>
-<a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>    <span class="n">result</span><span class="o">.</span><span class="n">matrix</span><span class="p">,</span>
-<a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>    <span class="n">index</span><span class="o">=</span><span class="n">result</span><span class="o">.</span><span class="n">variable_names</span><span class="p">,</span>
-<a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a>    <span class="n">columns</span><span class="o">=</span><span class="n">result</span><span class="o">.</span><span class="n">variable_names</span><span class="p">,</span>
-<a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="p">)</span><span class="o">.</span><span class="n">to_csv</span><span class="p">(</span><span class="s2">&quot;te_matrix.csv&quot;</span><span class="p">)</span>
+<p>Use <code>.matrix_numpy()</code> or <code>.save_tsv(path)</code> for host serialization:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">pandas</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pd</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a><span class="c1"># Compact binary form.</span>
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="n">np</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">"te_matrix.npy"</span><span class="p">,</span> <span class="n">scores</span><span class="o">.</span><span class="n">matrix_numpy</span><span class="p">())</span>
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a>
+<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="c1"># Built-in labeled TSV export.</span>
+<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="n">scores</span><span class="o">.</span><span class="n">save_tsv</span><span class="p">(</span><span class="s2">"te_matrix.tsv"</span><span class="p">)</span>
+<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a>
+<a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a><span class="c1"># Or via pandas (optional dependency):</span>
+<a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a><span class="n">pd</span><span class="o">.</span><span class="n">DataFrame</span><span class="p">(</span>
+<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a>    <span class="n">scores</span><span class="o">.</span><span class="n">matrix_numpy</span><span class="p">(),</span>
+<a id="__codelineno-24-13" name="__codelineno-24-13" href="#__codelineno-24-13"></a>    <span class="n">index</span><span class="o">=</span><span class="n">scores</span><span class="o">.</span><span class="n">variable_names</span><span class="p">,</span>
+<a id="__codelineno-24-14" name="__codelineno-24-14" href="#__codelineno-24-14"></a>    <span class="n">columns</span><span class="o">=</span><span class="n">scores</span><span class="o">.</span><span class="n">variable_names</span><span class="p">,</span>
+<a id="__codelineno-24-15" name="__codelineno-24-15" href="#__codelineno-24-15"></a><span class="p">)</span><span class="o">.</span><span class="n">to_csv</span><span class="p">(</span><span class="s2">"te_matrix.csv"</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="restricting-to-transcription-factors">Restricting to transcription factors<a class="headerlink" href="#restricting-to-transcription-factors" title="Permanent link">&para;</a></h2>
-<p>To compute TE only <strong>from</strong> a known set of regulators, pass them as <code>sources</code>.
-This is faster and focuses the network on candidate regulators:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">tfs</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;GATA1&quot;</span><span class="p">,</span> <span class="s2">&quot;TAL1&quot;</span><span class="p">,</span> <span class="s2">&quot;KLF1&quot;</span><span class="p">]</span>
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
-<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">&quot;expression_data.csv&quot;</span><span class="p">,</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">&quot;pseudotime.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;branch.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">sources</span><span class="o">=</span><span class="n">tfs</span><span class="p">,</span>
-<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="p">)</span>
-<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">engine</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TransferEntropyEngine</span><span class="p">(</span>
-<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>    <span class="n">data</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">data</span><span class="p">,</span>
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>    <span class="n">variable_names</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">gene_names</span><span class="p">,</span>
-<a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a>    <span class="n">sources</span><span class="o">=</span><span class="n">tfs</span><span class="p">,</span>
-<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a><span class="p">)</span>
-<a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>
+<p>To compute TE only <strong>from</strong> a known set of regulators, pass them as <code>sources</code>
+to <code>load_scrna</code> / <code>ExpressionData</code> (automatically forwarded to every estimator
+and pipeline):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="n">tfs</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"Gata4"</span><span class="p">,</span> <span class="s2">"Gata6"</span><span class="p">,</span> <span class="s2">"Foxa2"</span><span class="p">]</span>          <span class="c1"># transcription factors among the genes of the mESC data (data/mesc)</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a><span class="n">data</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">io</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">"expression_data.csv"</span><span class="p">,</span>
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">"pseudotime.txt"</span><span class="p">,</span>
+<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">"branch.txt"</span><span class="p">,</span>
+<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a>    <span class="n">sources</span><span class="o">=</span><span class="n">tfs</span><span class="p">,</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="p">)</span>
+<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">()(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="profiling-the-run">Profiling the run<a class="headerlink" href="#profiling-the-run" title="Permanent link">&para;</a></h2>
-<p>Pass <code>profile=True</code> to record per-phase timings on the result. This shows where
-time goes, namely preprocessing for small datasets and the compute phase for
-large ones. Timings are collected on GPU runs. On the CPU path <code>result.timings</code>
-is <code>None</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">profile</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="k">for</span> <span class="n">phase</span><span class="p">,</span> <span class="n">seconds</span> <span class="ow">in</span> <span class="n">result</span><span class="o">.</span><span class="n">timings</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
-<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">phase</span><span class="si">:</span><span class="s2">18s</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">seconds</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> s&quot;</span><span class="p">)</span>
+<p>Pass <code>profile=True</code> to record per-phase timings on <code>scores.timings</code>. The
+dictionary holds durations in seconds and, on the native CUDA path, three
+entries that are not durations. These are <code>binning_blocks</code> (the number of
+binning blocks), <code>te_tiles</code> (the number of TE tiles), and
+<code>te_class_execution</code> (a flag, 1 when the TE ran the gene pairs in classes, else 0).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="n">COUNT_KEYS</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"binning_blocks"</span><span class="p">,</span> <span class="s2">"te_tiles"</span><span class="p">,</span> <span class="s2">"te_class_execution"</span><span class="p">}</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">()(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">profile</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="k">for</span> <span class="n">phase</span><span class="p">,</span> <span class="n">value</span> <span class="ow">in</span> <span class="n">scores</span><span class="o">.</span><span class="n">timings</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>    <span class="k">if</span> <span class="n">phase</span> <span class="ow">in</span> <span class="n">COUNT_KEYS</span><span class="p">:</span>
+<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">phase</span><span class="si">:</span><span class="s2">18s</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="nb">int</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-26-7" name="__codelineno-26-7" href="#__codelineno-26-7"></a>    <span class="k">else</span><span class="p">:</span>
+<a id="__codelineno-26-8" name="__codelineno-26-8" href="#__codelineno-26-8"></a>        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">phase</span><span class="si">:</span><span class="s2">18s</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">value</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2"> s"</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="selecting-a-kernel">Selecting a kernel<a class="headerlink" href="#selecting-a-kernel" title="Permanent link">&para;</a></h2>
-<p>You normally do not choose a kernel. <code>compute()</code> selects one automatically from
-the data (the bin count <code>b_max</code>, whether it is binary, whether a source filter is
-active) and the hardware (whether a GPU is present and how much shared memory it
-exposes). The same dataset can therefore run on a different kernel on different
-machines, which is expected behaviour, not a misconfiguration.</p>
-<p>You can request a specific kernel by name, but the request is honoured only when
-that kernel supports the current data and device. An incompatible request raises
-<code>ValueError</code> rather than silently running, so this is mainly useful for
-benchmarking and debugging, not everyday use:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">kernel</span><span class="o">=</span><span class="s2">&quot;Full-SMEM&quot;</span><span class="p">)</span>   <span class="c1"># names are case-insensitive</span>
+<p>You normally do not choose a kernel. <code>HistogramTE</code> selects one automatically
+from the data (<code>bin_max_alg</code>, binary status, source filter) and hardware. To
+request a specific kernel by name (benchmarking/debugging), set <code>backend="torch"</code>
+and <code>kernel=...</code> (a kernel with <code>backend="auto"</code> or <code>"native"</code> raises
+<code>ValueError</code>). The default coarsening still applies to the bins of a requested
+kernel; give <code>coarsening=False</code> to keep every bin:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">"torch"</span><span class="p">,</span> <span class="n">kernel</span><span class="o">=</span><span class="s2">"Full-SMEM"</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
 <p>See <a href="../kernels/">Kernels and Performance</a> for the conditions under which each
 kernel is selected.</p>
 <h2 id="end-to-end-from-data-to-a-network">End to end: from data to a network<a class="headerlink" href="#end-to-end-from-data-to-a-network" title="Permanent link">&para;</a></h2>
-<p>The common case chains the compute step into GRN inference. The TE matrix is
-computed once and reused:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">&quot;expression_data.csv&quot;</span><span class="p">,</span>
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">&quot;pseudotime.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;branch.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="p">)</span>
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">engine</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TransferEntropyEngine</span><span class="p">(</span>
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>    <span class="n">data</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">data</span><span class="p">,</span>
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>    <span class="n">variable_names</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">gene_names</span><span class="p">,</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="p">)</span>
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>
-<a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a>
-<a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="c1"># Keep only statistically significant edges, and remove indirect ones.</span>
-<a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="n">nw</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetWeaver</span><span class="p">(</span>
-<a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a>    <span class="n">result</span><span class="p">,</span>
-<a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a>    <span class="n">fdr</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span>
-<a id="__codelineno-10-18" name="__codelineno-10-18" href="#__codelineno-10-18"></a>    <span class="n">is_trimming</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-10-19" name="__codelineno-10-19" href="#__codelineno-10-19"></a><span class="p">)</span>
-<a id="__codelineno-10-20" name="__codelineno-10-20" href="#__codelineno-10-20"></a><span class="n">grn</span><span class="p">,</span> <span class="n">trimmed</span> <span class="o">=</span> <span class="n">nw</span><span class="o">.</span><span class="n">infer</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">&quot;fdr&quot;</span><span class="p">)</span>
-<a id="__codelineno-10-21" name="__codelineno-10-21" href="#__codelineno-10-21"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">grn</span><span class="p">)</span><span class="si">}</span><span class="s2"> edges (after trimming: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">trimmed</span><span class="p">)</span><span class="si">}</span><span class="s2">)&quot;</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="n">data</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">io</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
+<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">"expression_data.csv"</span><span class="p">,</span>
+<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">"pseudotime.txt"</span><span class="p">,</span>
+<a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">"branch.txt"</span><span class="p">,</span>
+<a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a><span class="p">)</span>
+<a id="__codelineno-28-8" name="__codelineno-28-8" href="#__codelineno-28-8"></a>
+<a id="__codelineno-28-9" name="__codelineno-28-9" href="#__codelineno-28-9"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-28-10" name="__codelineno-28-10" href="#__codelineno-28-10"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-28-11" name="__codelineno-28-11" href="#__codelineno-28-11"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">pre_trim_grn</span><span class="p">)</span><span class="si">}</span><span class="s2"> edges (after trimming: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">grn</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span><span class="p">)</span>
 </code></pre></div>
 <p>See <a href="../inference/">Inferring Gene Networks</a> for the inference methods and how to
 export the result.</p>
@@ -1536,10 +3088,10 @@ export the result.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       

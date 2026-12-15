@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://cxinsys.github.io/tenex/agents/">
       
       
-        <link rel="prev" href="../kernels/">
+        <link rel="prev" href="../pseudotime/">
       
       
         <link rel="next" href="../api/">
@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -671,6 +671,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pseudotime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -835,10 +863,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#4-public-api-top-level-tenex" class="md-nav__link">
+  <a href="#4-public-api-top-level-tenex-structured-submodules" class="md-nav__link">
     <span class="md-ellipsis">
       
-        4. Public API (top-level tenex)
+        4. Public API (top-level tenex &amp; structured submodules)
       
     </span>
   </a>
@@ -891,10 +919,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#adding-an-inference-method" class="md-nav__link">
+  <a href="#adding-an-inference-selector-or-transform" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Adding an inference method
+        Adding an inference selector or transform
       
     </span>
   </a>
@@ -1035,6 +1063,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1102,10 +1158,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#4-public-api-top-level-tenex" class="md-nav__link">
+  <a href="#4-public-api-top-level-tenex-structured-submodules" class="md-nav__link">
     <span class="md-ellipsis">
       
-        4. Public API (top-level tenex)
+        4. Public API (top-level tenex &amp; structured submodules)
       
     </span>
   </a>
@@ -1158,10 +1214,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#adding-an-inference-method" class="md-nav__link">
+  <a href="#adding-an-inference-selector-or-transform" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Adding an inference method
+        Adding an inference selector or transform
       
     </span>
   </a>
@@ -1227,8 +1283,8 @@
 
 
 <h1 id="tenex-for-ai-coding-agents">TENEX for AI coding agents<a class="headerlink" href="#tenex-for-ai-coding-agents" title="Permanent link">&para;</a></h1>
-<p>This guide is written for AI coding agents such as Claude Code, Codex (GPT),
-Gemini, Grok, and Kimi that help researchers <strong>use</strong> or <strong>extend</strong> TENEX. It captures the architecture, the public API, the invariants that must
+<p>This guide is written for AI coding agents that help researchers <strong>use</strong> or
+<strong>extend</strong> TENEX. It captures the architecture, the public API, the invariants that must
 hold, and the workflow for changing the code. Read it before proposing edits or
 generating example code.</p>
 <p>(The same content lives in <code>AGENTS.md</code> at the repository root, which most agents
@@ -1237,9 +1293,9 @@ discover automatically.)</p>
 <h2 id="1-what-tenex-is">1. What TENEX is<a class="headerlink" href="#1-what-tenex-is" title="Permanent link">&para;</a></h2>
 <p><strong>TENEX</strong> (TENET eXtremely optimized) computes pairwise <strong>transfer entropy (TE)</strong>
 on the GPU to infer <strong>gene regulatory networks (GRNs)</strong> from single-cell RNA-seq
-data. It is a high-performance, numerically faithful reimplementation of
-<a href="https://github.com/cxinsys/fasttenet">FastTENET</a> (itself a fast version of
-TENET).</p>
+data. It is a high-performance GPU implementation of TENET-style TE that
+reproduces the results of <a href="https://github.com/cxinsys/fasttenet">FastTENET</a>
+(itself a fast version of TENET).</p>
 <p>The core idea: estimating TE for every ordered gene pair reduces to counting a
 <strong>3-D joint histogram</strong> over three discretized values per cell, namely the
 future level of the target gene, its own present level, and the present level
@@ -1249,130 +1305,181 @@ of the candidate regulator. This counting is the bottleneck. TENEX accelerates i
    integer address and counting directly on the GPU (no sorting), and</li>
 <li>auto-selecting, per dataset and device, the fastest of several CUDA kernels.</li>
 </ol>
-<p>TENEX reproduces FastTENET TE values within float32 precision when no bin
-coarsening is applied.</p>
+<p>The NumPy and CUDA paths reproduce the same FastTENET/MATE discretized states,
+including boundary cases. Given those bins, TENEX reproduces the FastTENET TE
+kernel within float32 rounding. Automatic bin coarsening is a separate,
+deliberately approximate step and is the only intended partition difference.</p>
 <hr />
 <h2 id="2-repository-layout">2. Repository layout<a class="headerlink" href="#2-repository-layout" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>tenex/
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>├── __init__.py            public API surface (see §4)
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>├── io.py                  load_scrna, ScRnaData
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>├── transferentropy.py     TransferEntropyEngine (orchestrator)
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>├── preprocess.py          FSBW-L discretization, dense remap, bin coarsening
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>├── pipeline.py            Pipeline / PipelineResult (compute once, infer many)
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>├── result.py              TransferEntropyResult
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>├── utils.py               helpers (data loading utilities)
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>├── kernels/               TE compute kernels
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>│   ├── __init__.py          TEKernel ABC, registry, auto_select()
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>│   ├── gemm_b2.py           GEMM kernel (binary data, b_max == 2)
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>│   ├── full_smem.py         Full-SMEM kernel (small b_max)
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>│   ├── adaptive_smem.py     Adaptive-SMEM kernel (large b_max, per-pair sizing)
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>│   ├── scatter_add.py       CPU/GPU fallback
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>│   └── *_surrogate_test.py  fused surrogate-test variants
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>├── inference/             link inference
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>│   ├── netweaver.py         NetWeaver (orchestrates inference methods)
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>│   ├── fdr.py / clr.py / nd.py   matrix-based methods
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>│   ├── surrogate_test.py    surrogate-based statistical test
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>│   ├── trace.py             TRACE marginal key-driver inference (OutTE/InTE)
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>│   ├── point.py             POINT placeholder (raises NotImplementedError)
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>│   └── grn.py               GRN container
-<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>├── csrc/                  CUDA kernel sources (*.cu), compiled into tenex/_ext
-<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>└── _ext/                  AOT-compiled extension modules (built at install)
-<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>
-<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>tests/        pytest suite        tutorials/  runnable examples
-<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>docs/         mkdocs site         .github/    CI (wheels, docs, index)
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>├── __init__.py            curated top-level public API surface (see §4)
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>├── _device.py             unified device resolution, SmallDataCUDAWarning
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>├── _log.py                thread-safe verbose_mode, set_verbose, warn_once
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>├── _result.py             zero-copy tensor/CuPy/DLPack/NumPy export helpers
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>├── io.py                  ExpressionData, load_scrna, log_total_counts, binarize
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>├── te/                    TE estimators and device-native ScoreMatrix
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│   ├── __init__.py          HistogramTE, GaussianTE, MultivariateGaussianTE, MultivariateHistogramTE, ScoreMatrix
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>│   ├── histogram.py         HistogramTE estimator
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>│   ├── gaussian.py          GaussianTE estimator
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>│   ├── multivariate.py      MultivariateGaussianTE estimator (TNX-mGTE, CUDA)
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>│   ├── multivariate_histogram.py  MultivariateHistogramTE estimator (TNX-mHTE, CUDA/CPU)
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>│   └── result.py            ScoreMatrix container
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>├── transforms/            score and edge transforms
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>│   ├── __init__.py          NetworkDeconvolution, CLR
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>│   ├── deconvolution.py     NetworkDeconvolution (ScoreMatrix / GRN / NetworkResult)
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>│   └── clr.py               CLR (Context Likelihood of Relatedness)
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>├── inference/             network selectors and result containers
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>│   ├── __init__.py          FDR, SurrogateTest, TRACE, POINT, GRN, NetworkResult, ...
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>│   ├── selectors.py         FDR, SurrogateTest, TRACE, POINT callable selectors
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>│   ├── results.py           NetworkResult, SurrogateResult, TRACEResult, POINTResult, TrajectoryResult
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>│   ├── grn.py               device-native GRN container
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>│   ├── fdr.py / clr.py / nd.py   matrix-based inference primitives
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>│   ├── surrogate_testing.py histogram surrogate statistical test
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>│   ├── gaussian_surrogate.py     Gaussian surrogate statistical test
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>│   ├── trace.py             TRACE marginal key-driver inference (OutTE/InTE)
+<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>│   └── point.py / point_gaussian.py  stepwise conditional TE (POINT)
+<a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>├── pseudotime/            native GPU/CPU pseudotime estimation
+<a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>│   ├── __init__.py          run, dpt, paga, slingshot, monocle3, PseudotimeResult, steps, ops
+<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>│   └── steps.py / ops.py    low-level kNN, UMAP connectivities, diffusion map ops
+<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>├── pipeline.py            Pipeline (| composition + native C++/CUDA fusion planner)
+<a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>├── functional.py          transfer_entropy, infer_network functional shortcuts
+<a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>├── trajectory.py          trajectory_grn (device-resident pseudotime -&gt; GRN)
+<a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>├── preprocess.py          FSBW-L discretization, dense remap, bin coarsening
+<a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>├── kernels/               TE compute kernels
+<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>│   ├── __init__.py          TEKernel ABC, registry, tenex.kernels.select_kernel()
+<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>│   ├── gemm_b2.py           GEMM kernel (binary data, bin_max_alg == 2)
+<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>│   ├── full_smem.py         Full-SMEM kernel (small bin_max_alg)
+<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>│   ├── adaptive_smem.py     Adaptive-SMEM kernel (large bin_max_alg, per-pair sizing)
+<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>│   ├── cpu_kernel.py        CPU-Kernel: native C++ CPU TE (default on CPU)
+<a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>│   ├── scatter_add.py       Scatter-Add: retained PyTorch TE, requested by name only
+<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>│   └── *_surrogate_test.py  fused surrogate-test variants
+<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>├── csrc/                  CUDA &amp; C++ kernel sources (*.cu, *.cpp), compiled into tenex/_ext
+<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>└── _ext/                  AOT-compiled extension modules (built at install)
+<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>
+<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>tests/        pytest suite        tutorials/  runnable examples
+<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>docs/         mkdocs site         .github/    CI (wheels, docs, index)
 </code></pre></div>
 <hr />
 <h2 id="3-installation-and-environment">3. Installation and environment<a class="headerlink" href="#3-installation-and-environment" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Python &gt;= 3.10, Linux x86_64, an NVIDIA GPU for the CUDA path (a CPU fallback
-  exists). PyTorch is required at <strong>runtime</strong> (<code>import tenex</code> imports <code>torch</code>),
-  but is intentionally not in <code>install_requires</code> so the user installs the CUDA
-  build they want; install it separately before TENEX.</li>
+<li>Python &gt;= 3.10, Linux x86_64 or Windows x86_64, an NVIDIA GPU for the CUDA
+  path (an explicitly selected CPU implementation also exists). Install PyTorch
+  separately as a Python package. Select the CUDA-matched wheel before
+  installing the corresponding TENEX AOT wheel. The native CPU routines do not
+  require system BLAS or LAPACK libraries. For unpublished wheels, follow
+  the source build instructions in <code>INSTALL.md</code>.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Install PyTorch first, then TENEX (PyPI stays primary, TENEX wheels are extra)</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>pip<span class="w"> </span>install<span class="w"> </span>torch<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>pip<span class="w"> </span>install<span class="w"> </span>tnx<span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="c1"># CUDA 13.2 line, Linux or Windows: Python 3.11-3.13 (on Python 3.10 use torch==2.12.1)</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.15.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="c1"># For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.0+pt215cu132"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/cu132/
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="c1"># CUDA 12.8 line, Linux or Windows: Python 3.10-3.13</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.11.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu128
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.0+pt211cu128"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/cu128/
 </code></pre></div>
-<p>Change <code>cu132</code> to match the user's CUDA toolkit. See <code>INSTALL.md</code> for the wheel
-matrix, build-from-source, and the JIT fallback.</p>
+<p>Pick the line that the user's NVIDIA driver supports (<code>cu132</code> or <code>cu128</code>) and
+use it in both URLs. See <code>INSTALL.md</code> for the wheel matrix, source builds, and
+explicit development JIT.</p>
 <hr />
-<h2 id="4-public-api-top-level-tenex">4. Public API (top-level <code>tenex</code>)<a class="headerlink" href="#4-public-api-top-level-tenex" title="Permanent link">&para;</a></h2>
-<p>Signatures and defaults below are authoritative, so do not invent kwargs.</p>
+<h2 id="4-public-api-top-level-tenex-structured-submodules">4. Public API (top-level <code>tenex</code> &amp; structured submodules)<a class="headerlink" href="#4-public-api-top-level-tenex-structured-submodules" title="Permanent link">&para;</a></h2>
+<p>TENEX exposes a modular, PyTorch-style API organized into six focused submodules
+(<code>tenex.io</code>, <code>tenex.te</code>, <code>tenex.transforms</code>, <code>tenex.inference</code>,
+<code>tenex.pseudotime</code>, <code>tenex.kernels</code>) with curated top-level exports. All result
+tensors (<code>ScoreMatrix</code>, <code>GRN</code>, <code>NetworkResult</code>, <code>PseudotimeResult</code>) are
+<strong>device-native</strong> (<code>torch.Tensor</code> on the compute device). Analytic p-value
+selection uses host copies of scores and p-values.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="c1"># Load + align (filter by branch, order by pseudotime)</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">expression</span><span class="p">,</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="n">pseudotime</span><span class="p">,</span>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="n">branch</span><span class="p">,</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="n">gene_names</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="n">branch_id</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">sources</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">make_binary</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="p">)</span>
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="c1"># -&gt; ScRnaData with .data (n_genes x n_cells), .gene_names, .sources</span>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>
-<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="c1"># Compute the n x n TE matrix</span>
-<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a><span class="n">engine</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TransferEntropyEngine</span><span class="p">(</span>
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>    <span class="n">data</span><span class="p">,</span>
-<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>    <span class="n">variable_names</span><span class="p">,</span>
-<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>    <span class="n">sources</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="c1"># 1. Load + align scRNA-seq data -&gt; ExpressionData (sources &amp; total_counts auto-propagated)</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">data</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">io</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">expression</span><span class="p">,</span> <span class="n">pseudotime</span><span class="p">,</span> <span class="n">branch</span><span class="p">,</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="n">gene_names</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">branch_id</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">sources</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">make_binary</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">total_counts</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="p">)</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="c1"># 2. Estimators (tenex.te) -&gt; device-native ScoreMatrix</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">te</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">binning</span><span class="o">=</span><span class="s2">"FSBW-L"</span><span class="p">,</span> <span class="n">kp</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">num_bins</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    <span class="n">binarization</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">binarization_kwargs</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>    <span class="n">coarsening</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">bin_max_fix</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">backend</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span> <span class="n">kernel</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="p">)</span>
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="n">gte</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span>
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">history</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">history_step</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">source_lags</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>    <span class="n">conditions</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">segments</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">segment_ids</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">segment_standardize</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>    <span class="n">gemm_path</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span> <span class="n">gemm_precision</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">,</span> <span class="n">target_tile</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>    <span class="n">sparse</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span> <span class="n">outputs</span><span class="o">=</span><span class="p">(</span><span class="s2">"te"</span><span class="p">,</span> <span class="s2">"partial_correlation"</span><span class="p">,</span> <span class="s2">"p_values"</span><span class="p">),</span> <span class="n">output_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a><span class="p">)</span>
-<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span>
-<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>    <span class="n">accelerator</span><span class="o">=</span><span class="s2">&quot;auto&quot;</span><span class="p">,</span>
-<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>    <span class="n">devices</span><span class="o">=</span><span class="s2">&quot;auto&quot;</span><span class="p">,</span>        <span class="c1"># list of GPU indices, an int count, or &quot;auto&quot;/-1 for all</span>
-<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>    <span class="n">binning_method</span><span class="o">=</span><span class="s2">&quot;FSBW-L&quot;</span><span class="p">,</span>
-<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a>    <span class="n">kp</span><span class="o">=</span><span class="mf">0.5</span><span class="p">,</span>
-<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
-<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>    <span class="n">batch_size</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>    <span class="n">autotune</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a>    <span class="n">kernel</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a>    <span class="n">coarsening</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a>    <span class="n">use_numpy_bins</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>    <span class="n">profile</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a><span class="p">)</span>
-<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a><span class="c1"># -&gt; TransferEntropyResult: .matrix[i, j] = TE(i -&gt; j), plus .variable_names,</span>
-<a id="__codelineno-2-35" name="__codelineno-2-35" href="#__codelineno-2-35"></a><span class="c1">#    .bin_arrs, .n_per_var, .b_max, .tau, .kernel, .timings (numpy-compatible)</span>
-<a id="__codelineno-2-36" name="__codelineno-2-36" href="#__codelineno-2-36"></a>
-<a id="__codelineno-2-37" name="__codelineno-2-37" href="#__codelineno-2-37"></a><span class="c1"># Infer a GRN</span>
-<a id="__codelineno-2-38" name="__codelineno-2-38" href="#__codelineno-2-38"></a><span class="n">nw</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetWeaver</span><span class="p">(</span>
-<a id="__codelineno-2-39" name="__codelineno-2-39" href="#__codelineno-2-39"></a>    <span class="n">result</span><span class="p">,</span>
-<a id="__codelineno-2-40" name="__codelineno-2-40" href="#__codelineno-2-40"></a>    <span class="n">sources</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-2-41" name="__codelineno-2-41" href="#__codelineno-2-41"></a>    <span class="n">fdr</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span>
-<a id="__codelineno-2-42" name="__codelineno-2-42" href="#__codelineno-2-42"></a>    <span class="n">links</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-2-43" name="__codelineno-2-43" href="#__codelineno-2-43"></a>    <span class="n">is_trimming</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-2-44" name="__codelineno-2-44" href="#__codelineno-2-44"></a>    <span class="n">trim_threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
-<a id="__codelineno-2-45" name="__codelineno-2-45" href="#__codelineno-2-45"></a><span class="p">)</span>
-<a id="__codelineno-2-46" name="__codelineno-2-46" href="#__codelineno-2-46"></a><span class="n">grn</span><span class="p">,</span> <span class="n">trimmed</span> <span class="o">=</span> <span class="n">nw</span><span class="o">.</span><span class="n">infer</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">&quot;fdr&quot;</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span>   <span class="c1"># device=None auto-detects</span>
+<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a><span class="n">mvte</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">MultivariateGaussianTE</span><span class="p">(</span>
+<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">half_life</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">n_components</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">burn_in</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>    <span class="n">deconvolve</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">nd_scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">,</span> <span class="n">gemm_precision</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">,</span> <span class="n">output_dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">,</span>
+<a id="__codelineno-2-24" name="__codelineno-2-24" href="#__codelineno-2-24"></a>    <span class="n">exact_form</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">p_values</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-2-25" name="__codelineno-2-25" href="#__codelineno-2-25"></a><span class="p">)</span>
+<a id="__codelineno-2-26" name="__codelineno-2-26" href="#__codelineno-2-26"></a><span class="n">mvhte</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">MultivariateHistogramTE</span><span class="p">(</span>
+<a id="__codelineno-2-27" name="__codelineno-2-27" href="#__codelineno-2-27"></a>    <span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">half_life</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">n_components</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">burn_in</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">num_bins</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+<a id="__codelineno-2-28" name="__codelineno-2-28" href="#__codelineno-2-28"></a>    <span class="n">target_form</span><span class="o">=</span><span class="s2">"change"</span><span class="p">,</span> <span class="n">conditioning</span><span class="o">=</span><span class="s2">"summaries"</span><span class="p">,</span> <span class="n">clr</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">output_dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">,</span>
+<a id="__codelineno-2-29" name="__codelineno-2-29" href="#__codelineno-2-29"></a><span class="p">)</span>
+<a id="__codelineno-2-30" name="__codelineno-2-30" href="#__codelineno-2-30"></a>
+<a id="__codelineno-2-31" name="__codelineno-2-31" href="#__codelineno-2-31"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">te</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>           <span class="c1"># unified device: "auto"|"cpu"|"cuda"|"cuda:i"|i|[0,1]|"cuda:all"</span>
+<a id="__codelineno-2-32" name="__codelineno-2-32" href="#__codelineno-2-32"></a>
+<a id="__codelineno-2-33" name="__codelineno-2-33" href="#__codelineno-2-33"></a><span class="c1"># 3. Transforms (tenex.transforms) &amp; Selectors (tenex.inference)</span>
+<a id="__codelineno-2-34" name="__codelineno-2-34" href="#__codelineno-2-34"></a><span class="n">nd</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">,</span> <span class="n">spectral_norm</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span> <span class="n">solve</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-2-35" name="__codelineno-2-35" href="#__codelineno-2-35"></a><span class="n">clr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">CLR</span><span class="p">(</span><span class="n">statistics</span><span class="o">=</span><span class="s2">"fixed"</span><span class="p">)</span>
+<a id="__codelineno-2-36" name="__codelineno-2-36" href="#__codelineno-2-36"></a><span class="n">fdr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">top_k</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">dpi_trim_threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span> <span class="n">use_p_values</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-2-37" name="__codelineno-2-37" href="#__codelineno-2-37"></a><span class="n">surr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">shuffle</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span> <span class="n">p_method</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-2-38" name="__codelineno-2-38" href="#__codelineno-2-38"></a><span class="n">trace</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TRACE</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">significance</span><span class="o">=</span><span class="mf">2.0</span><span class="p">)</span>
+<a id="__codelineno-2-39" name="__codelineno-2-39" href="#__codelineno-2-39"></a><span class="n">point</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">POINT</span><span class="p">(</span><span class="n">density</span><span class="o">=</span><span class="s2">"histogram"</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">)</span>
+<a id="__codelineno-2-40" name="__codelineno-2-40" href="#__codelineno-2-40"></a>
+<a id="__codelineno-2-41" name="__codelineno-2-41" href="#__codelineno-2-41"></a><span class="c1"># Reuse one ScoreMatrix across selectors</span>
+<a id="__codelineno-2-42" name="__codelineno-2-42" href="#__codelineno-2-42"></a><span class="n">fdr_res</span> <span class="o">=</span> <span class="n">fdr</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span>                      <span class="c1"># -&gt; NetworkResult (.grn, .pre_trim_grn)</span>
+<a id="__codelineno-2-43" name="__codelineno-2-43" href="#__codelineno-2-43"></a><span class="n">surr_res</span> <span class="o">=</span> <span class="n">surr</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span>                    <span class="c1"># -&gt; SurrogateResult (.grn, .effective_te, .p_values)</span>
+<a id="__codelineno-2-44" name="__codelineno-2-44" href="#__codelineno-2-44"></a><span class="n">trace_res</span> <span class="o">=</span> <span class="n">trace</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span>                  <span class="c1"># -&gt; TRACEResult (.grn, .out_te, .in_te, .top_drivers())</span>
+<a id="__codelineno-2-45" name="__codelineno-2-45" href="#__codelineno-2-45"></a>
+<a id="__codelineno-2-46" name="__codelineno-2-46" href="#__codelineno-2-46"></a><span class="c1"># 4. Composable Pipeline (| syntax, automatic native C++/CUDA fusion)</span>
+<a id="__codelineno-2-47" name="__codelineno-2-47" href="#__codelineno-2-47"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">te</span> <span class="o">|</span> <span class="n">nd</span> <span class="o">|</span> <span class="n">clr</span> <span class="o">|</span> <span class="n">fdr</span>                 <span class="c1"># pre-selection transforms</span>
+<a id="__codelineno-2-48" name="__codelineno-2-48" href="#__codelineno-2-48"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">return_intermediates</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-2-49" name="__codelineno-2-49" href="#__codelineno-2-49"></a>
+<a id="__codelineno-2-50" name="__codelineno-2-50" href="#__codelineno-2-50"></a><span class="n">weighted</span> <span class="o">=</span> <span class="p">(</span><span class="n">te</span> <span class="o">|</span> <span class="n">surr</span> <span class="o">|</span> <span class="n">nd</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>  <span class="c1"># post-selection edge reweighting (.grn, .raw_grn)</span>
+<a id="__codelineno-2-51" name="__codelineno-2-51" href="#__codelineno-2-51"></a>
+<a id="__codelineno-2-52" name="__codelineno-2-52" href="#__codelineno-2-52"></a><span class="c1"># 5. Functional shortcuts</span>
+<a id="__codelineno-2-53" name="__codelineno-2-53" href="#__codelineno-2-53"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">transfer_entropy</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="s2">"histogram"</span><span class="p">,</span> <span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-2-54" name="__codelineno-2-54" href="#__codelineno-2-54"></a><span class="n">res</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">infer_network</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">estimator</span><span class="o">=</span><span class="s2">"histogram"</span><span class="p">,</span> <span class="n">selector</span><span class="o">=</span><span class="s2">"fdr"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">)</span>
+<a id="__codelineno-2-55" name="__codelineno-2-55" href="#__codelineno-2-55"></a>
+<a id="__codelineno-2-56" name="__codelineno-2-56" href="#__codelineno-2-56"></a><span class="c1"># 6. Pseudotime -&gt; GRN on one GPU (zero host copy)</span>
+<a id="__codelineno-2-57" name="__codelineno-2-57" href="#__codelineno-2-57"></a><span class="n">pt</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+<a id="__codelineno-2-58" name="__codelineno-2-58" href="#__codelineno-2-58"></a>    <span class="s2">"slingshot"</span><span class="p">,</span> <span class="n">adata</span><span class="p">,</span> <span class="n">basis</span><span class="o">=</span><span class="s2">"X_pca"</span><span class="p">,</span> <span class="n">cluster_key</span><span class="o">=</span><span class="s2">"leiden"</span><span class="p">,</span> <span class="n">start_cluster</span><span class="o">=</span><span class="s2">"0"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span>
+<a id="__codelineno-2-59" name="__codelineno-2-59" href="#__codelineno-2-59"></a><span class="p">)</span>
+<a id="__codelineno-2-60" name="__codelineno-2-60" href="#__codelineno-2-60"></a><span class="c1"># trajectory_grn fuses HistogramTE and FDR or SurrogateTest on the device; it refuses</span>
+<a id="__codelineno-2-61" name="__codelineno-2-61" href="#__codelineno-2-61"></a><span class="c1"># pre-selection transforms (nd, clr before the selector), so use estimator | selector</span>
+<a id="__codelineno-2-62" name="__codelineno-2-62" href="#__codelineno-2-62"></a><span class="c1"># (optionally followed by a post-selection transform such as | nd).</span>
+<a id="__codelineno-2-63" name="__codelineno-2-63" href="#__codelineno-2-63"></a><span class="n">traj_pipe</span> <span class="o">=</span> <span class="n">te</span> <span class="o">|</span> <span class="n">fdr</span>
+<a id="__codelineno-2-64" name="__codelineno-2-64" href="#__codelineno-2-64"></a><span class="n">traj</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">trajectory_grn</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="n">pt</span><span class="p">,</span> <span class="n">lineage</span><span class="o">=</span><span class="s2">"Lineage1"</span><span class="p">,</span> <span class="n">pipeline</span><span class="o">=</span><span class="n">traj_pipe</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-2-65" name="__codelineno-2-65" href="#__codelineno-2-65"></a><span class="c1"># or directly: traj_pipe(adata, trajectory=pt, lineage="Lineage1", device="cuda")</span>
+<a id="__codelineno-2-66" name="__codelineno-2-66" href="#__codelineno-2-66"></a>
+<a id="__codelineno-2-67" name="__codelineno-2-67" href="#__codelineno-2-67"></a><span class="c1"># 7. Thread-safe verbosity control (never clobbered by calls)</span>
+<a id="__codelineno-2-68" name="__codelineno-2-68" href="#__codelineno-2-68"></a><span class="k">with</span> <span class="n">tnx</span><span class="o">.</span><span class="n">verbose_mode</span><span class="p">(</span><span class="kc">True</span><span class="p">):</span>
+<a id="__codelineno-2-69" name="__codelineno-2-69" href="#__codelineno-2-69"></a>    <span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
 <ul>
-<li><code>tnx.available_methods()</code> -&gt; <code>['clr', 'fdr', 'nd', 'point', 'surrogate_test', 'trace']</code>.
-  <code>point</code> is a reserved placeholder and raises <code>NotImplementedError</code>.</li>
-<li><code>surrogate_test</code> returns a <code>SurrogateTestResult</code> (<code>.effective_te</code>, <code>.p_values</code>,
-  <code>.grn</code>, ...). Kwargs: <code>n_surrogates</code>, <code>shuffle_method</code> (<code>block</code>/<code>random</code>),
-  <code>block_length</code>, <code>p_method</code> (<code>parametric</code>/<code>mc</code>), <code>fused</code>, <code>seed</code>, <code>devices</code>.</li>
-<li><code>trace</code> returns a <code>TRACEResult</code> (<code>.outte</code>, <code>.inte</code>, <code>top_drivers(k)</code>,
-  <code>top_receivers(k)</code>). Kwargs: <code>n_surrogates</code>, <code>significance</code>, <code>devices</code>.</li>
-<li><code>GRN</code>: <code>.source</code>, <code>.target</code>, <code>.te</code>, <code>to_sif()</code>, <code>to_edge_list()</code>.</li>
-<li><code>tnx.Pipeline(engine, fdr=0.05).run(methods=[...], method_kwargs={...})</code> computes
-  the TE matrix once and reuses it across methods.</li>
-<li>Kernels: <code>tnx.registered_kernels()</code> -&gt; kernels named <code>GEMM-B2</code>, <code>Full-SMEM</code>,
-  <code>Adaptive-SMEM</code>, <code>scatter_add</code>. <code>tnx.auto_select(...)</code>, <code>tnx.get_kernel(name)</code>
-  (case-insensitive), <code>tnx.TEKernel</code>.</li>
+<li><strong>Device contract</strong>: <code>device="auto"</code> keeps an existing CUDA input's GPU, else
+  selects the current default CUDA GPU (single GPU) if available, else <code>"cpu"</code>.
+  Multi-GPU requires explicit <code>device=[0, 1]</code> or <code>device="cuda:all"</code>. Small
+  CPU-originated CUDA workloads emit a one-time <code>tnx.SmallDataCUDAWarning</code>
+  without ever auto-switching to CPU.</li>
+<li><strong>Kernels</strong>: <code>tenex.kernels.registered_kernels()</code>, <code>tenex.kernels.select_kernel(...)</code>,
+  <code>tenex.kernels.get_kernel(name)</code>, <code>tenex.kernels.TEKernel</code>.</li>
+<li><strong>Low-level pseudotime steps</strong>: <code>tenex.pseudotime.ops</code> (<code>knn</code>, <code>scanpy_neighbors</code>,
+  <code>smooth_knn_dist</code>, <code>umap_connectivities</code>, <code>transitions_sym</code>, <code>diffusion_map</code>,
+  <code>connected_components</code>, <code>dpt_from_diffmap</code>, <code>to_cupy</code>).</li>
 </ul>
-<p>To restrict the TE computation to a set of regulators (transcription factors),
-pass them as <code>sources</code> to <code>TransferEntropyEngine</code>; TE is then computed only
-<strong>from</strong> those genes (GEMM-B2 is excluded in this mode). <code>load_scrna(sources=...)</code>
-only records the list on the <code>ScRnaData</code>, and <code>NetWeaver(sources=...)</code> forwards
-them to the inference step; neither one filters the TE computation itself.</p>
 <hr />
 <h2 id="5-how-it-works-3-stage-pipeline">5. How it works (3-stage pipeline)<a class="headerlink" href="#5-how-it-works-3-stage-pipeline" title="Permanent link">&para;</a></h2>
 <p><strong>Stage 1. Discretization and dense remapping</strong> (<code>preprocess.py</code>). Continuous
 expression is binned with the bandwidth-based <strong>FSBW-L</strong> scheme (<code>kp = 0.5</code>).
 Because most genes use only a few of the available bins, TENEX renumbers the
 used bins of each gene to consecutive integers <code>0..b_g-1</code>. The global maximum
-<code>b_max = max_g b_g</code> drives kernel selection.</p>
-<p><strong>Stage 2. Kernel selection and TE computation</strong> (<code>kernels/</code>). <code>auto_select</code>
+<code>bin_max_alg = max_g b_g</code> drives kernel selection in every mode.</p>
+<p><strong>Stage 2. Kernel selection and TE computation</strong> (<code>kernels/</code>). <code>tenex.kernels.select_kernel</code>
 returns the first supported kernel in priority order:</p>
 <table>
 <thead>
@@ -1385,23 +1492,28 @@ returns the first supported kernel in priority order:</p>
 <tbody>
 <tr>
 <td><code>GEMM-B2</code></td>
-<td><code>b_max == 2</code>, CUDA, no source/TF filter</td>
+<td><code>bin_max_alg == 2</code>, CUDA, no source/TF filter</td>
 <td>binary counts become 3 matrix multiplications + 1 fused Triton kernel; no per-pair histogram</td>
 </tr>
 <tr>
 <td><code>Full-SMEM</code></td>
-<td><code>b_max**3 &lt;= 65536</code> and the histogram fits the device shared-memory capacity</td>
+<td><code>bin_max_alg**3 &lt;= 65536</code> and the histogram fits the device shared-memory capacity</td>
 <td>full 3-D histogram in on-chip shared memory (SMEM), one gene pair per CUDA block, fast SMEM atomics</td>
 </tr>
 <tr>
 <td><code>Adaptive-SMEM</code></td>
-<td>CUDA available, larger <code>b_max</code></td>
+<td>CUDA available, larger <code>bin_max_alg</code></td>
 <td>per-pair histogram sized <code>b_i*b_i*b_j</code> instead of the global max; high-cardinality genes are coarsened to fit</td>
 </tr>
 <tr>
-<td><code>scatter_add</code></td>
-<td>no CUDA device</td>
-<td>CPU fallback (also a universal fallback)</td>
+<td><code>CPU-Kernel</code></td>
+<td>CPU selected, 1-1024 bins for each gene</td>
+<td>native C++ histograms and independent-pair workers; default CPU TE</td>
+</tr>
+<tr>
+<td><code>Scatter-Add</code></td>
+<td>requested by name only</td>
+<td>retained PyTorch reference; <code>auto_selectable</code> is False, so automatic selection and AOT failures never pick it</td>
 </tr>
 </tbody>
 </table>
@@ -1413,18 +1525,20 @@ returns the first supported kernel in priority order:</p>
   attribute <code>cudaDevAttrMaxSharedMemoryPerBlockOptin</code>. <strong>It is device-dependent.</strong>
   On the workstation GPUs used for the paper benchmarks (RTX A5000, RTX 4090,
   RTX PRO 6000 Blackwell Max-Q, all compute capability with 99 KB opt-in) it is
-  101,376 bytes (99 KB), giving <code>b_safe = 28</code>. Data-center cards differ. Never
+  101,376 bytes (99 KB), giving <code>bin_max_dev = 28</code>. Data-center cards differ. Never
   hard-code a single value; derive it from the device.</li>
-<li><code>b_safe</code> = largest <code>b</code> with <code>[b*(b+1)^2 + W] * 4 &lt;= S_opt-in</code>. When
-  <code>b_max &gt; b_safe</code>, <strong>bin coarsening</strong> uniformly merges adjacent bins down to
-  <code>b_safe</code> so every pair fits on chip. Coarsening is lossy but its accuracy
-  impact is small; it is the only step that breaks bit-for-bit equivalence with
-  FastTENET.</li>
+<li><code>bin_max_dev</code> = largest <code>b</code> with <code>[b*(b+1)^2 + W] * 4 &lt;= S_opt-in</code>. When
+  <code>bin_max_alg &gt; bin_max_dev</code>, <strong>bin coarsening</strong> uniformly merges adjacent bins down to
+  <code>bin_max_dev</code> so every pair fits on chip. Coarsening is lossy but its accuracy
+  impact is small. It deliberately changes the bins. Without coarsening, TENEX
+  reproduces the FastTENET-aligned FSBW-L boundary assignments exactly.</li>
 </ul>
 <p><strong>Stage 3. Integration and GRN inference</strong> (<code>inference/</code>). Per-pair (and
 per-GPU) TE values are assembled into the <code>n x n</code> matrix; edges are selected by
-significance thresholding (z-score + Benjamini-Hochberg FDR) and optionally
-trimmed by the data processing inequality (DPI) to remove indirect edges.</p>
+the default nominal z-score/BH threshold and optionally trimmed by the data
+processing inequality (DPI) to remove indirect edges. The Gaussian p-values are
+not calibrated under the dependent, non-Gaussian TE distribution, so this
+default acts as a data-driven cutoff rather than guaranteed FDR control.</p>
 <p>Multi-GPU: the SMEM kernels split gene pairs across devices via a thread pool;
 GEMM-B2 splits output rows.</p>
 <hr />
@@ -1438,16 +1552,22 @@ GEMM-B2 splits output rows.</p>
 <li><code>tau</code>: time lag (default 1, FastTENET's <code>dt</code>)</li>
 <li><code>kp</code>: FSBW-L bandwidth left-shift parameter (kappa, default 0.5)</li>
 <li><code>b_g</code>: bin count after dense remapping (bins are <code>0..b_g-1</code> for gene <code>g</code>)</li>
-<li><code>b_max</code>: global max bin count, <code>b_max = max_g b_g</code> (kernel-selection criterion)</li>
+<li><code>bin_max_alg</code>: global max bin count set by the binning algorithm without a
+  limit, <code>max_g b_g</code> (kernel-selection criterion in every mode);
+  <code>run_info['bin_max_alg']</code>, <code>result.bin_max_alg</code></li>
+<li><code>bin_max_fix</code>: bin limit fixed by the user, the argument of <code>HistogramTE</code>; <code>run_info['bin_max_fix']</code></li>
+<li><code>bin_max_dev</code>: max bin count fitting the device SMEM capacity (coarsening
+  limit of TENEX-C); <code>run_info['bin_max_dev']</code></li>
+<li><code>bin_max</code> (paper <code>b_max</code>): global max bin count in the TE computation, after
+  coarsening or a bin limit; <code>run_info['bin_max']</code>, <code>result.bin_max</code></li>
 <li><code>b_i, b_j</code>: per-pair bin counts<ul>
 <li>Adaptive-SMEM sizes each pair histogram as <code>b_i*b_i*b_j</code></li>
 </ul>
 </li>
-<li><code>b_safe</code>: max bin count fitting the device SMEM capacity (coarsening trigger)</li>
 <li><code>W</code>: warps per CUDA block (appears in the SMEM size formula)</li>
 <li><code>S_opt-in</code>: device opt-in shared-memory capacity, in bytes<ul>
 <li>queried at runtime</li>
-<li>sets <code>b_safe</code></li>
+<li>sets <code>bin_max_dev</code></li>
 </ul>
 </li>
 <li><code>X_r</code>: raw binned matrix (FSBW-L output)</li>
@@ -1463,11 +1583,16 @@ GEMM-B2 splits output rows.</p>
 <h2 id="7-build-test-and-develop">7. Build, test, and develop<a class="headerlink" href="#7-build-test-and-develop" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Build the AOT wheel</strong> (compiles <code>csrc/*.cu</code> into <code>tenex/_ext</code>):
-  <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">FORCE_CUDA</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>setup.py<span class="w"> </span>bdist_wheel
+  <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>python<span class="w"> </span>setup.py<span class="w"> </span>bdist_wheel
 </code></pre></div>
   <code>setup.py</code> imports <code>torch</code> at build time and lists the CUDA extensions; the
   <code>_ext</code> <code>.so</code> files are gitignored and produced by the build.</li>
 <li><strong>Run tests:</strong> <code>pytest</code> (suite under <code>tests/</code>; CUDA tests are marked <code>cuda</code>).</li>
+<li><strong>Verify binary architecture coverage.</strong> The default CUDA AOT build targets
+  SM75, SM86, SM89 and SM120. A narrower explicit list is for research builds.
+  Before replacing distribution binaries, run
+  <code>python benchmarks/verify_wheel_architectures.py dist/*.whl</code> and retain the
+  result. Passing tests on SM120 does not validate execution on other GPUs.</li>
 <li><strong>Docs:</strong> <code>mkdocs serve</code> (config in <code>mkdocs.yml</code>, sources under <code>docs/</code>).</li>
 <li><strong>CI:</strong> <code>.github/workflows/build-wheels.yml</code> builds the wheel matrix
   (PyTorch x CUDA x Python); <code>docs.yml</code> deploys the docs; <code>publish-index.yml</code>
@@ -1476,12 +1601,14 @@ GEMM-B2 splits output rows.</p>
 <h3 id="adding-a-kernel">Adding a kernel<a class="headerlink" href="#adding-a-kernel" title="Permanent link">&para;</a></h3>
 <p>Subclass <code>TEKernel</code> (<code>kernels/__init__.py</code>), implement <code>supports(...)</code> (the
 selection predicate) and the compute entry points, then <code>register(...)</code> it. The
-registry is priority-ordered; <code>auto_select</code> returns the first whose <code>supports</code>
+registry is priority-ordered; <code>tenex.kernels.select_kernel</code> returns the first whose <code>supports</code>
 is true. If it needs a CUDA source, add the <code>.cu</code> to <code>csrc/</code> and a matching
 <code>CUDAExtension</code> in <code>setup.py</code>.</p>
-<h3 id="adding-an-inference-method">Adding an inference method<a class="headerlink" href="#adding-an-inference-method" title="Permanent link">&para;</a></h3>
-<p>Register it in <code>inference/__init__.py</code> so it appears in <code>available_methods()</code> and
-is reachable through <code>NetWeaver.infer(method=...)</code>.</p>
+<h3 id="adding-an-inference-selector-or-transform">Adding an inference selector or transform<a class="headerlink" href="#adding-an-inference-selector-or-transform" title="Permanent link">&para;</a></h3>
+<p>Subclass <code>tenex.inference.Selector</code> (in <code>inference/selectors.py</code>) or
+<code>tenex.transforms.Transform</code> (in <code>transforms/_base.py</code>), export it from the
+submodule <code>__init__.py</code> (and <code>tenex/__init__.py</code> if it belongs in the curated
+top-level namespace), and wire any native fusion path in <code>pipeline.py</code>.</p>
 <hr />
 <h2 id="8-invariants-and-guardrails-important-for-ai-edits">8. Invariants and guardrails (important for AI edits)<a class="headerlink" href="#8-invariants-and-guardrails-important-for-ai-edits" title="Permanent link">&para;</a></h2>
 <p>These are hard constraints. Violating them is a regression.</p>
@@ -1490,22 +1617,52 @@ is reachable through <code>NetWeaver.infer(method=...)</code>.</p>
    precision) on every code path except where bin coarsening is explicitly
    applied. Never introduce overflow, NaN, or silent precision loss. Count
    arrays are <code>int32</code> (assumes <code>l_eff &lt; 2^31</code>); bin indices are <code>int8</code> when
-   <code>b_max &lt;= 127</code>.</li>
+   <code>bin_max &lt;= 127</code>.</li>
 <li><strong>No data-specific hyperparameters.</strong> The pipeline must work across all data
-   scales. Do not tune thresholds, batch sizes, or <code>b_safe</code> to one dataset;
+   scales. Do not tune thresholds, batch sizes, or <code>bin_max_dev</code> to one dataset;
    derive device-dependent quantities at runtime.</li>
 <li><strong>Rebuild after kernel/source changes.</strong> Editing <code>csrc/*.cu</code> or anything that
    affects the compiled extensions requires rebuilding and reinstalling the AOT
    wheel; the installed <code>_ext/*.so</code> will otherwise be stale.</li>
-<li><strong>CPU/GPU parity.</strong> The CPU fallback and the GPU kernels must agree
-   numerically. The <code>auto_select</code> decision is deterministic from <code>(b_max,
+<li><strong>CPU/GPU parity.</strong> The CPU and GPU kernels must agree
+   numerically. The <code>tenex.kernels.select_kernel</code> decision is deterministic from <code>(bin_max_alg,
    device, source_filter)</code>.</li>
-<li><strong><code>use_numpy_bins</code> semantics.</strong> <code>None</code> follows the device. On CUDA it uses
-   GPU binning, which is about 5x faster and correlates at ~1.0 but is not
-   bit-for-bit. On CPU it uses NumPy binning, which is FastTENET-exact. <code>True</code>
-   or <code>False</code> overrides this default, which should be preserved.</li>
+<li><strong><code>binning_backend</code> semantics.</strong> <code>"auto"</code> follows the device. For FSBW-L on
+   CUDA it selects the compiled TENEX CUDA backend; on the CPU it selects NumPy.
+   <code>"numpy"</code> and <code>"cuda"</code> override that selection. NumPy is the
+   FastTENET/MATE semantic reference. CUDA must reproduce the same occupied
+   states, including the sequential float32 reduction of FastTENET's aligned
+   matrix, boundary placement, and tie handling. The native CUDA pipeline supports all discretizers. Backend
+   selection is independent of optional bin coarsening.</li>
+<li><strong><code>bin_max_fix</code> semantics.</strong> A fixed cap from 2 through 255 disables
+   device-dependent coarsening. By default, TENEX merges adjacent occupied
+   bins as needed. With <code>coarsening=False</code>, it applies the cap during FSBW-L
+   binning. This combination requires FSBW-L without binarization.</li>
 <li><strong>Match CUDA versions.</strong> A TENEX wheel is tied to a specific PyTorch x CUDA
    build; never assume a wheel works across CUDA majors.</li>
+<li><strong>No automatic fallback.</strong> If the requested backend, device, numerical
+   provider, execution mode or AOT module is unavailable, unsupported or fails
+   validation, raise an actionable error and preserve the original cause.
+   Do not warn and continue through CPU, Python/ATen, another solver, an
+   approximate implementation, a discovered system library or a JIT build.
+   Alternative execution requires an explicit selection before the call.
+   Failed configuration discovery must not substitute guessed defaults.
+   Algorithm-defined kernel selection within the requested backend must
+   preserve its numerical contract and is distinct from failure recovery.
+   Documented <code>auto</code>/<code>device=None</code> selection happens before execution;
+   it does not authorize retrying on CPU after CUDA fails. Omitted numerical
+   settings select a fixed native profile, not optional-package discovery.
+   Verified CPU BLAS/LAPACK and native GPU cuBLAS/cuSOLVER/cuSPARSE remain
+   permitted. References to CPU or JIT paths in this guide describe explicit
+   implementations, not permission to switch to them automatically.</li>
+<li><strong>Python-package-managed dependencies.</strong> End users must not need system
+   BLAS/LAPACK installation or library-path environment variables. Vendor
+   pinned, verified CPU numerical binaries and their support libraries in
+   the TENEX wheel, or declare supported Python package dependencies. Obtain
+   GPU userspace libraries from matching NVIDIA Python wheels. Base OS/Python
+   ABI requirements and the NVIDIA kernel driver are platform prerequisites,
+   not dependencies that pip can replace. Missing packaged libraries must
+   raise errors without searching system directories.</li>
 </ol>
 <hr />
 <h2 id="9-common-pitfalls">9. Common pitfalls<a class="headerlink" href="#9-common-pitfalls" title="Permanent link">&para;</a></h2>
@@ -1514,9 +1671,9 @@ is reachable through <code>NetWeaver.infer(method=...)</code>.</p>
 <li><code>result.matrix[i, j]</code> is <code>TE(i -&gt; j)</code> (the public layout is transposed from the
   internal <code>T[i, j] = TE(j -&gt; i)</code>).</li>
 <li>TRACE and the surrogate test consume the discretized bins on the
-  <code>TransferEntropyResult</code>; run them on a result produced with the default
+  <code>ScoreMatrix</code>; run them on a result produced with the default
   single-lag binning.</li>
-<li>Forcing <code>kernel="GEMM-B2"</code> fails unless the data is binary (<code>b_max == 2</code>) and
+<li>Forcing <code>kernel="GEMM-B2"</code> fails unless the data is binary (<code>bin_max == 2</code>) and
   no source filter is active.</li>
 </ul>
 <hr />
@@ -1524,7 +1681,8 @@ is reachable through <code>NetWeaver.infer(method=...)</code>.</p>
 <ul>
 <li>Paper: a manuscript describing TENEX (citation will be added on publication).</li>
 <li>Upstream: FastTENET (Sung et al.) and TENET.</li>
-<li>License: TENEX Non-Commercial License (see <code>LICENSE</code>). Non-commercial use only.</li>
+<li>License: TENEX Non-Commercial License (see <code>LICENSE</code>). Non-commercial use only.
+  The third-party code listed in <code>THIRD_PARTY_NOTICES</code> keeps its own license.</li>
 </ul>
 
 
@@ -1585,10 +1743,10 @@ is reachable through <code>NetWeaver.infer(method=...)</code>.</p>
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       

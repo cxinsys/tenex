@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -31,10 +31,10 @@
       
     
     
-      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
       
         
-        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
       
       
 
@@ -659,16 +659,27 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#significance-thresholding-with-fdr" class="md-nav__link">
+  <a href="#default-z-score-threshold-fdr" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Significance thresholding with FDR
+        Default z-score threshold (FDR)
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Significance thresholding with FDR">
+    <nav class="md-nav" aria-label="Default z-score threshold (FDR)">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#analytic-p-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Analytic p-values
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#indirect-edge-trimming-dpi" class="md-nav__link">
@@ -698,10 +709,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#surrogate-based-statistical-test" class="md-nav__link">
+  <a href="#surrogate-based-statistical-test-surrogatetest" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Surrogate-based statistical test
+        Surrogate-based statistical test (SurrogateTest)
       
     </span>
   </a>
@@ -709,13 +720,30 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#other-matrix-based-methods" class="md-nav__link">
+  <a href="#score-transforms-clr-and-network-deconvolution-tenextransforms" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Other matrix-based methods
+        Score transforms: CLR and Network Deconvolution (tenex.transforms)
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Score transforms: CLR and Network Deconvolution (tenex.transforms)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#deconvolving-the-weights-of-selected-edges" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deconvolving the weights of selected edges
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -742,10 +770,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#point-reserved" class="md-nav__link">
+  <a href="#stepwise-conditional-te-point" class="md-nav__link">
     <span class="md-ellipsis">
       
-        POINT (reserved)
+        Stepwise conditional TE (POINT)
       
     </span>
   </a>
@@ -804,6 +832,34 @@
     
   
     Kernels and Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pseudotime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pseudotime
   
 
     
@@ -991,6 +1047,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1025,16 +1109,27 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#significance-thresholding-with-fdr" class="md-nav__link">
+  <a href="#default-z-score-threshold-fdr" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Significance thresholding with FDR
+        Default z-score threshold (FDR)
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Significance thresholding with FDR">
+    <nav class="md-nav" aria-label="Default z-score threshold (FDR)">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#analytic-p-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Analytic p-values
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#indirect-edge-trimming-dpi" class="md-nav__link">
@@ -1064,10 +1159,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#surrogate-based-statistical-test" class="md-nav__link">
+  <a href="#surrogate-based-statistical-test-surrogatetest" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Surrogate-based statistical test
+        Surrogate-based statistical test (SurrogateTest)
       
     </span>
   </a>
@@ -1075,13 +1170,30 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#other-matrix-based-methods" class="md-nav__link">
+  <a href="#score-transforms-clr-and-network-deconvolution-tenextransforms" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Other matrix-based methods
+        Score transforms: CLR and Network Deconvolution (tenex.transforms)
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Score transforms: CLR and Network Deconvolution (tenex.transforms)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#deconvolving-the-weights-of-selected-edges" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deconvolving the weights of selected edges
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1108,10 +1220,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#point-reserved" class="md-nav__link">
+  <a href="#stepwise-conditional-te-point" class="md-nav__link">
     <span class="md-ellipsis">
       
-        POINT (reserved)
+        Stepwise conditional TE (POINT)
       
     </span>
   </a>
@@ -1139,103 +1251,258 @@
 
 
 <h1 id="link-inference">Link Inference<a class="headerlink" href="#link-inference" title="Permanent link">&para;</a></h1>
-<p>The pairwise TE matrix assigns a directed regulatory strength to every ordered
-gene pair, but most of these values reflect noise rather than genuine
-regulation. Reconstructing a GRN therefore means keeping only the pairs whose TE
-is too large to have arisen by chance. <code>NetWeaver</code> provides two strategies for
-this decision.</p>
-<h2 id="significance-thresholding-with-fdr">Significance thresholding with FDR<a class="headerlink" href="#significance-thresholding-with-fdr" title="Permanent link">&para;</a></h2>
+<p>A TE score measures directed dependence between two series. An edge selected
+from pseudotime-ordered cells is a candidate association. Additional evidence
+is needed to establish a causal regulatory relationship.</p>
+<p><code>tenex.inference</code> provides composable
+selectors (<code>FDR</code>, <code>SurrogateTest</code>, <code>TRACE</code>, <code>POINT</code>) and <code>tenex.transforms</code>
+provides score and edge transforms (<code>NetworkDeconvolution</code>, <code>CLR</code>).</p>
+<p>All selectors return a device-native <code>NetworkResult</code> (or specialized subclass
+<code>SurrogateResult</code>, <code>TRACEResult</code>, <code>POINTResult</code>) whose <code>.grn</code> is a
+device-native <code>GRN</code>.</p>
+<h2 id="default-z-score-threshold-fdr">Default z-score threshold (<code>FDR</code>)<a class="headerlink" href="#default-z-score-threshold-fdr" title="Permanent link">&para;</a></h2>
 <p>The default workflow standardizes the TE values across all candidate pairs,
-converts the resulting <code>z</code>-scores to one-sided <code>p</code>-values under a Gaussian null,
-and keeps edges at a target false discovery rate (FDR) with the
-Benjamini-Hochberg procedure. Because the transform is monotone in TE, this is
-equivalent to a single data-driven TE cutoff expressed as a controlled error
-rate.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">nw</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetWeaver</span><span class="p">(</span><span class="n">result</span><span class="p">,</span> <span class="n">fdr</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">is_trimming</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">grn</span><span class="p">,</span> <span class="n">trimmed</span> <span class="o">=</span> <span class="n">nw</span><span class="o">.</span><span class="n">infer</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">&quot;fdr&quot;</span><span class="p">)</span>
+converts the resulting <code>z</code>-scores to one-sided nominal <code>p</code>-values under a
+Gaussian null, and applies the Benjamini-Hochberg procedure at <code>alpha=0.01</code>.
+Because the pairwise TE values are dependent and their empirical distribution
+is not Gaussian, these numbers are not calibrated null p-values and the
+procedure does <strong>not</strong> guarantee FDR control. The monotone transform makes this
+workflow a data-driven global TE cutoff.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">fdr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">res</span> <span class="o">=</span> <span class="n">fdr</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">res</span><span class="o">.</span><span class="n">grn</span>             <span class="c1"># final GRN after DPI trimming (device-native)</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">res</span><span class="o">.</span><span class="n">pre_trim_grn</span>    <span class="c1"># GRN prior to DPI trimming</span>
+</code></pre></div>
+<h3 id="analytic-p-values">Analytic p-values<a class="headerlink" href="#analytic-p-values" title="Permanent link">&para;</a></h3>
+<p>Use <code>FDR(use_p_values=True)</code> with <code>GaussianTE</code> that includes <code>"p_values"</code> in
+<code>outputs</code>, or with <code>MultivariateGaussianTE(p_values=True)</code>. The selector
+copies scores and p-values to host memory and tests the requested source rows,
+excluding self-pairs. It uses <code>source_indices</code> to identify each multivariate
+source, even if every gene is a source in a different order.</p>
+<ul>
+<li>With <code>top_k=0</code>, apply Benjamini-Hochberg to the tested p-values at <code>alpha</code>.</li>
+<li>With <code>top_k &gt; 0</code>, keep the smallest p-values without a multiple-testing
+  correction. Higher TE breaks ties. The selected edges retain their TE weights.</li>
+<li>Every tested p-value must be finite and in <code>[0, 1]</code>. Missing p-values and
+  transformed scores raise <code>ValueError</code>. Select before applying a score
+  transform. <code>NetworkDeconvolution</code> can reweight edges after selection.</li>
+</ul>
+<p>The example expects counts in <code>(cells, time, genes)</code> order, a list of gene
+names and a subset of those names as candidate sources. See the
+<a href="../compute/#multivariate-gaussian-transfer-entropy">assumptions of the multivariate test</a>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">pipe</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">MultivariateGaussianTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">3</span><span class="p">,</span> <span class="n">half_life</span><span class="o">=</span><span class="mf">33.8</span><span class="p">,</span> <span class="n">n_components</span><span class="o">=</span><span class="mi">18</span><span class="p">,</span> <span class="n">p_values</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">use_p_values</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="p">)</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">counts</span><span class="p">,</span> <span class="n">sources</span><span class="o">=</span><span class="n">tf_names</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">gene_names</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda:0"</span><span class="p">)</span>
 </code></pre></div>
 <h3 id="indirect-edge-trimming-dpi">Indirect-edge trimming (DPI)<a class="headerlink" href="#indirect-edge-trimming-dpi" title="Permanent link">&para;</a></h3>
-<p>A regulatory chain such as <code>i -&gt; k -&gt; j</code> can make gene <code>i</code> appear to act directly
-on gene <code>j</code> even when it does not. With <code>is_trimming=True</code>, TENEX removes these
-indirect artifacts by a transitive reduction based on the data processing
-inequality. A direct edge <code>i -&gt; j</code> is pruned when a stronger mediating path
-<code>i -&gt; k -&gt; j</code> exists.</p>
+<p>A regulatory chain such as <code>i -&gt; k -&gt; j</code> can make gene <code>i</code> appear to act
+directly on gene <code>j</code> even when it does not. With <code>dpi_trim=True</code>, TENEX removes
+these indirect artifacts by a transitive reduction based on the Data Processing
+Inequality (DPI). A direct edge <code>i -&gt; j</code> is pruned when a stronger mediating
+path <code>i -&gt; k -&gt; j</code> exists.</p>
+<p>The rule keeps <code>i -&gt; j</code> with TE <code>v</code> when
+<code>v &gt;= max(0, max_k min(TE(i -&gt; k), TE(k -&gt; j))) + dpi_trim_threshold</code> in float32.
+<code>dpi_trim_threshold</code> defaults to <code>0.0</code>. A positive value requires the direct
+edge to exceed the strongest two-hop bottleneck by that margin in bits.
+TENEX evaluates it in native code on the GPU and on the CPU as an existence
+test over the mediators. The developer hook <code>fdr_dpi</code> set to <code>torch</code> selects the PyTorch evaluation
+of the same rule, which the tests use as the reference.</p>
 <h2 id="inspecting-and-exporting-the-network">Inspecting and exporting the network<a class="headerlink" href="#inspecting-and-exporting-the-network" title="Permanent link">&para;</a></h2>
-<p>A <code>GRN</code> holds the retained directed edges. Inspect it, rank the edges, or write
-it to a file:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">grn</span><span class="p">)</span><span class="si">}</span><span class="s2"> edges (after trimming: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">trimmed</span><span class="p">)</span><span class="si">}</span><span class="s2">)&quot;</span><span class="p">)</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="c1"># Edges as tuples, in the order the GRN stores them.</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">grn</span><span class="o">.</span><span class="n">to_edge_list</span><span class="p">()</span>              <span class="c1"># [(source, target, score), ...]</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="k">for</span> <span class="n">source</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="n">score</span> <span class="ow">in</span> <span class="n">edges</span><span class="p">[:</span><span class="mi">10</span><span class="p">]:</span>
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;</span><span class="si">{</span><span class="n">source</span><span class="si">}</span><span class="s2"> -&gt; </span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">  </span><span class="si">{</span><span class="n">score</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="c1"># Write a Cytoscape-style SIF table (source  TE  target).</span>
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="n">np</span><span class="o">.</span><span class="n">savetxt</span><span class="p">(</span><span class="s2">&quot;grn.sif&quot;</span><span class="p">,</span> <span class="n">grn</span><span class="o">.</span><span class="n">to_sif</span><span class="p">(),</span> <span class="n">fmt</span><span class="o">=</span><span class="s2">&quot;</span><span class="si">%s</span><span class="s2">&quot;</span><span class="p">,</span> <span class="n">delimiter</span><span class="o">=</span><span class="s2">&quot;</span><span class="se">\t</span><span class="s2">&quot;</span><span class="p">)</span>
+<p>A <code>GRN</code> holds the retained directed edges as device-native tensors (<code>.pairs</code>,
+<code>.edge_scores</code>). Inspect it, export zero-copy GPU tensors, or write it to a
+host file:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">pre_trim_grn</span><span class="p">)</span><span class="si">}</span><span class="s2"> edges (after trimming: </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">res</span><span class="o">.</span><span class="n">grn</span><span class="p">)</span><span class="si">}</span><span class="s2">)"</span><span class="p">)</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="c1"># Zero-copy GPU tensors (on CUDA):</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">gpu_arrays</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">grn</span><span class="o">.</span><span class="n">to_torch</span><span class="p">()</span>     <span class="c1"># {"pairs": ..., "edge_scores": ...}</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="c1"># Explicit host exports:</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">grn</span><span class="o">.</span><span class="n">to_edge_list</span><span class="p">()</span>      <span class="c1"># [(source, target, score), ...]</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="k">for</span> <span class="n">source</span><span class="p">,</span> <span class="n">target</span><span class="p">,</span> <span class="n">score</span> <span class="ow">in</span> <span class="n">edges</span><span class="p">[:</span><span class="mi">10</span><span class="p">]:</span>
+<a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">source</span><span class="si">}</span><span class="s2"> -&gt; </span><span class="si">{</span><span class="n">target</span><span class="si">}</span><span class="s2">  </span><span class="si">{</span><span class="n">score</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>
+<a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="n">np</span><span class="o">.</span><span class="n">savetxt</span><span class="p">(</span><span class="s2">"grn.sif"</span><span class="p">,</span> <span class="n">res</span><span class="o">.</span><span class="n">grn</span><span class="o">.</span><span class="n">to_sif</span><span class="p">(),</span> <span class="n">fmt</span><span class="o">=</span><span class="s2">"</span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="n">delimiter</span><span class="o">=</span><span class="s2">"</span><span class="se">\t</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
-<h2 id="surrogate-based-statistical-test">Surrogate-based statistical test<a class="headerlink" href="#surrogate-based-statistical-test" title="Permanent link">&para;</a></h2>
-<p>As an alternative to the global FDR threshold, the surrogate test asks a
-pair-specific question. For each candidate edge it compares the observed TE
+<h2 id="surrogate-based-statistical-test-surrogatetest">Surrogate-based statistical test (<code>SurrogateTest</code>)<a class="headerlink" href="#surrogate-based-statistical-test-surrogatetest" title="Permanent link">&para;</a></h2>
+<p>As an alternative to the default global z-score threshold, <code>SurrogateTest</code> asks
+a pair-specific question. For each candidate edge it compares the observed TE
 against an empirical null obtained after the temporal relationship between the
-two genes has been deliberately broken by shuffling along the time axis. Two
-schemes are available, a block shuffle that retains short-range autocorrelation
-and a random shuffle that applies a full permutation to each gene.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">sur</span> <span class="o">=</span> <span class="n">nw</span><span class="o">.</span><span class="n">infer</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">&quot;surrogate_test&quot;</span><span class="p">,</span> <span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">)</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">sur</span><span class="o">.</span><span class="n">effective_te</span>   <span class="c1"># observed TE minus the mean surrogate TE (bias-corrected)</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">sur</span><span class="o">.</span><span class="n">p_values</span>       <span class="c1"># per-pair p-values</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">sur</span><span class="o">.</span><span class="n">grn</span>            <span class="c1"># significant edges (BH-FDR, positive effective TE)</span>
+two genes has been deliberately broken by shifting or shuffling each gene along
+the time axis.</p>
+<p>The default uses an automatic shift rule (<code>shuffle="auto"</code>, which selects
+mirrored shifts on long series <span class="arithmatex">\(l \ge 250 b_{\max}\)</span> and circular shifts on
+shorter series for <code>HistogramTE</code>, and mirrored shifts for <code>GaussianTE</code>) with
+<code>n_surrogates=None</code> (up to <code>min(R, 1000)</code> unique shifts on single-series
+histogram TE, <code>1000</code> on segmented histogram TE, and <code>100</code> on Gaussian TE) and
+<code>p_method="auto"</code> (<code>"pooled"</code> for <code>HistogramTE</code>, <code>"scaled_chi2"</code> for
+<code>GaussianTE</code>). A given <code>n_surrogates</code> is at least 3, and under the pooled null
+at least <code>min_distinct</code> (default 10), since a pair whose surrogates take fewer
+distinct values gets <code>p = 1</code>; a smaller value raises <code>ValueError</code> on every
+device. A shift of one series uses <code>min(n_surrogates, R)</code> surrogates, <code>R</code> the
+source offsets of the series, so under the pooled null a series too short for
+<code>max(3, min_distinct)</code> offsets raises <code>ValueError</code> before the test; use a longer
+series, a lower <code>min_distinct</code>, or <code>p_method="mc"</code>.</p>
+<ul>
+<li><strong>Mirrored shift</strong> (<code>shuffle="mirror"</code>). Each gene is read as a window of its
+  mirrored series <code>[x, reversed(x)]</code> at its own random offset. The gene keeps
+  its whole temporal structure, and the window has no jump.</li>
+<li><strong>Circular shift</strong> (<code>shuffle="circular"</code>). Each gene is rotated by its own
+  offset, which joins the end of the series to its start.</li>
+<li><strong>Block shuffle</strong> (<code>shuffle="block"</code>) and <strong>random permutation</strong>
+  (<code>shuffle="random"</code>). These break temporal structure within or across blocks,
+  so they are anti-conservative when expression changes slowly along pseudotime.</li>
+</ul>
+<p>The p-value of a pair is computed in one of three ways:</p>
+<ul>
+<li><strong>Pooled empirical null</strong> (<code>p_method="pooled"</code>, histogram default). The
+  observed TE of each pair is standardized by the mean and standard deviation
+  of its own surrogates, and every surrogate value by those of the other
+  surrogates of the same pair. Pairs are grouped into <code>n_strata=10</code> strata by
+  the sparser of the two genes.</li>
+<li><strong>Scaled F / chi-square tail</strong> (<code>p_method="scaled_chi2"</code>, Gaussian default;
+  also supported on histogram TE). Upper tail of <span class="arithmatex">\(F_{d, d N_s}\)</span> calibrated to
+  the surrogate mean scale (with Satterthwaite effective degrees of freedom for
+  multi-lag designs and automatic Monte Carlo fallback on heavy-tail pairs).</li>
+<li><strong>Monte Carlo</strong> (<code>p_method="mc"</code>). Rank p-value <code>(1 + #{surr &gt;= obs}) / (1 + N)</code>.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Eager on a histogram ScoreMatrix (reuses GPU-resident bins):</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">surr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">res</span> <span class="o">=</span> <span class="n">surr</span><span class="p">(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">res</span><span class="o">.</span><span class="n">effective_te</span>    <span class="c1"># (n, n) bias-corrected TE tensor on device</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">res</span><span class="o">.</span><span class="n">p_values</span>        <span class="c1"># (n, n) p-value tensor on device</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">res</span><span class="o">.</span><span class="n">grn</span>             <span class="c1"># significant edges (BH-FDR, positive effective TE)</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1"># Or end-to-end in a single native C++/CUDA Pipeline call:</span>
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="n">res</span> <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">))(</span>
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>    <span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_statistics</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="p">)</span>
 </code></pre></div>
-<p>The histogram TE estimator is slightly positive even with no directed
-relationship, because a finite number of cells produces random co-occurrences.
-The <strong>effective TE</strong> subtracts the mean surrogate TE to remove this
-finite-sample bias. A directed edge is retained only when its BH-adjusted
-<code>p</code>-value is below the target FDR and its effective TE is positive.</p>
-<h2 id="other-matrix-based-methods">Other matrix-based methods<a class="headerlink" href="#other-matrix-based-methods" title="Permanent link">&para;</a></h2>
-<p><code>NetWeaver</code> also exposes CLR and Network Deconvolution, which operate directly on
-the TE matrix:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">grn</span> <span class="o">=</span> <span class="n">nw</span><span class="o">.</span><span class="n">infer</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">&quot;clr&quot;</span><span class="p">)</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">grn</span> <span class="o">=</span> <span class="n">nw</span><span class="o">.</span><span class="n">infer</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">&quot;nd&quot;</span><span class="p">)</span>
+<p>For Gaussian TE, the surrogate test shifts the continuous source (and target
+when unconditioned) series and recomputes Gaussian TE, so compose it with
+<code>GaussianTE</code> in a <code>Pipeline</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">g_res</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">conditions</span><span class="o">=</span><span class="s2">"log_total_counts"</span><span class="p">)</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="p">)(</span><span class="n">adata</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_statistics</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 </code></pre></div>
+<p>Calling <code>SurrogateTest()(gaussian_scores)</code> directly raises a <code>ValueError</code>
+pointing to <code>Pipeline([GaussianTE(...), SurrogateTest(...)])</code>.</p>
+<p>On the CPU, the pooled histogram test with mirror shifts runs in native C++ in
+memory-bounded tiles (the developer hooks <code>surrogate_cpu_tile_bytes</code> and
+<code>surrogate_cpu</code> set to <code>python</code> for the loop reference). <code>res.path</code> records <code>"native"</code> vs <code>"established"</code>, and
+<code>res.path_reason</code> records why the established path ran when applicable.</p>
+<h2 id="score-transforms-clr-and-network-deconvolution-tenextransforms">Score transforms: CLR and Network Deconvolution (<code>tenex.transforms</code>)<a class="headerlink" href="#score-transforms-clr-and-network-deconvolution-tenextransforms" title="Permanent link">&para;</a></h2>
+<p><code>CLR</code> and <code>NetworkDeconvolution</code> are composable transforms that operate on a
+<code>ScoreMatrix</code> (or 2-D tensor) before edge selection:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">nd</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">)</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">clr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">CLR</span><span class="p">(</span><span class="n">statistics</span><span class="o">=</span><span class="s2">"fixed"</span><span class="p">)</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">fdr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># Eager on GPU (zero host copies):</span>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">clr_res</span> <span class="o">=</span> <span class="n">fdr</span><span class="p">(</span><span class="n">clr</span><span class="p">(</span><span class="n">scores</span><span class="p">))</span>
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">nd_res</span>  <span class="o">=</span> <span class="n">fdr</span><span class="p">(</span><span class="n">nd</span><span class="p">(</span><span class="n">scores</span><span class="p">))</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">nd_clr</span>  <span class="o">=</span> <span class="n">fdr</span><span class="p">(</span><span class="n">clr</span><span class="p">(</span><span class="n">nd</span><span class="p">(</span><span class="n">scores</span><span class="p">)))</span>
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="c1"># Or as a composable Pipeline:</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">nd</span> <span class="o">|</span> <span class="n">clr</span> <span class="o">|</span> <span class="n">fdr</span>
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<p>Network Deconvolution follows <a href="https://doi.org/10.1038/nbt.2635">Feizi et al. (2013)</a>.
+The directed TENEX implementation rescales the score matrix to spectral norm
+<code>scale</code> (default <code>0.99</code>; smaller values weaken the indirect-path correction)
+and solves <code>(I + G) X = G</code>.</p>
+<ul>
+<li><code>spectral_norm="auto"</code> (default) consistently uses <span class="arithmatex">\(O(n^2)\)</span> Golub-Kahan-Lanczos
+  bidiagonalization across every path (both eager calls and <code>Pipeline</code>, on GPU
+  and CPU), scaling to 25,000+ genes in ~1–2 s.</li>
+<li><code>spectral_norm="svd"</code> explicitly requests full cuSOLVER/LAPACK SVD (<span class="arithmatex">\(O(n^3)\)</span>)
+  and enables single-call C++ <code>native_workflow</code> fusion inside <code>Pipeline</code>.</li>
+<li><code>solve="auto"</code> / <code>"library"</code> uses cuSOLVER/LAPACK; <code>solve="fixed"</code> uses
+  fixed-order CUDA LU kernels for bit-identical outputs across GPU models.</li>
+</ul>
+<h3 id="deconvolving-the-weights-of-selected-edges">Deconvolving the weights of selected edges<a class="headerlink" href="#deconvolving-the-weights-of-selected-edges" title="Permanent link">&para;</a></h3>
+<p>Place <code>NetworkDeconvolution</code> <strong>after</strong> any selector (or call <code>nd(result)</code> /
+<code>nd(grn)</code> directly) to reweight only the selected directed edges on the GPU
+with zero host copy:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">nd</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.5</span><span class="p">)</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">res</span> <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">POINT</span><span class="p">(</span><span class="n">density</span><span class="o">=</span><span class="s2">"gaussian"</span><span class="p">)</span> <span class="o">|</span> <span class="n">nd</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">res</span><span class="o">.</span><span class="n">raw_grn</span>    <span class="c1"># selected edges with their original conditional TE scores</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">res</span><span class="o">.</span><span class="n">grn</span>        <span class="c1"># the same directed edges with dimensionless ND weights</span>
+</code></pre></div>
+<p>ND scores are dimensionless; a selected edge can receive weight zero and still
+remain in the graph. The original test statistics and <code>raw_grn</code> are preserved
+on the same result. For scoring a fixed multivariate candidate set, see
+<a href="../compute/#multivariate-gaussian-transfer-entropy">Multivariate Gaussian TE</a>.</p>
 <h2 id="restricting-to-transcription-factors">Restricting to transcription factors<a class="headerlink" href="#restricting-to-transcription-factors" title="Permanent link">&para;</a></h2>
-<p>By default TENEX computes TE for every ordered gene pair. To restrict the
-computation to a known set of regulators, pass them as <code>sources</code> to
-<code>TransferEntropyEngine</code>. TE is then computed only <strong>from</strong> those genes, which is
-faster and focuses the network on candidate regulators. <code>load_scrna</code> also
-accepts <code>sources</code>, but only records the list on the returned <code>ScRnaData</code>; the
-engine is what applies the filter, so pass <code>sources</code> there as well.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">tfs</span> <span class="o">=</span> <span class="p">[</span><span class="s2">&quot;GATA1&quot;</span><span class="p">,</span> <span class="s2">&quot;TAL1&quot;</span><span class="p">,</span> <span class="s2">&quot;KLF1&quot;</span><span class="p">]</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">scrna</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
-<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">&quot;expression_data.csv&quot;</span><span class="p">,</span>
-<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">&quot;pseudotime.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">&quot;branch.txt&quot;</span><span class="p">,</span>
-<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>    <span class="n">sources</span><span class="o">=</span><span class="n">tfs</span><span class="p">,</span>
-<a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="p">)</span>
-<a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="n">engine</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TransferEntropyEngine</span><span class="p">(</span>
-<a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>    <span class="n">data</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">data</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">scrna</span><span class="o">.</span><span class="n">gene_names</span><span class="p">,</span> <span class="n">sources</span><span class="o">=</span><span class="n">tfs</span><span class="p">,</span>
-<a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="p">)</span>
-<a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="n">result</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>
+<p>By default TENEX computes TE for every ordered variable pair. To restrict
+computation to a set of candidate regulators (transcription factors), pass
+<code>sources</code> to <code>ExpressionData</code> / <code>load_scrna</code> (automatically propagated to every
+estimator and pipeline) or directly when invoking an estimator/pipeline:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">tfs</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"Gata4"</span><span class="p">,</span> <span class="s2">"Gata6"</span><span class="p">,</span> <span class="s2">"Foxa2"</span><span class="p">]</span>          <span class="c1"># transcription factors among the genes of the mESC data (data/mesc)</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">data</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">io</span><span class="o">.</span><span class="n">load_scrna</span><span class="p">(</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    <span class="n">expression</span><span class="o">=</span><span class="s2">"expression_data.csv"</span><span class="p">,</span>
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    <span class="n">pseudotime</span><span class="o">=</span><span class="s2">"pseudotime.txt"</span><span class="p">,</span>
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>    <span class="n">branch</span><span class="o">=</span><span class="s2">"branch.txt"</span><span class="p">,</span>
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>    <span class="n">sources</span><span class="o">=</span><span class="n">tfs</span><span class="p">,</span>
+<a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="p">)</span>
+<a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
 <p>The GEMM-B2 kernel computes the full <code>n x n</code> matrix and is therefore not used
 when a source filter is active.</p>
-<h2 id="key-driver-analysis-trace">Key-driver analysis (TRACE)<a class="headerlink" href="#key-driver-analysis-trace" title="Permanent link">&para;</a></h2>
-<p>TRACE ranks genes as global regulators or targets using marginal transfer
-entropy, summarizing each gene by its total outgoing (OutTE) and incoming
-(InTE) information flow. It descends from TENET and uses the OutTE/InTE
-formulation of Julian Lee, 2025.</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">trace</span> <span class="o">=</span> <span class="n">nw</span><span class="o">.</span><span class="n">infer</span><span class="p">(</span><span class="n">method</span><span class="o">=</span><span class="s2">&quot;trace&quot;</span><span class="p">,</span> <span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">significance</span><span class="o">=</span><span class="mf">2.0</span><span class="p">)</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">trace</span><span class="o">.</span><span class="n">top_drivers</span><span class="p">(</span><span class="mi">10</span><span class="p">)</span>     <span class="c1"># [(gene, OutTE), ...]  strongest regulators</span>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">trace</span><span class="o">.</span><span class="n">top_receivers</span><span class="p">(</span><span class="mi">10</span><span class="p">)</span>   <span class="c1"># [(gene, InTE), ...]   most-regulated genes</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">trace</span><span class="o">.</span><span class="n">outte</span>               <span class="c1"># (n,) outgoing TE per gene</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">trace</span><span class="o">.</span><span class="n">inte</span>                <span class="c1"># (n,) incoming TE per gene</span>
+<h2 id="key-driver-analysis-trace">Key-driver analysis (<code>TRACE</code>)<a class="headerlink" href="#key-driver-analysis-trace" title="Permanent link">&para;</a></h2>
+<p><code>TRACE</code> ranks genes as global regulators or targets using marginal transfer
+entropy, summarizing each gene by its total outgoing (<code>out_te</code>) and incoming
+(<code>in_te</code>) information flow. It descends from TENET and uses the OutTE/InTE
+formulation of Julian Lee (2025).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># TRACE reads the TE of every pair: compute it without a source list</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">full</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)(</span><span class="n">data</span><span class="o">.</span><span class="n">values</span><span class="p">,</span> <span class="n">variable_names</span><span class="o">=</span><span class="n">data</span><span class="o">.</span><span class="n">variable_names</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">tr</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TRACE</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">significance</span><span class="o">=</span><span class="mf">2.0</span><span class="p">)(</span><span class="n">full</span><span class="p">)</span>
+<a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">tr</span><span class="o">.</span><span class="n">top_drivers</span><span class="p">(</span><span class="mi">10</span><span class="p">)</span>     <span class="c1"># [(gene, OutTE), ...]  strongest regulators</span>
+<a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="n">tr</span><span class="o">.</span><span class="n">top_receivers</span><span class="p">(</span><span class="mi">10</span><span class="p">)</span>   <span class="c1"># [(gene, InTE), ...]   most-regulated genes</span>
+<a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="n">tr</span><span class="o">.</span><span class="n">out_te</span>               <span class="c1"># (n,) device-native tensor</span>
+<a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="n">tr</span><span class="o">.</span><span class="n">in_te</span>                <span class="c1"># (n,) device-native tensor</span>
 </code></pre></div>
-<p>TRACE consumes the discretized bins carried by the <code>TransferEntropyResult</code>, so
-run it on a result produced with the default single-lag binning.</p>
-<h2 id="point-reserved">POINT (reserved)<a class="headerlink" href="#point-reserved" title="Permanent link">&para;</a></h2>
-<p><code>method="point"</code> is registered and appears in <code>available_methods()</code>, but it is a
-reserved placeholder for a paper-exact key-driver procedure and currently raises
-<code>NotImplementedError</code>.</p>
+<p><code>TRACE</code> consumes the discretized bins carried by a histogram <code>ScoreMatrix</code>, so
+run it on a K=1 binning result (such as <code>FSBW-L</code>). A <code>ScoreMatrix</code> computed with
+a subset of the genes as sources raises <code>ValueError</code>, as on the engine route. On CPU it runs in one native
+C++ call using correctly rounded <code>log2</code>.</p>
+<h2 id="stepwise-conditional-te-point">Stepwise conditional TE (<code>POINT</code>)<a class="headerlink" href="#stepwise-conditional-te-point" title="Permanent link">&para;</a></h2>
+<p><code>POINT</code> implements the network selection stage of
+<a href="https://doi.org/10.1103/PhysRevE.111.024308">Lee (2025)</a>, following the
+stepwise conditional TE framework of
+<a href="https://doi.org/10.1162/netn_a_00092">Novelli et al. (2019)</a>. Both histogram
+and Gaussian densities operate directly on expression data on one or more GPUs:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># Histogram POINT</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">res</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">POINT</span><span class="p">(</span><span class="n">density</span><span class="o">=</span><span class="s2">"histogram"</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">res</span><span class="o">.</span><span class="n">grn</span>                 <span class="c1"># directed edges weighted by selection CMI (bits)</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="n">res</span><span class="o">.</span><span class="n">selected_sources</span>    <span class="c1"># {target_idx: [source_indices in selection order]}</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">res</span><span class="o">.</span><span class="n">target_p_values</span>     <span class="c1"># {target_idx: final joint-test p-value}</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="c1"># Gaussian POINT (or composed with GaussianTE / NetworkDeconvolution in a Pipeline)</span>
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">g_res</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">POINT</span><span class="p">(</span><span class="n">density</span><span class="o">=</span><span class="s2">"gaussian"</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+</code></pre></div>
+<p>For every target <code>y</code>, sources are added greedily by conditional mutual
+information <code>I(x; y(t+tau) | y(t), c, S)</code> while a surrogate test is significant
+(<code>test="paper"</code> or <code>"maxstat"</code>), pruned by backward elimination (<code>pruning=True</code>),
+and retained if a final joint test passes (<code>final_test=True</code>, with optional
+BH-FDR across targets via <code>fdr</code>). Permutations use one of three streams:
+<code>rng="bijection"</code> (default, O(n) Fisher-Yates / keyed generalized Feistel with
+cross-GPU bit identity), <code>rng="device"</code>, or <code>rng="shared"</code>.</p>
+<p>With <code>density="gaussian"</code>, POINT estimates conditional mutual information from
+float64 CUDA linear projections and also supports <code>segments</code>, <code>segment_ids</code>,
+<code>segment_standardize</code>, and <code>surrogate="segment"</code>. With <code>density="histogram"</code>,
+<code>segments</code> and <code>segment_ids</code> split the input into series. With
+<code>tnx.infer_network(data, selector="point")</code> and the estimator given by name, POINT
+runs by itself with its own <code>tau</code> (<code>estimator="gaussian"</code> selects the Gaussian
+density). <code>alpha</code> is a number
+in the open interval (0, 1) for both densities. For scoring a fixed candidate
+set jointly, see <a href="../compute/#multivariate-gaussian-transfer-entropy">Multivariate Gaussian TE</a>.</p>
 
 
 
@@ -1295,10 +1562,10 @@ reserved placeholder for a paper-exact key-driver procedure and currently raises
     
       
       
-      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.tracking", "content.code.copy", "content.code.annotate", "search.suggest"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       
