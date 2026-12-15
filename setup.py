@@ -249,6 +249,7 @@ def native_ext_modules(cpu_only=False):
     eigen_includes = [os.path.join(csrc_root, "third_party", "eigen"), os.path.join(csrc_root, "third_party", "spectra")]
     cpu = CppExtension(
         name="tenex._ext.pseudotime_cpu", sources=host_sources,
+        depends=["tenex/csrc/cell_order.h", "tenex/csrc/native_pipeline.h"],
         include_dirs=[csrc_root] + eigen_includes,
         extra_compile_args=host_flags,
         extra_link_args=pt_link,
@@ -306,7 +307,7 @@ def native_ext_modules(cpu_only=False):
             "tenex/csrc/network_workflow.cpp",
             "tenex/csrc/network_workflow_deconvolution.cu",
         ],
-        depends=["tenex/csrc/native_pipeline.h", "tenex/csrc/fdr_select.h", "tenex/csrc/kernel_stack.h",
+        depends=["tenex/csrc/cell_order.h", "tenex/csrc/native_pipeline.h", "tenex/csrc/fdr_select.h", "tenex/csrc/kernel_stack.h",
                  "tenex/csrc/kernel_stack_stage.h", "tenex/csrc/thread_group.h", "tenex/csrc/device_calls_api.h",
                  "tenex/csrc/device_leases_api.h",
                  "tenex/csrc/network_deconvolution.cu", "tenex/csrc/network_deconvolution_lanczos.h"],

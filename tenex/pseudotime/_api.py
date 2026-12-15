@@ -383,6 +383,9 @@ class PseudotimeResult:
         after the last reachable cell.
         """
         pseudotime, selector = self._selector(lineage)
+        if pseudotime.device.type == "cpu":
+            from tenex.pseudotime._ext import ext
+            return ext("cpu").order_cells(pseudotime, selector)
         return _native_pipeline().order_cells(pseudotime, selector)
 
     def to_torch(self) -> dict[str, torch.Tensor | None]:

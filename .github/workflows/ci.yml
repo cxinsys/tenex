@@ -58,7 +58,7 @@ jobs:
           else
             uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           fi
-          uv pip install "setuptools>=77" wheel ninja numpy scipy statsmodels tqdm pytest
+          uv pip install "setuptools>=77" wheel ninja numpy scipy statsmodels threadpoolctl tqdm pytest
 
       - name: Compile the native CPU extensions and install TENEX (editable)
         if: runner.os != 'Windows'

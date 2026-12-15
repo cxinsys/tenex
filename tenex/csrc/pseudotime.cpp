@@ -37,6 +37,8 @@
 #include "kernel_stack_bindings.h"
 #if defined(TENEX_WITH_CUDA)
 #include "kernel_code_bindings.h"
+#else
+#include "cell_order.h"
 #endif
 
 #include "memory_refusal.h"
@@ -1696,6 +1698,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     // (the developer and test switches of this module: _set_hook, fail_thread_start_at, thread_start_count;
     // test_hooks.h)
     TENEX_EXPORT_HOOKS(m);
+#if !defined(TENEX_WITH_CUDA)
+    m.def("order_cells", &tenex_order::order_cells_cpu,
+          pybind11::arg("pseudotime"), pybind11::arg("selector") = pybind11::none());
+#endif
 #if defined(TENEX_WITH_CUDA)
     // (the preload of the code of the kernels of this extension, kernel_code_bindings.h)
     tenex_code::define_code_bindings(m, false, true);

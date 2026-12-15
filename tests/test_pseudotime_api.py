@@ -1,6 +1,5 @@
 """tenex.pseudotime.run and PseudotimeResult: adapters, lineages, cell order, errors."""
 
-import importlib.util
 import warnings
 
 import numpy as np
@@ -12,8 +11,6 @@ from tenex.pseudotime import PseudotimeResult
 from tenex.pseudotime._api import as_tensor
 
 DEVICES = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
-NATIVE_ORDER = importlib.util.find_spec("tenex._ext.native_pipeline") is not None
-needs_order = pytest.mark.skipif(not NATIVE_ORDER, reason="the native pipeline extension is not installed")
 
 
 def _branching(n=300, seed=17):
@@ -260,7 +257,6 @@ def _awkward_pseudotime(n=500, seed=5, nan=False):
     return values
 
 
-@needs_order
 @pytest.mark.parametrize("device", DEVICES)
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_order_is_the_stable_float32_order(device, dtype):
@@ -276,7 +272,6 @@ def test_order_is_the_stable_float32_order(device, dtype):
                                                    device=device)).order()
 
 
-@needs_order
 @pytest.mark.parametrize("device", DEVICES)
 def test_order_selects_lineage_cells(device):
     values = _awkward_pseudotime()
@@ -296,7 +291,6 @@ def test_order_selects_lineage_cells(device):
         assert np.array_equal(shared.order().cpu().numpy(), _expected_order(values))
 
 
-@needs_order
 def test_order_matches_load_scrna():
     values = _awkward_pseudotime(n=200)
     branch = (np.arange(200) % 3 != 0).astype(np.int32)
