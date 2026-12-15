@@ -1,15 +1,18 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "tnx"
-# version is supplied by setup.py from TENEX_VERSION (default "0.1.0"); the PyPI
-# release stays "0.1.0" and the self-hosted wheel index sets a local tag.
-dynamic = ["version"]
+# version is supplied by setup.py from TENEX_VERSION (default: __version__ of tenex/__init__.py). The PyPI
+# release has the plain version and the self-hosted wheel index sets a local tag.
+dynamic = ["version", "dependencies", "optional-dependencies"]
 description = "High-performance Transfer Entropy computation for GRN inference"
 readme = "README.md"
-license = {file = "LICENSE"}
+# The TENEX Non-Commercial License has no SPDX identifier, so the expression names it as a
+# LicenseRef (PEP 639) and the license files carry the text and the third-party notices.
+license = "LicenseRef-TENEX-NonCommercial"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES"]
 requires-python = ">=3.10"
 authors = [{name = "Daewon Lee", email = "dwlee@cau.ac.kr"}]
 keywords = [
@@ -24,7 +27,6 @@ keywords = [
     "CUDA",
 ]
 classifiers = [
-    "License :: Other/Proprietary License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -37,24 +39,14 @@ classifiers = [
     "Operating System :: Microsoft :: Windows",
     "Operating System :: MacOS",
 ]
-# torch is a runtime prerequisite but is intentionally NOT a hard dependency so
-# users install the CUDA-matched build themselves (see INSTALL.md). numpy, scipy,
-# statsmodels (Benjamini-Hochberg FDR), and tqdm are pure-Python and safe to pin.
-dependencies = [
-    "numpy",
-    "scipy",
-    "statsmodels",
-    "tqdm",
-]
-
-# torch is installed separately with the desired CUDA build, for example:
+# No BLAS or LAPACK library is packaged or discovered: the CPU linear algebra of
+# TENEX is compiled into its extensions from tenex/csrc. Install a CUDA-matched
+# torch wheel when selecting the TENEX CUDA wheel (see INSTALL.md).
+# setup.py sets the requirements and the extras: the PyTorch line the extensions were built against (a
+# requirement of CPU wheels, the extras cuda, cpu and dev of every wheel), the CuPy package of its CUDA line, and
+# bounds for NumPy and SciPy. CUDA wheels keep PyTorch out of their
+# requirements, so that it is installed separately with the desired CUDA build, for example:
 #   pip install torch --index-url https://download.pytorch.org/whl/cu132
-[project.optional-dependencies]
-cuda = ["torch>=2.0", "triton>=2.0"]
-cpu = ["torch>=2.0"]
-cupy = ["cupy-cuda13x>=13.0"]
-kmeans = ["scikit-learn"]
-dev = ["pytest", "torch>=2.0", "triton>=2.0", "scikit-learn"]
 
 [project.urls]
 Homepage = "https://github.com/cxinsys/tenex"
@@ -65,10 +57,30 @@ Issues = "https://github.com/cxinsys/tenex/issues"
 include = ["tenex*"]
 
 [tool.setuptools.package-data]
-tenex = ["csrc/*.cu", "assets/*.png"]
+# Keep this list equal to package_data in setup.py.
+tenex = [
+    "csrc/*.cu", "csrc/*.cpp", "csrc/*.h", "assets/*.png",
+    "csrc/dpt_arnaud/*.h", "csrc/dpt_arnaud/*.cpp", "csrc/dpt_arnaud/*.cu",
+    "csrc/dpt_arnaud/README.md", "csrc/dpt_arnaud/dense/*",
+    "csrc/*.cuh",
+    "csrc/slingshot_curves/*.h", "csrc/slingshot_curves/*.cpp",
+    "csrc/slingshot_geometry/*.h", "csrc/slingshot_geometry/*.cpp",
+    "csrc/slingshot_geometry/*.cu",
+    "csrc/slingshot_pc1/*.h", "csrc/slingshot_pc1/*.cuh", "csrc/slingshot_pc1/*.cu",
+    "csrc/trajectory/*/*.h", "csrc/trajectory/*/*.cpp", "csrc/trajectory/*/*.cu",
+    "csrc/trajectory/*/*.inc",
+    "csrc/openblas_native/include/*.h", "csrc/openblas_native/src/*.h",
+    "csrc/openblas_native/src/*.cpp",
+    "csrc/knn_cpu/*.h", "csrc/knn_cpu/*.cpp",
+    "csrc/third_party/**/*",
+    "THIRD_PARTY_NOTICES",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = [
-    "cuda: requires CUDA GPU",
-]
+# Only test_*.py files are test modules. No module file of the package matches the default python_files of
+# pytest (test_*.py, *_test.py), so a pytest run with the default python_files or with this configuration does
+# not collect one, rewrite its asserts or write rewritten bytecode next to it. A configuration whose
+# python_files match module files of the package (for example *.py or *_testing.py) lets pytest rewrite the
+# modules it imports.
+python_files = ["test_*.py"]

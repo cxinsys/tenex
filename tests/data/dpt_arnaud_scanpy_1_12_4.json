@@ -1,0 +1,15 @@
+{
+  "versions": {
+    "scanpy": "1.12.4",
+    "scipy": "1.18.1",
+    "numpy": "2.5.3",
+    "scikit-learn": "1.9.1",
+    "umap-learn": "0.5.12"
+  },
+  "threads": "OPENBLAS/OMP/MKL/NUMBA = 1",
+  "sha256": "d4fe92ebc904adb532bdb704cacf292df58e2fe86d834032307db2e80c6d81d0",
+  "finite": {
+    "curve": 500,
+    "blobs": 120
+  }
+}

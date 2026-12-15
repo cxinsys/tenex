@@ -5,22 +5,28 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
-# Three wheel families cover every OS:
+# Separate platform-native wheel families:
 #   - Linux CUDA wheels   (GPU on Linux)
 #   - Windows CUDA wheels  (GPU on Windows 11)
-#   - one universal CPU wheel, py3-none-any (macOS, Windows, and Linux; no GPU)
+#   - Linux, Windows and macOS CPU AOT wheels, built for each supported Python ABI
 #
-# macOS has no CUDA, so it uses the universal CPU wheel. The CUDA kernels load
-# lazily, so `import tenex` and the CPU path work everywhere the CPU wheel installs.
+# Native pseudotime is not a universal Python wheel. Linux CPU builds are
+# tested independently. The Linux and macOS jobs must pass before publication.
+# The Windows jobs (windows-cuda, cpu-native-windows) run on every tag but do
+# not gate publication: the release, PyPI and index jobs wait for them to end
+# and include the Windows wheels that were built and tested, and they publish
+# without Windows wheels when the Windows build fails.
 #
-# Valid torch/CUDA pairs (checked against the PyTorch index and the Windows CUDA
-# toolkit installer, which currently tops out at CUDA 12.9):
-#   Linux   : torch 2.13.0 -> cu132,  torch 2.11.0 -> cu128
-#   Windows : torch 2.8.0  -> cu128 and cu126  (2.9+ miscompiles with the
-#             runner's MSVC 14.44, a known PyTorch bug; 2.8.0 is the last that builds)
+# CUDA lines (the same two on Linux and Windows, each for Python 3.10-3.13; checked
+# against https://download.pytorch.org/whl/<line>/torch/, which has the Linux and the
+# Windows wheel of each pair). The release code needs PyTorch 2.11 or later (the
+# two-argument CUDACachingAllocator::snapshot and c10/core/AllocatorConfig.h).
+#   cu132 : torch 2.15.0 (Python 3.11-3.13), torch 2.12.1 (Python 3.10, for which
+#           2.15.0 has no wheel); CUDA 13.2, the line of the default PyPI torch
+#   cu128 : torch 2.11.0 (Python 3.10-3.13); CUDA 12.8, for drivers older than CUDA 13
 #
-# Wheel naming: tnx-0.1.0+pt213cu132-cp312-cp312-linux_x86_64.whl (CUDA)
-#               tnx-0.1.0-py3-none-any.whl                        (universal CPU)
+# Wheel naming: tnx-0.2.0+pt215cu132-cp312-cp312-linux_x86_64.whl (CUDA)
+#               tnx-0.2.0-cp313-cp313-linux_x86_64.whl             (CPU AOT)
 
 env:
   FORCE_CUDA: "1"
@@ -28,25 +34,31 @@ env:
 jobs:
   # ── Linux CUDA wheels (GPU) ───────────────────────────────────────────────
   linux-cuda:
-    name: linux ${{ matrix.cuda.cuda_tag }} py${{ matrix.python }}
+    name: linux ${{ matrix.cuda_tag }} py${{ matrix.python }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python: ["3.10", "3.11", "3.12", "3.13"]
-        cuda:
-          - torch: "2.13.0"
-            cuda_tag: "cu132"
-            index: "https://download.pytorch.org/whl/cu132"
+        cuda_tag: ["cu132", "cu128"]
+        # Every line carries cubins from Turing (7.5) to Blackwell (12.0), including the
+        # data-center Blackwell 10.0; cu128 also keeps Volta (7.0), which CUDA 13 dropped.
+        # No line embeds PTX: a GPU outside the list gets no kernel compiled by the driver
+        # at load time, so every result comes from a verified cubin.
+        include:
+          - cuda_tag: "cu132"
+            torch: "2.15.0"
             image: "pytorch/manylinux2_28-builder:cuda13.2"
             arch: "7.5;8.0;8.6;8.9;9.0;10.0;12.0"
-          - torch: "2.11.0"
-            cuda_tag: "cu128"
-            index: "https://download.pytorch.org/whl/cu128"
+          - cuda_tag: "cu128"
+            torch: "2.11.0"
             image: "pytorch/manylinux2_28-builder:cuda12.8"
-            arch: "7.0;7.5;8.0;8.6;8.9;9.0;12.0"
+            arch: "7.0;7.5;8.0;8.6;8.9;9.0;10.0;12.0"
+          - python: "3.10"
+            cuda_tag: "cu132"
+            torch: "2.12.1"
     container:
-      image: ${{ matrix.cuda.image }}
+      image: ${{ matrix.image }}
     steps:
       - uses: actions/checkout@v4
 
@@ -66,19 +78,25 @@ jobs:
       - name: Install build dependencies
         run: |
           PY='${{ steps.pybin.outputs.bin }}'
-          "$PY" -m pip install --upgrade pip setuptools wheel numpy auditwheel
-          "$PY" -m pip install torch==${{ matrix.cuda.torch }} --index-url ${{ matrix.cuda.index }}
+          "$PY" -m pip install --upgrade pip "setuptools>=77" wheel numpy auditwheel patchelf
+          "$PY" -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/${{ matrix.cuda_tag }}
 
       - name: Build the wheel
         env:
-          TORCH_CUDA_ARCH_LIST: ${{ matrix.cuda.arch }}
+          TORCH_CUDA_ARCH_LIST: ${{ matrix.arch }}
         run: |
           PY='${{ steps.pybin.outputs.bin }}'
-          TORCH_SHORT=$(echo "${{ matrix.cuda.torch }}" | cut -d. -f1-2 | tr -d '.')
-          export TENEX_VERSION="0.1.0+pt${TORCH_SHORT}${{ matrix.cuda.cuda_tag }}"
+          TORCH_SHORT=$(echo "${{ matrix.torch }}" | cut -d. -f1-2 | tr -d '.')
+          BASE_VERSION=$("$PY" setup.py --version)
+          export TENEX_VERSION="${BASE_VERSION}+pt${TORCH_SHORT}${{ matrix.cuda_tag }}"
           "$PY" setup.py bdist_wheel
 
-      - name: Repair to a manylinux tag (exclude torch and CUDA libraries)
+      - name: Verify CUDA cubins in every extension
+        run: |
+          PY='${{ steps.pybin.outputs.bin }}'
+          "$PY" benchmarks/verify_wheel_architectures.py dist/*.whl --architectures '${{ matrix.arch }}'
+
+      - name: Repair to a manylinux tag (exclude torch, CUDA and OpenMP runtime libraries)
         run: |
           PY='${{ steps.pybin.outputs.bin }}'
           mkdir -p dist_fixed
@@ -86,37 +104,46 @@ jobs:
             --exclude libcudart.so --exclude libc10.so --exclude libc10_cuda.so \
             --exclude libtorch.so --exclude libtorch_cpu.so --exclude libtorch_cuda.so \
             --exclude libtorch_python.so --exclude libnvToolsExt.so \
-            -w dist_fixed/ || cp dist/*.whl dist_fixed/
+            --exclude libcudart.so.12 --exclude libcudart.so.13 --exclude libcuda.so.1 \
+            --exclude libcublas.so.12 --exclude libcublas.so.13 \
+            --exclude libcublasLt.so.12 --exclude libcublasLt.so.13 \
+            --exclude libcusolver.so.11 --exclude libcusolver.so.12 --exclude libcusparse.so.12 \
+            --exclude libnvJitLink.so.12 --exclude libnvJitLink.so.13 \
+            --exclude libgomp.so.1 -w dist_fixed/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-linux-${{ matrix.cuda.cuda_tag }}-py${{ matrix.python }}
+          name: wheel-linux-${{ matrix.cuda_tag }}-py${{ matrix.python }}
           path: dist_fixed/*.whl
 
   # ── Windows CUDA wheels (GPU) ─────────────────────────────────────────────
+  # They do not gate publication: the release job includes the wheels of the legs that built, verified and loaded them.
   windows-cuda:
-    name: windows ${{ matrix.cuda.cuda_tag }} py${{ matrix.python }}
-    # windows-2022 provides Visual Studio 2022 (windows-latest ships VS 18, which
-    # nvcc rejects). PyTorch 2.9+ headers miscompile with the runner's MSVC 14.44
-    # (a known PyTorch bug, error C2872), and downgrading the MSVC toolset does
-    # not help because 14.40-14.44 are all affected. So the Windows GPU wheels are
-    # built against PyTorch 2.8.0, the last release that compiles with a current MSVC.
+    name: windows ${{ matrix.cuda_tag }} py${{ matrix.python }}
+    # windows-2022 provides Visual Studio 2022 (MSVC 14.4x), which nvcc 12.8 and 13.2 support.
+    # setup.py passes USE_CUDA, NOMINMAX and WIN32_LEAN_AND_MEAN to every unit of the CUDA
+    # extensions on Windows: with USE_CUDA the PyTorch headers (2.9 and later) take the Windows
+    # branch of the compiled autograd packer, whose if-constexpr chain nvcc cannot compile
+    # with MSVC (error C2872, 'std': ambiguous symbol).
     runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix:
         python: ["3.10", "3.11", "3.12", "3.13"]
-        cuda:
-          - torch: "2.8.0"
-            cuda_tag: "cu128"
-            index: "https://download.pytorch.org/whl/cu128"
+        cuda_tag: ["cu132", "cu128"]
+        # The architectures of the Linux line of the same CUDA toolkit.
+        include:
+          - cuda_tag: "cu132"
+            torch: "2.15.0"
+            cuda_ver: "13.2.2"
+            arch: "7.5;8.0;8.6;8.9;9.0;10.0;12.0"
+          - cuda_tag: "cu128"
+            torch: "2.11.0"
             cuda_ver: "12.8.1"
-            arch: "7.5;8.0;8.6;8.9;9.0;12.0"
-          - torch: "2.8.0"
-            cuda_tag: "cu126"
-            index: "https://download.pytorch.org/whl/cu126"
-            cuda_ver: "12.6.3"
-            arch: "7.5;8.0;8.6;8.9;9.0"
+            arch: "7.0;7.5;8.0;8.6;8.9;9.0;10.0;12.0"
+          - python: "3.10"
+            cuda_tag: "cu132"
+            torch: "2.12.1"
     defaults:
       run:
         shell: bash
@@ -131,68 +158,224 @@ jobs:
       - name: Set up the MSVC toolchain
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Install the CUDA toolkit ${{ matrix.cuda.cuda_ver }}
-        uses: Jimver/cuda-toolkit@v0.2.24
+      - name: Install the CUDA toolkit ${{ matrix.cuda_ver }}
+        # v0.2.36 lists the Windows installers of CUDA 13.2.x (v0.2.24 ends at 12.9)
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
-          cuda: ${{ matrix.cuda.cuda_ver }}
+          cuda: ${{ matrix.cuda_ver }}
           method: network
 
       - name: Install build dependencies
         run: |
-          python -m pip install --upgrade pip setuptools wheel numpy
-          python -m pip install torch==${{ matrix.cuda.torch }} --index-url ${{ matrix.cuda.index }}
+          python -m pip install --upgrade pip "setuptools>=77" wheel numpy ninja
+          python -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/${{ matrix.cuda_tag }}
+          python -c "import torch; print(torch.__version__, torch.version.cuda)"
 
       - name: Build the wheel
         # pwsh, not bash: Git bash puts its own link.exe ahead of the MSVC linker
         # on PATH, which breaks the link step. pwsh keeps the MSVC toolchain first.
+        # ninja: each extension compiles through its own ninja file (the compile path without
+        # ninja patches the compiler object that the parallel extension builds share).
+        # build_ext -j 2 with MAX_JOBS 2 keeps four compilers within the memory of the runner;
+        # bdist_wheel then packs the built extensions.
         shell: pwsh
         env:
-          TORCH_CUDA_ARCH_LIST: ${{ matrix.cuda.arch }}
+          TORCH_CUDA_ARCH_LIST: ${{ matrix.arch }}
           # torch's cpp_extension needs this when msvc-dev-cmd pre-activates VC.
           DISTUTILS_USE_SDK: "1"
+          MAX_JOBS: "2"
         run: |
-          $short = ("${{ matrix.cuda.torch }}".Split('.')[0..1]) -join ''
+          $short = ("${{ matrix.torch }}".Split('.')[0..1]) -join ''
           # Brace the variable so "$short" is not read as "$short<cuda_tag>".
-          $env:TENEX_VERSION = "0.1.0+pt${short}${{ matrix.cuda.cuda_tag }}"
+          $baseVersion = python setup.py --version
+          $env:TENEX_VERSION = "${baseVersion}+pt${short}${{ matrix.cuda_tag }}"
+          python setup.py build_ext -j 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python setup.py bdist_wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify CUDA cubins in every extension
+        shell: pwsh
+        run: |
+          $wheels = (Get-ChildItem dist/*.whl).FullName
+          python benchmarks/verify_wheel_architectures.py $wheels --architectures '${{ matrix.arch }}'
+
+      - name: Load every extension of the installed wheel (no GPU on the runner)
+        run: |
+          python -m pip install dist/*.whl
+          python -m pip install --force-reinstall --no-deps dist/*.whl
+          cd "$RUNNER_TEMP"
+          python - <<'PY'
+          import importlib
+          import importlib.util
+          import pathlib
+          import torch
+          import tenex
+          from tenex.kernels._loader import check_build
+          names = sorted(p.name.split(".")[0] for p in (pathlib.Path(tenex.__file__).parent / "_ext").glob("*.pyd"))
+          assert names, "no extension in the wheel"
+          for name in names:
+              spec = importlib.util.find_spec("tenex._ext." + name)
+              check_build(name, spec.origin)
+              importlib.import_module("tenex._ext." + name)
+          print(tenex.__version__, torch.__version__, len(names), "extensions loaded:", ", ".join(names))
+          PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-windows-${{ matrix.cuda.cuda_tag }}-py${{ matrix.python }}
+          name: wheel-windows-${{ matrix.cuda_tag }}-py${{ matrix.python }}
           path: dist/*.whl
 
-  # ── Universal CPU wheel (macOS, Windows, Linux; no GPU) ───────────────────
-  cpu-universal:
-    name: universal cpu wheel
+  # CPU pseudotime uses native code and cannot be a py3-none-any wheel.
+  cpu-native:
+    name: Linux CPU AOT py${{ matrix.python }}
     runs-on: ubuntu-latest
+    container:
+      image: pytorch/manylinux2_28-builder:cuda13.2
+    strategy:
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Build the pure-Python wheel (no CUDA extensions)
+      - name: Build the native CPU wheel without a CUDA toolkit
         env:
           TENEX_CPU_ONLY: "1"
         run: |
-          uv venv --python 3.11
-          uv pip install build
-          uv run --no-project python -m build --wheel
+          uv venv --python ${{ matrix.python }}
+          uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
+          uv pip install build "setuptools>=77" wheel auditwheel patchelf
+          uv run --no-project python -m build --wheel --no-isolation
+
+      - name: Repair the CPU wheel without bundling PyTorch libraries
+        run: |
+          uv run --no-project python -m auditwheel repair dist/*.whl \
+            --plat manylinux_2_28_x86_64 --exclude libc10.so \
+            --exclude libtorch.so --exclude libtorch_cpu.so --exclude libtorch_python.so \
+            --exclude libgomp.so.1 -w dist_fixed/
+
+      - name: Verify the native CPU payload
+        run: uv run --no-project python benchmarks/verify_cpu_wheel.py dist_fixed/*.whl
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-cpu-universal
+          name: wheel-cpu-linux-py${{ matrix.python }}
+          path: dist_fixed/*.whl
+
+  # Native CPU wheels include C++ TE and pseudotime, not a pure-Python substitute.
+  cpu-native-desktop:
+    name: CPU ${{ matrix.target.tag }} py${{ matrix.python }}
+    runs-on: ${{ matrix.target.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12"]
+        target:
+          - {os: macos-14, tag: macos-arm64, torch: "2.12.1"}
+          - {os: macos-15-intel, tag: macos-x86_64, torch: "2.2.2"}
+        include:
+          - python: "3.13"
+            target: {os: macos-14, tag: macos-arm64, torch: "2.12.1"}
+    env:
+      TENEX_CPU_ONLY: "1"
+      MAX_JOBS: "2"
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install build dependencies and matching CPU PyTorch
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77" wheel ninja pytest
+          python -m pip install torch==${{ matrix.target.torch }}
+          if [ "${{ matrix.target.tag }}" = "macos-x86_64" ]; then
+            python -m pip install "numpy<2"
+          fi
+      - name: Build CPU AOT wheel without CUDA
+        run: python setup.py bdist_wheel
+      - name: Verify the native CPU payload
+        run: python benchmarks/verify_cpu_wheel.py dist/*.whl
+      - name: Install the wheel outside the source import path
+        run: |
+          python -m pip install dist/*.whl
+          python -m pip install --force-reinstall --no-deps dist/*.whl
+          TEST_ROOT="$PWD/tests"
+          cd "$RUNNER_TEMP"
+          python -c "import tenex; print(tenex.__file__)"
+          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-cpu-${{ matrix.target.tag }}-py${{ matrix.python }}
           path: dist/*.whl
 
-  # ── Cross-OS install and import smoke test of the universal CPU wheel ──────
+  # The Windows CPU AOT wheels (Clang with the MSVC ABI). They do not gate publication: a leg that builds, verifies
+  # and tests its wheel uploads it, and the publishing jobs include the wheels that are there.
+  cpu-native-windows:
+    name: CPU windows-x86_64 py${{ matrix.python }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      TENEX_CPU_ONLY: "1"
+      MAX_JOBS: "2"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Select Clang with the Windows MSVC ABI
+        shell: pwsh
+        run: |
+          $compiler = (Get-Command clang-cl).Source
+          (Split-Path $compiler) | Out-File -FilePath $env:GITHUB_PATH -Append
+          "CXX=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CC=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "DISTUTILS_USE_SDK=1" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Install build dependencies and matching CPU PyTorch
+        run: |
+          python -m pip install --upgrade pip "setuptools>=77" wheel ninja pytest
+          python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
+      - name: Build Windows CPU AOT wheel with the MSVC linker
+        shell: pwsh
+        run: python setup.py bdist_wheel
+      - name: Verify the native CPU payload
+        run: python benchmarks/verify_cpu_wheel.py dist/*.whl
+      - name: Install the wheel outside the source import path
+        run: |
+          python -m pip install dist/*.whl
+          python -m pip install --force-reinstall --no-deps dist/*.whl
+          TEST_ROOT="$PWD/tests"
+          cd "$RUNNER_TEMP"
+          python -c "import tenex; print(tenex.__file__)"
+          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-cpu-windows-x86_64-py${{ matrix.python }}
+          path: dist/*.whl
+
+  # Linux CPU AOT install and default-API smoke checks.
   smoke-cpu:
     name: smoke ${{ matrix.os }}
-    needs: cpu-universal
+    needs: cpu-native
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest]
+        python: ["3.10", "3.11", "3.12", "3.13"]
     defaults:
       run:
         shell: bash
@@ -201,7 +384,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: wheel-cpu-universal
+          name: wheel-cpu-linux-py${{ matrix.python }}
           path: dist
 
       - name: Install uv
@@ -209,17 +392,19 @@ jobs:
 
       - name: Install the CPU wheel and run the CPU tests
         run: |
-          uv venv --python 3.12
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            uv pip install torch
-          else
-            uv pip install torch --index-url https://download.pytorch.org/whl/cpu
-          fi
+          uv venv --python ${{ matrix.python }}
+          # The CPU wheel requires torch>=2.12,<2.13. The CPU build of that exact line is
+          # installed first, so it satisfies the requirement and the wheel install keeps it.
+          uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           uv pip install numpy scipy statsmodels tqdm pytest
           uv pip install dist/*.whl
-          # --no-project so uv does not try to build the checked-out source tree.
-          uv run --no-project python -c "import tenex; print('import OK', tenex.__version__)"
-          uv run --no-project pytest tests/ -q -k "not cuda"
+          CPU_PY="$PWD/.venv/bin/python"
+          "$CPU_PY" -c "import torch; assert torch.version.cuda is None and torch.__version__.startswith('2.12.'), torch.__version__"
+          TEST_ROOT="$PWD/tests"
+          cd "$RUNNER_TEMP"
+          "$CPU_PY" -c "import tenex; print('import OK', tenex.__version__, tenex.__file__)"
+          "$CPU_PY" -c "from tenex.pseudotime._ext import ext; assert not ext('cpu').with_cuda()"
+          "$CPU_PY" -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_explicit_contract.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" --import-mode=importlib -q -k "not cuda"
 
   # ── Source distribution (for PyPI and source installs) ────────────────────
   sdist:
@@ -231,13 +416,14 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Build the sdist (no torch needed)
+      - name: Build the sdist (setup.py imports the installed CPU PyTorch)
         env:
           TENEX_CPU_ONLY: "1"
         run: |
           uv venv --python 3.11
-          uv pip install build
-          uv run --no-project python -m build --sdist
+          uv pip install build "setuptools>=77" wheel
+          uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
+          uv run --no-project python -m build --sdist --no-isolation
 
       - uses: actions/upload-artifact@v4
         with:
@@ -245,21 +431,26 @@ jobs:
           path: dist/*.tar.gz
 
   # ── Publish to PyPI (only on a v* tag) ────────────────────────────────────
-  # PyPI rejects local version labels, so only the pure-Python CPU wheel
-  # (tnx-0.1.0-py3-none-any.whl) and the sdist go here. The CUDA wheels
-  # (tnx-0.1.0+pt...cu...) are distributed through the GitHub Release below.
+  # PyPI rejects local version labels, so CPU AOT wheels and the sdist
+  # go here. CUDA wheels
+  # (tnx-0.2.0+pt...cu...) are distributed through the GitHub Release below.
+  # The Windows CPU job is waited for (its wheels are published when it built them) but its result is not required.
   publish-pypi:
     name: publish to PyPI
-    needs: [cpu-universal, sdist, smoke-cpu]
+    needs: [cpu-native, cpu-native-desktop, cpu-native-windows, sdist, smoke-cpu]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.cpu-native.result == 'success' && needs.cpu-native-desktop.result == 'success' &&
+      needs.sdist.result == 'success' && needs.smoke-cpu.result == 'success' }}
     environment: pypi
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: wheel-cpu-universal
+          pattern: wheel-cpu-*
+          merge-multiple: true
           path: dist
 
       - uses: actions/download-artifact@v4
@@ -273,10 +464,14 @@ jobs:
           skip-existing: true
 
   # ── GitHub Release with every wheel (only on a v* tag) ────────────────────
+  # The Windows jobs are waited for (their wheels are attached when they built them) but their results are not required.
   release:
-    needs: [linux-cuda, windows-cuda, cpu-universal, smoke-cpu]
+    needs: [linux-cuda, windows-cuda, cpu-native, cpu-native-desktop, cpu-native-windows, smoke-cpu]
     runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.linux-cuda.result == 'success' && needs.cpu-native.result == 'success' &&
+      needs.cpu-native-desktop.result == 'success' && needs.smoke-cpu.result == 'success' }}
     permissions:
       contents: write
     steps:
@@ -290,3 +485,14 @@ jobs:
         with:
           files: all-wheels/*.whl
           generate_release_notes: true
+
+  # A release created with the default GITHUB_TOKEN starts no other workflow, so the
+  # release event of publish-index.yml does not fire for it. The index is rebuilt here,
+  # after the release exists.
+  # (an explicit result check: a failed Windows job upstream of the release would otherwise skip this job)
+  publish-index:
+    needs: release
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish-index.yml

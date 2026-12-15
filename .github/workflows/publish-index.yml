@@ -9,9 +9,13 @@
 
 name: Publish Package Index
 
+# build-wheels.yml calls this workflow after its release job (workflow_call), because a
+# release that the default GITHUB_TOKEN creates starts no release event. The release
+# event still covers a release published by hand.
 on:
   release:
     types: [published]
+  workflow_call:
   workflow_dispatch:
 
 permissions:

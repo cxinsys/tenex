@@ -11,9 +11,14 @@ wheelhouse/
 # Compiled CUDA extensions (AOT, built at install time)
 tenex/_ext/*.so
 tenex/_ext/*.pyd
+# Generated packaged numerical assets copied by AOT build/install validation
+tenex/_vendor/
 
 # Build / site artifacts
 _site/
+/site/
+# Input caches that tenex.io writes next to the data files
+*.tenex_cache
 .uv/
 
 # IDE

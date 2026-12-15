@@ -6,9 +6,12 @@ on:
   pull_request:
     branches: [main]
 
-# The package installs and imports on every OS with a CPU-only PyTorch. The
-# CUDA kernels load lazily, so `import tenex` and the CPU scatter_add path work
-# on Linux, macOS, and Windows without a GPU. This matrix proves that.
+# The package builds, imports and passes the CPU tests on every OS with a CPU-only
+# PyTorch. TENEX_CPU_ONLY=1 compiles the native CPU extensions (te_cpu,
+# pseudotime_cpu, gaussian_te_cpu, histogram_te_cpu and network_deconvolution_cpu)
+# against the installed PyTorch, so every build here runs without build isolation.
+# The PyTorch line and the Windows compiler are those of the CPU wheel jobs of
+# build-wheels.yml (cpu-native, cpu-native-desktop and cpu-native-windows).
 jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python-version }})
@@ -18,6 +21,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      TENEX_CPU_ONLY: "1"
+      MAX_JOBS: "2"
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     defaults:
       run:
         shell: bash
@@ -27,31 +34,61 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+
+      - name: Select Clang with the Windows MSVC ABI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = (Get-Command clang-cl).Source
+          (Split-Path $compiler) | Out-File -FilePath $env:GITHUB_PATH -Append
+          "CXX=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "CC=clang-cl" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "DISTUTILS_USE_SDK=1" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Create the virtual environment
         run: uv venv --python ${{ matrix.python-version }}
 
-      - name: Install CPU PyTorch and runtime dependencies
+      - name: Install CPU PyTorch, build and runtime dependencies
         run: |
           # macOS wheels of torch live on PyPI; the CPU index is Linux/Windows.
           if [ "$RUNNER_OS" = "macOS" ]; then
-            uv pip install torch
+            uv pip install torch==2.12.1
           else
-            uv pip install torch --index-url https://download.pytorch.org/whl/cpu
+            uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           fi
-          uv pip install numpy scipy statsmodels tqdm pytest
+          uv pip install "setuptools>=77" wheel ninja numpy scipy statsmodels tqdm pytest
 
-      - name: Install TENEX (pure-Python, no CUDA extensions)
-        env:
-          TENEX_CPU_ONLY: "1"
-        run: uv pip install -e .
+      - name: Compile the native CPU extensions and install TENEX (editable)
+        if: runner.os != 'Windows'
+        run: uv pip install -e . --no-build-isolation
+
+      - name: Compile the native CPU extensions with the MSVC linker and install TENEX (editable)
+        if: runner.os == 'Windows'
+        # pwsh, not bash: Git bash puts its own link.exe ahead of the MSVC linker on PATH.
+        shell: pwsh
+        run: uv pip install -e . --no-build-isolation
 
       - name: Import check
         run: |
-          uv run --no-project python -c "from tenex import TransferEntropyEngine, __version__; print(f'tenex {__version__} OK')"
+          uv run --no-project python -c "from tenex import HistogramTE, GaussianTE, Pipeline, __version__; print(f'tenex {__version__} OK')"
           uv run --no-project python -c "from tenex.kernels import registered_kernels; print('Kernels:', [k.name for k in registered_kernels()])"
+          uv run --no-project python -c "import torch; assert torch.version.cuda is None, torch.__version__; print('torch', torch.__version__)"
 
       - name: Run CPU tests
+        if: runner.os == 'Linux'
         run: uv run --no-project pytest tests/ -v -k "not cuda" --tb=short
+
+      # Windows and macOS run the tests of the desktop CPU wheel jobs of build-wheels.yml: the whole suite also
+      # compiles check programs of tests/native with GCC-style options and forks the process (tests/conftest.py
+      # _POSIX_TOOLCHAIN_TESTS, skipped on Windows).
+      - name: Run the CPU tests of the desktop wheels
+        if: runner.os != 'Linux'
+        run: >-
+          uv run --no-project pytest tests/test_cpu_fallback.py tests/test_cpu_kernel_te.py
+          tests/test_pseudotime_native_defaults.py tests/test_monocle3_release.py tests/test_slingshot_semantics.py
+          -v -k "not cuda" --tb=short
 
   build-sdist:
     runs-on: ubuntu-latest
@@ -62,12 +99,14 @@ jobs:
         uses: astral-sh/setup-uv@v5
 
       - name: Build source distribution
+        # setup.py imports the installed PyTorch, so the sdist is built without isolation.
         env:
           TENEX_CPU_ONLY: "1"
         run: |
           uv venv --python 3.11
-          uv pip install build
-          uv run --no-project python -m build --sdist
+          uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
+          uv pip install build "setuptools>=77" wheel
+          uv run --no-project python -m build --sdist --no-isolation
 
       - uses: actions/upload-artifact@v4
         with:

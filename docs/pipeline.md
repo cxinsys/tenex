@@ -1,104 +1,120 @@
-# Running a Pipeline
+# Composing Pipelines
 
-`Pipeline` is the convenience layer that ties the two steps together. It computes
-the transfer-entropy (TE) matrix once and reuses it across several inference
-methods, so you do not recompute the expensive part for every method.
+`tenex.Pipeline` unifies end-to-end execution across estimators, score
+transforms, link selectors, and post-selection edge transforms in a single
+immutable object.
 
-Use it when you want more than one view of the same data, for example an
-FDR-thresholded network and a surrogate test side by side.
+Every pipeline follows one grammar:
 
-## The basic workflow
+```
+[Estimator?, *ScoreTransforms, Selector?, *EdgeTransforms]
+```
+
+## Building a pipeline
+
+Pass a list of components to `Pipeline(...)` or chain them with the pipe
+operator (`|`):
 
 ```python
 import tenex as tnx
 
-scrna = tnx.load_scrna(
-    expression="expression_data.csv",
-    pseudotime="pseudotime.txt",
-    branch="branch.txt",
-)
+te = tnx.HistogramTE(tau=1, binning="FSBW-L")
+nd = tnx.NetworkDeconvolution(scale=0.99)
+clr = tnx.CLR()
+fdr = tnx.FDR(alpha=0.01, dpi_trim=False)
 
-engine = tnx.TransferEntropyEngine(
-    data=scrna.data,
-    variable_names=scrna.gene_names,
-)
+pipe = te | nd | clr | fdr
+# Equivalent to: tnx.Pipeline([te, nd, clr, fdr])
 
-pipe = tnx.Pipeline(engine, fdr=0.05)
-pr = pipe.run(
-    methods=["fdr", "surrogate_test"],
-    method_kwargs={"surrogate_test": {"n_surrogates": 100}},
-)
+res = pipe(data, device="cuda")
 ```
 
-The TE matrix is computed on the first method and cached, so the second method
-reuses it. The keyword defaults passed at construction (here `fdr=0.05`) apply to
-every method unless a per-method override is given.
+Structural incompatibilities (such as placing `CLR` after a selector, or placing
+`SurrogateTest` / `TRACE` / `POINT` after score transforms) are rejected
+immediately at pipeline construction time, before any GPU work runs.
 
-## Reading the result
+## Pre-selection vs. post-selection transforms
 
-`run()` returns a `PipelineResult`. Each requested method is available as an
-attribute named after the method, and the shared TE matrix is on `.matrix`:
+- Placing `NetworkDeconvolution` **before** a selector deconvolves the full
+  `(n, n)` score matrix prior to thresholding.
+- Placing `NetworkDeconvolution` **after** a selector reweights only the
+  selected directed edges on the GPU without copying data to the host.
+  The original selected graph is preserved on `result.raw_grn`.
 
 ```python
-grn, trimmed = pr.fdr           # (grn, trimmed): FDR + DPI-trimmed edges
-st = pr.surrogate_test          # SurrogateTestResult: effective TE, p-values, edges
-te = pr.matrix                  # the cached (n_genes, n_genes) TE matrix
+weighted = (
+    tnx.HistogramTE(tau=1)
+    | tnx.SurrogateTest(n_surrogates=100, alpha=0.01)
+    | tnx.NetworkDeconvolution(scale=0.99)
+)(data, device="cuda")
 
-print(f"{len(grn)} edges, {len(st.grn)} significant under the surrogate test")
+weighted.grn       # deconvolved edge weights
+weighted.raw_grn   # original effective-TE edge weights
 ```
 
-`pr.get("fdr")` is the explicit form of `pr.fdr`, and `pr.te_result` is the full
-`TransferEntropyResult` behind `pr.matrix`.
+## Automatic native fusion & `explain()`
 
-## Choosing the methods
-
-`methods` accepts any registered inference method. The matrix-based methods read
-only the TE matrix, while the surrogate test reuses the discretized bins that the
-pipeline already holds:
+Inspect how TENEX will execute a pipeline before running it:
 
 ```python
-pr = pipe.run(methods=["fdr", "clr", "nd", "surrogate_test"])
+pipe.explain(device="cuda")
+# {'mode': 'staged_device', 'device': 'cuda:0', 'estimator': 'histogram', ...}
 ```
 
-Per-method parameters go in `method_kwargs`, keyed by method name:
+Execution modes chosen deterministically before execution:
+
+| Mode | Triggered when | Memory behavior |
+|---|---|---|
+| `native_trajectory` | `trajectory=...` is passed | Single C++/CUDA call (`run_device`): cell selection, stable sort, column gather, binning, TE, testing, DPI on one GPU |
+| `native_surrogate` | Single GPU + `HistogramTE` + `SurrogateTest(shuffle="auto"\|"mirror"\|"circular", p_method="auto"\|"pooled")` | Single C++/CUDA call (`native_pipeline`) with device-resident outputs |
+| `native_gaussian_surrogate` | GPU(s) + `GaussianTE` + `SurrogateTest` | Native CUDA Gaussian surrogate kernels |
+| `native_point` | GPU(s) + `POINT` (standalone or after `HistogramTE`/`GaussianTE`) | Native CUDA POINT engine |
+| `staged_device` | All other combinations (e.g. `NetworkDeconvolution`, `CLR`, `FDR`, `TRACE`, multi-GPU, CPU) | Stage-by-stage execution keeping `ScoreMatrix` and `GRN` tensors resident on device |
+
+> **Note on `NetworkDeconvolution(spectral_norm=...)`**:
+> `spectral_norm="auto"` consistently uses $O(n^2)$ Lanczos across both eager
+> calls and `Pipeline` (bit-identical across GPUs and CPU, scaling to 25,000+
+> genes). Pass `spectral_norm="svd"` explicitly when you want exact cuSOLVER SVD.
+
+## Retaining scores and intermediates
+
+Pass `keep_scores=True`, `keep_statistics=True`, or `return_intermediates=True`
+to inspect intermediate GPU-resident stages without copying them to the host:
 
 ```python
-pr = pipe.run(
-    methods=["fdr", "surrogate_test"],
-    method_kwargs={
-        "fdr": {"is_trimming": True},
-        "surrogate_test": {"n_surrogates": 200, "shuffle_method": "block"},
-    },
-)
+res = pipe(data, device="cuda", keep_scores=True, return_intermediates=True)
+te_tensor = res.intermediates["te"].to_torch()
+clr_cupy = res.intermediates["clr"].to_cupy()
 ```
 
-See [Inferring Gene Networks](inference.md) for what each method returns.
+## Reusing one TE matrix across multiple methods
 
-## Feeding data through run()
-
-You do not have to build the engine yourself. A `Pipeline` can take the data
-directly in `run()`, and `configure()` sets the keywords forwarded to the compute
-step. This is the recommended form for a one-shot analysis:
+In eager mode, compute `ScoreMatrix` once and pass it to as many transforms and
+selectors as needed. Analytic p-value selection uses host copies. `TRACE` reads the TE of every pair, so this example assumes that `data`
+carries no source list (a `ScoreMatrix` computed with sources raises
+`ValueError` in `TRACE`):
 
 ```python
-pr = (
-    tnx.Pipeline(fdr=0.05)
-    .configure(binning_method="FSBW-L", tau=1)
-    .run(
-        data=scrna.data,
-        variable_names=scrna.gene_names,
-        methods=["fdr"],
-    )
-)
+scores = tnx.HistogramTE(tau=1)(data, device="cuda")
+
+r_fdr   = tnx.FDR(alpha=0.01, dpi_trim=True)(scores)
+r_clr   = (tnx.CLR() | tnx.FDR(alpha=0.01, dpi_trim=False))(scores)
+r_nd    = (tnx.NetworkDeconvolution() | tnx.FDR(alpha=0.01, dpi_trim=False))(scores)
+r_surr  = tnx.SurrogateTest(n_surrogates=100, alpha=0.01)(scores)
+r_trace = tnx.TRACE(n_surrogates=100)(scores)
 ```
 
-Calling `run()` again with a different data array rebuilds the engine and drops
-the cached matrix. Changing a `configure()` value also invalidates the cache, so
-the next access recomputes with the new settings.
+## End-to-end trajectory to GRN
 
-## When to use the engine directly
+The fused trajectory pipeline computes histogram TE. Use the default
+`FDR(use_p_values=False)` or `SurrogateTest`. Requesting analytic p-values
+through `FDR(use_p_values=True)` raises `ValueError`.
 
-If you only need one network, the engine plus `NetWeaver` is simpler and just as
-fast. Reach for `Pipeline` when you want the TE matrix reused across several
-inference methods without recomputing it. The two styles share the same compute
-path, so the resulting matrix is identical.
+Pass a `PseudotimeResult` (or method specification) directly to any compatible
+`Pipeline` or to `tnx.trajectory_grn`:
+
+```python
+pt = tnx.pseudotime.run("slingshot", adata, basis="X_pca", cluster_key="leiden", start_cluster="0", device="cuda")
+pipe = tnx.HistogramTE(tau=1) | tnx.FDR(alpha=0.01, dpi_trim=True) | tnx.NetworkDeconvolution()
+res = pipe(adata, trajectory=pt, lineage="Lineage1", device="cuda")
+```

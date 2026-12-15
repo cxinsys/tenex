@@ -13,16 +13,21 @@ git clone https://github.com/cxinsys/tenex.git
 cd tenex
 
 # Install PyTorch first, matching your CUDA version
-pip install torch --index-url https://download.pytorch.org/whl/cu132
+# (cu132: Python 3.11-3.13 torch==2.15.0, Python 3.10 torch==2.12.1;
+#  cu128: torch==2.11.0 from https://download.pytorch.org/whl/cu128)
+pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
 
-# Editable install with the development and k-means extras
-pip install -e ".[dev,kmeans]" --no-build-isolation
+# Build against the installed PyTorch
+pip install "setuptools>=77" wheel ninja
+pip install -e ".[dev]" --no-build-isolation
 ```
 
 `--no-build-isolation` lets the CUDA extensions build against the PyTorch you
-just installed. If no CUDA toolkit is available, the kernels fall back to JIT
-compilation on first use, or you can build a CPU-only tree with
-`TENEX_CPU_ONLY=1 pip install -e . --no-build-isolation`.
+just installed. A CUDA build requires the matching toolkit and `nvcc`.
+For CPU development, install CPU PyTorch and run
+`TENEX_CPU_ONLY=1 pip install -e ".[dev]" --no-build-isolation`.
+Missing or incompatible extensions raise an error. After editing native
+sources, rebuild the extensions as described in [INSTALL.md](INSTALL.md#5-installation-for-development).
 
 ## Running the tests
 
@@ -42,6 +47,19 @@ Please make sure the CPU test selection passes before opening a pull request.
 ## Licensing of contributions
 
 TENEX is source-available under the **TENEX Non-Commercial License** (see
-[LICENSE](LICENSE)). By submitting a contribution you agree that it is
-licensed under the same Non-Commercial terms. For commercial licensing or any
-questions, contact Daewon Lee (dwlee@cau.ac.kr).
+[LICENSE](LICENSE)), and the copyright holder also offers TENEX under separate
+commercial licenses. Contributions are therefore accepted only under the
+following inbound license grant.
+
+By submitting a contribution (code, documentation, data or any other
+material) you grant the copyright holder named in LICENSE (Daewon Lee) a
+perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to
+use, copy, modify, distribute, sublicense and relicense the contribution
+under any terms, including the TENEX Non-Commercial License and commercial licenses.
+You confirm that the contribution is your original work, or that you have
+the right to grant this license for it, and that it contains no third-party
+code except under a license that THIRD_PARTY_NOTICES can list and that
+permits this grant. You keep the copyright of your contribution. For a larger
+contribution we may ask you to sign a contributor license agreement with the
+same terms. For commercial licensing or any questions, contact Daewon Lee
+(dwlee@cau.ac.kr).

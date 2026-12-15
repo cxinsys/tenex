@@ -4,71 +4,643 @@ TENEX build script.
 Builds the CUDA extensions ahead of time (AOT) into the wheel. This needs
 PyTorch with CUDA and nvcc, so install PyTorch first and build with
 ``pip install . --no-build-isolation`` so the build sees your torch. Set
-``TENEX_CPU_ONLY=1`` to build a pure-Python wheel with no CUDA extensions
-(torch is then not required at build time).
+``TENEX_CPU_ONLY=1`` to build the CPU AOT extension without a CUDA toolkit.
+Both builds require a compatible PyTorch Python package at build time.
 """
 import os
+import threading
+import json
+from pathlib import Path
+import shutil
+import sys
+import platform
+import re
+import runpy
 from setuptools import setup, find_packages
+from setuptools.command.build_py import build_py
 
-# The PyPI release uses the plain "0.1.0". The self-hosted wheel-index CI sets
-# TENEX_VERSION to a local-tagged string (for example "0.1.0+pt212cu126"). No
-# CUDA tag is appended here, so the version is never doubled.
-VERSION = os.environ.get("TENEX_VERSION", "0.1.0")
+# The version of the package is the __version__ of tenex/__init__.py, its one source: the build tag of the
+# extensions and the loader that checks it (tenex/kernels/_loader.py) both read it. TENEX_VERSION sets the version
+# of the distribution only. The PyPI release uses the plain version, and the self-hosted wheel-index CI sets a
+# local-tagged string (for example "0.2.0+pt212cu132"). No CUDA tag is appended here, so the version is never
+# doubled.
+PACKAGE_VERSION = re.search(r'^__version__ = "([^"]+)"$',
+                            (Path(__file__).resolve().parent / "tenex" / "__init__.py").read_text(encoding="utf-8"),
+                            flags=re.M).group(1)
+VERSION = os.environ.get("TENEX_VERSION", PACKAGE_VERSION)
 
 CPU_ONLY = os.environ.get("TENEX_CPU_ONLY", "").lower() in ("1", "true", "yes")
 
+# The extensions are built against the installed PyTorch. An isolated build environment (pip without
+# --no-build-isolation) has none, and a PyTorch installed there could differ from the one that runs TENEX.
+try:
+    import torch  # noqa: F401
+except ImportError as error:
+    raise SystemExit(
+        "TENEX builds its extensions against the installed PyTorch, and this build environment has none. "
+        "Install PyTorch first (see INSTALL.md), then build without build isolation, for example "
+        "pip install --no-build-isolation . or pip install -e \".[dev]\" --no-build-isolation") from error
+DEFAULT_CUDA_ARCHITECTURES = "7.5;8.6;8.9;12.0"
+X86_64 = platform.machine().lower() in {"x86_64", "amd64"}
+PORTABLE_CPU = not X86_64 or os.environ.get("TENEX_CPU_PORTABLE", "0") == "1"
 
-def cuda_ext_modules():
-    """Return the CUDA extension list, importing torch lazily so a CPU-only
-    build never requires torch or CUDA."""
+
+def configure_cuda_architectures():
+    selected = os.environ.setdefault("TORCH_CUDA_ARCH_LIST", DEFAULT_CUDA_ARCHITECTURES)
+    if not selected.strip():
+        raise ValueError("TORCH_CUDA_ARCH_LIST must not be empty. Unset it for the multi-architecture default.")
+    return selected
+
+
+class TenexBuildPy(build_py):
+    """Copy the third-party notices into the package and record the CUDA architectures of the build."""
+
+    def run(self):
+        super().run()
+        if not self.editable_mode:
+            shutil.copy2(Path(__file__).resolve().parent / "THIRD_PARTY_NOTICES",
+                         Path(self.build_lib) / "tenex" / "THIRD_PARTY_NOTICES")
+        if not CPU_ONLY and not self.editable_mode:
+            architectures = os.environ["TORCH_CUDA_ARCH_LIST"]
+            target = Path(self.build_lib) / "tenex" / "_ext"
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "cuda_architectures.json").write_text(
+                json.dumps({"torch_cuda_arch_list": architectures}, indent=2) + "\n")
+
+
+def native_ext_modules(cpu_only=False):
+    """Build CPU operators independently of CUDA and optional reference tools."""
     import torch
-    from torch.utils.cpp_extension import CUDAExtension
+    from torch.utils.cpp_extension import CppExtension, CUDAExtension, CUDA_HOME
 
-    # A CI wheel builder has no GPU, so allow the build when TORCH_CUDA_ARCH_LIST
-    # or FORCE_CUDA is set (the CUDA toolkit / nvcc is present in the build image).
-    if (not torch.cuda.is_available()
-            and not os.environ.get("TORCH_CUDA_ARCH_LIST")
-            and not os.environ.get("FORCE_CUDA")):
+    if not cpu_only and torch.version.cuda is None:
         raise RuntimeError(
-            "No CUDA runtime detected and neither TORCH_CUDA_ARCH_LIST nor "
-            "FORCE_CUDA is set. Install the CUDA toolkit, set TORCH_CUDA_ARCH_LIST, "
-            "or set TENEX_CPU_ONLY=1 to build without the CUDA extensions."
+            "CUDA AOT builds require CUDA-enabled PyTorch. Install the matching "
+            "PyTorch wheel or explicitly set TENEX_CPU_ONLY=1."
         )
+    # A distributable build must not inherit only the GPU of the builder.
+    # Explicit research builds may select a narrower list, recorded in-wheel.
+    if not cpu_only:
+        configure_cuda_architectures()
+        toolkit_paths = runpy.run_path(str(Path(__file__).resolve().parent / "tenex" / "_cuda_toolkit.py"))["cuda_toolkit_paths"]
+        cuda_includes, cuda_libraries = toolkit_paths(CUDA_HOME)
+    else:
+        cuda_includes, cuda_libraries = [], []
 
     cuda_flags = ["-O3", "--use_fast_math"]
+    # The compiler flags of the Python build (sysconfig CFLAGS) include -g, which writes DWARF debug sections into
+    # every extension with C++ sources. The linker leaves them out of the shipped binaries. Code and data are not
+    # changed.
+    strip_debug = ["-Wl,--strip-debug"] if sys.platform.startswith("linux") else []
+    # Resolve CUDA userspace dependencies from Python wheels, never a build
+    # machine's CUDA/Conda installation. CUDA 13 wheels share nvidia/cu13/lib.
+    cuda_major = int(torch.version.cuda.split('.')[0]) if not cpu_only else 0
+    if os.name != "nt":
+        runtime_dirs = ["$ORIGIN/../../torch/lib"]
+        if cuda_major >= 13:
+            runtime_dirs.insert(0, f"$ORIGIN/../../nvidia/cu{cuda_major}/lib")
+        else:
+            runtime_dirs[:0] = [f"$ORIGIN/../../nvidia/{name}/lib" for name in
+                               ("cublas", "cuda_runtime", "cusolver", "cusparse", "nvjitlink")]
+        runtime_link_args = ["-Wl,--disable-new-dtags"] + strip_debug
+    else:
+        runtime_dirs, runtime_link_args = [], []
     trace_flags = ["-O3"]  # TRACE kernels use log2f, so no --use_fast_math
+    # Bin boundaries are sensitive to floating-point contraction. Keep a fixed
+    # operation sequence in the dedicated FSBW-L implementation.
+    binning_flags = ["-O3", "--fmad=false"]
 
-    def ext(name, source, flags):
+    def ext(name, source, flags, libraries=()):
         return CUDAExtension(
             name=f"tenex._ext.{name}",
             sources=[f"tenex/csrc/{source}"],
             extra_compile_args={"nvcc": flags},
+            include_dirs=cuda_includes,
+            library_dirs=cuda_libraries,
+            libraries=list(libraries),
+            runtime_library_dirs=runtime_dirs,
+            extra_link_args=runtime_link_args,
         )
 
-    return [
+    # tenex.pseudotime reproduces reference implementations bit for bit, so
+    # every multiply and add must stay a separate IEEE operation: no
+    # --use_fast_math and no fused multiply-add contraction on either side.
+    if os.name == "nt":
+        pt_cxx = ["/O2", "/fp:strict", "/DTENEX_WITH_CUDA", "/DTNX_TRAJ_WITH_CUDA", "/DTNX_TRAJ_WITH_LOUVAIN"]
+        pt_nvcc = ["-O3", "--fmad=false", "-DTENEX_WITH_CUDA", "-DTNX_TRAJ_WITH_CUDA"]
+        pt_link = []
+    else:
+        # -fopenmp: at::parallel_for of the CPU path needs the OpenMP pragmas.
+        # The trajectory sources (tenex/csrc/trajectory/) require exactly these
+        # host and device flags as well: -ffp-contract=off and --fmad=false.
+        pt_cxx = ["-O3", "-ffp-contract=off", "-frounding-math", "-DTENEX_WITH_CUDA",
+                  "-DTNX_TRAJ_WITH_CUDA", "-DTNX_TRAJ_WITH_LOUVAIN"]
+        pt_nvcc = ["-O3", "--fmad=false", "-Xcompiler", "-ffp-contract=off", "-Xcompiler", "-frounding-math",
+                   "-DTENEX_WITH_CUDA", "-DTNX_TRAJ_WITH_CUDA"]
+        pt_link = list(strip_debug)
+        if sys.platform.startswith("linux"):
+            pt_cxx.append("-fopenmp")
+            pt_link.append("-fopenmp")
+    pt_libraries = ["cublas", "cusolver", "cusparse"]
+    pt_sources = ["tenex/csrc/pseudotime.cpp", "tenex/csrc/pseudotime_trajectory.cpp",
+                 "tenex/csrc/slingshot_curves/slingshot_curves.cpp",
+                 "tenex/csrc/slingshot_curves/lineage_groups.cpp",
+                 "tenex/csrc/slingshot_geometry/geometry_host.cpp",
+                 "tenex/csrc/slingshot_shrinkage_profile.cpp",
+                 "tenex/csrc/trajectory/cluster_tree/cluster_tree.cpp",
+                 "tenex/csrc/tiled_principal_graph.cpp",
+                 "tenex/csrc/tiled_soft_kernels.cpp",
+                 "tenex/csrc/tiled_soft_kernels_avx2.cpp",
+                 "tenex/csrc/tiled_soft_kernels_avx512.cpp",
+                 "tenex/csrc/trajectory/curve/curve_reductions.cpp",
+                 "tenex/csrc/trajectory/curve/curve_projection.cpp",
+                 "tenex/csrc/trajectory/curve/curve_leaf.cpp",
+                 "tenex/csrc/trajectory/curve/curve_leaf_avx2.cpp",
+                 "tenex/csrc/trajectory/curve/curve_leaf_avx512.cpp",
+                 "tenex/csrc/trajectory/smoothing_spline/smoothing_spline_host.cpp",
+                 "tenex/csrc/trajectory/labels/labels.cpp",
+                 "tenex/csrc/trajectory/labels/real_label_text.cpp",
+                 "tenex/csrc/trajectory/labels/scale_powers.cpp",
+                 "tenex/csrc/trajectory/reference_rng/reference_rng.cpp",
+                 "tenex/csrc/trajectory/reference_rng/hartigan_wong_kmeans.cpp",
+                 "tenex/csrc/trajectory/reference_rng/kmeans_scan_avx2.cpp",
+                 "tenex/csrc/trajectory/reference_rng/graph_initialization.cpp",
+                 "tenex/csrc/trajectory/principal_graph/matrix_ops.cpp",
+                 "tenex/csrc/trajectory/principal_graph/simpleppt.cpp",
+                 "tenex/csrc/trajectory/principal_graph/soft_window.cpp",
+                 "tenex/csrc/trajectory/principal_graph/soft_window_avx2.cpp",
+                 "tenex/csrc/trajectory/principal_graph/partition_stats.cpp",
+                 "tenex/csrc/trajectory/principal_graph/normal_tail.cpp",
+                 "tenex/csrc/trajectory/monocle3_graph/named_graph.cpp",
+                 "tenex/csrc/trajectory/monocle3_graph/annoy_knn.cpp",
+                 "tenex/csrc/trajectory/monocle3_graph/monocle3_pipeline.cpp",
+                 "tenex/csrc/trajectory/monocle3_graph/monocle3_scope.cpp",
+                 "tenex/csrc/trajectory/monocle3_graph/monocle3_device_pipeline.cpp",
+                 "tenex/csrc/trajectory/monocle3_graph/annoy_build.cpp",
+                 "tenex/csrc/trajectory/louvain_rng/louvain_rng.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/angular_index.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/embedding_graph.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/layout_optimizer.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/spectral_start.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/pca_start.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/leiden.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/cell_clusters.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/reduce_dimension.cpp",
+                 "tenex/csrc/trajectory/monocle3_cells/lanczos_host.cpp",
+                 "tenex/csrc/monocle3_cells_torch.cpp",
+                 "tenex/csrc/monocle3_cells_device.cpp",
+                 "tenex/csrc/monocle3_learn_graph_torch.cpp",
+                 "tenex/csrc/monocle3_blas_provider.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_level1.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_level2.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_level3.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_lapack.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_api.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_simd_scalar.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_simd_avx2.cpp",
+                 "tenex/csrc/openblas_native/src/ob033_simd_avx512.cpp",
+                 "tenex/csrc/openblas_native/src/ob_variants.cpp",
+                 "tenex/csrc/openblas_native/src/ob_blas_extra.cpp",
+                 "tenex/csrc/openblas_native/src/ob_lapack_aux.cpp",
+                 "tenex/csrc/openblas_native/src/ob_lapack_householder.cpp",
+                 "tenex/csrc/openblas_native/src/ob_lapack_bdsdc.cpp",
+                 "tenex/csrc/openblas_native/src/ob_lapack_gesdd.cpp",
+                 "tenex/csrc/paga_labels.cpp",
+                 "tenex/csrc/dpt_arnaud/dpt_arnaud_cpu.cpp",
+                 "tenex/csrc/dpt_arnaud/cpu_vector_avx2.cpp",
+                 "tenex/csrc/dpt_arnaud/dpt_arnaud_torch.cpp",
+                 "tenex/csrc/knn_cpu/knn_block.cpp",
+                 "tenex/csrc/knn_cpu/knn_block_scalar.cpp",
+                 "tenex/csrc/knn_cpu/knn_block_avx2.cpp",
+                 "tenex/csrc/knn_cpu/knn_block_avx512.cpp",
+                 "tenex/csrc/pseudotime_cuda.cu",
+                 "tenex/csrc/slingshot_linalg_cuda.cu",
+                 "tenex/csrc/slingshot_geometry/geometry_cuda.cu",
+                 "tenex/csrc/slingshot_geometry/geometry_cuda_host.cpp",
+                 "tenex/csrc/slingshot_pc1/pc1_cuda.cu",
+                 "tenex/csrc/trajectory_curve_reductions_cuda.cu",
+                 "tenex/csrc/trajectory_curve_projection_cuda.cu",
+                 "tenex/csrc/tiled_principal_graph_cuda.cu",
+                 "tenex/csrc/monocle3_cuda.cu",
+                 "tenex/csrc/monocle3_cells_cuda.cu",
+                 "tenex/csrc/trajectory/smoothing_spline/smoothing_spline_cuda.cu",
+                 "tenex/csrc/paga_labels_cuda.cu",
+                 "tenex/csrc/dpt_arnaud/dpt_arnaud_cuda.cu",
+                 "tenex/csrc/dpt_arnaud/dpt_arnaud_torch_cuda.cu"]
+    host_sources = [source for source in pt_sources if not source.endswith('.cu')]
+    host_flags = [flag for flag in pt_cxx if 'WITH_CUDA' not in flag]
+    prefix = "/D" if os.name == "nt" else "-D"
+    if PORTABLE_CPU:
+        for flags in (host_flags, pt_cxx):
+            flags.extend(prefix + name for name in (
+                "TNX_FORCE_PORTABLE_FLOAT80", "TNX_DPT_FORCE_F80_EMULATION", "TNX_DISABLE_X86_SIMD"))
+        avx_sources = [source for source in host_sources if source.endswith(
+            ("ob033_simd_avx2.cpp", "ob033_simd_avx512.cpp", "knn_block_avx2.cpp", "knn_block_avx512.cpp"))]
+        host_sources = [source for source in host_sources if source not in avx_sources]
+        pt_sources = [source for source in pt_sources if source not in avx_sources]
+    cpu_rpath = (["@loader_path/../../torch/lib"] if sys.platform == "darwin"
+                 else ["$ORIGIN/../../torch/lib"] if sys.platform.startswith("linux") else [])
+    # (the Eigen and Spectra headers of the spectral start of the UMAP step, trajectory/monocle3_cells/spectral_start.cpp)
+    csrc_root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")
+    eigen_includes = [os.path.join(csrc_root, "third_party", "eigen"), os.path.join(csrc_root, "third_party", "spectra")]
+    cpu = CppExtension(
+        name="tenex._ext.pseudotime_cpu", sources=host_sources,
+        include_dirs=[csrc_root] + eigen_includes,
+        extra_compile_args=host_flags,
+        extra_link_args=pt_link,
+        runtime_library_dirs=cpu_rpath,
+    )
+    te_cpu = CppExtension(
+        name="tenex._ext.te_cpu", sources=["tenex/csrc/te_cpu.cpp"], depends=["tenex/csrc/thread_group.h"],
+        extra_compile_args=(["/O2", "/fp:strict"] if os.name == "nt" else ["-O3", "-ffp-contract=off"])
+        + ([prefix + "TNX_DISABLE_X86_SIMD"] if PORTABLE_CPU else []),
+        extra_link_args=strip_debug,
+        runtime_library_dirs=cpu_rpath,
+    )
+    gaussian_te_cpu = CppExtension(
+        name="tenex._ext.gaussian_te_cpu", sources=["tenex/csrc/gaussian_te_cpu.cpp"],
+        include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")],
+        extra_compile_args=["/O2", "/fp:strict"] if os.name == "nt" else ["-O3", "-ffp-contract=off"],
+        extra_link_args=strip_debug,
+        runtime_library_dirs=cpu_rpath,
+    )
+    # the multivariate histogram TE on the CPU: a fixed order of IEEE operations, without contraction; -fopenmp on
+    # Linux: at::parallel_for needs the OpenMP pragmas (each thread computes whole values, so the threads change no
+    # value)
+    openmp = ["-fopenmp"] if sys.platform.startswith("linux") else []
+    histogram_te_cpu = CppExtension(
+        name="tenex._ext.histogram_te_cpu", sources=["tenex/csrc/histogram_te_multivariate_cpu.cpp"],
+        include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")],
+        extra_compile_args=["/O2", "/fp:strict"] if os.name == "nt" else ["-O3", "-ffp-contract=off"] + openmp,
+        extra_link_args=strip_debug + openmp,
+        runtime_library_dirs=cpu_rpath,
+    )
+    # the Lanczos spectral norm of network deconvolution, with the operations of the CUDA module in its order
+    network_deconvolution_cpu = CppExtension(
+        name="tenex._ext.network_deconvolution_cpu", sources=["tenex/csrc/network_deconvolution_cpu.cpp"],
+        include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")],
+        extra_compile_args=["/O2", "/fp:strict"] if os.name == "nt" else ["-O3", "-ffp-contract=off"],
+        extra_link_args=strip_debug,
+        runtime_library_dirs=cpu_rpath,
+    )
+    if cpu_only:
+        return add_build_tag([cpu, te_cpu, gaussian_te_cpu, histogram_te_cpu, network_deconvolution_cpu])
+    pseudotime = CUDAExtension(
+        name="tenex._ext.pseudotime", sources=pt_sources,
+        include_dirs=[csrc_root] + eigen_includes + cuda_includes,
+        library_dirs=cuda_libraries,
+        libraries=pt_libraries,
+        extra_compile_args={"cxx": pt_cxx, "nvcc": pt_nvcc},
+        extra_link_args=pt_link + runtime_link_args,
+        runtime_library_dirs=runtime_dirs,
+    )
+    native_pipeline = CUDAExtension(
+        name="tenex._ext.native_pipeline",
+        sources=[
+            "tenex/csrc/native_pipeline.cpp",
+            "tenex/csrc/native_pipeline_cuda.cu",
+            "tenex/csrc/network_workflow.cpp",
+            "tenex/csrc/network_workflow_deconvolution.cu",
+        ],
+        depends=["tenex/csrc/native_pipeline.h", "tenex/csrc/fdr_select.h", "tenex/csrc/kernel_stack.h",
+                 "tenex/csrc/kernel_stack_stage.h", "tenex/csrc/thread_group.h", "tenex/csrc/device_calls_api.h",
+                 "tenex/csrc/device_leases_api.h",
+                 "tenex/csrc/network_deconvolution.cu", "tenex/csrc/network_deconvolution_lanczos.h"],
+        include_dirs=[os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")] + cuda_includes,
+        library_dirs=cuda_libraries, libraries=["cusolver"],
+        # The FSBW-L boundary decisions need separately rounded products and
+        # sums: --fmad=false keeps fused multiply-adds out of the device code
+        # and -ffp-contract=off out of the C++ unit.
+        extra_compile_args={"cxx": ["-O3", "-ffp-contract=off"],
+                            "nvcc": ["-O3", "--fmad=false", "-Xcompiler", "-ffp-contract=off"]},
+        runtime_library_dirs=runtime_dirs,
+        extra_link_args=runtime_link_args,
+    )
+
+    # The lease table of the process (one TENEX call at a time on each GPU): host code only, in an extension of its
+    # own, so that every extension that works on a GPU attaches to it without loading the native pipeline.
+    device_leases = CppExtension(
+        name="tenex._ext.device_leases", sources=["tenex/csrc/device_leases.cpp"],
+        depends=["tenex/csrc/device_leases_api.h"],
+        include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")],
+        extra_compile_args=["-O2"] if os.name != "nt" else ["/O2"],
+        extra_link_args=strip_debug,
+        runtime_library_dirs=cpu_rpath,
+    )
+
+    return add_build_tag([
+        device_leases,
         ext("te_smem", "full_smem.cu", cuda_flags),
         ext("te_adaptive_smem", "adaptive_smem.cu", cuda_flags),
         ext("te_gmem", "gmem.cu", cuda_flags),
+        ext("binning_cuda", "binning_cuda.cu", binning_flags),
         ext("binarize_cuda", "binarize_cuda.cu", cuda_flags),
         ext("full_smem_surrogate_test", "full_smem_surrogate_test.cu", cuda_flags),
         ext("adaptive_smem_surrogate_test", "adaptive_smem_surrogate_test.cu", cuda_flags),
         ext("trace_sort_entropy", "trace_sort_entropy.cu", trace_flags),
-    ]
+        ext("trace_remap", "trace_remap.cu", trace_flags),
+        ext("trace_hash_entropy", "trace_hash_entropy.cu", trace_flags),
+        # (cuSOLVER: the workspaces of the eigensolvers of the plan of the Gaussian POINT)
+        ext("point_cuda", "point_cuda.cu", cuda_flags, libraries=["cusolver"]),
+        pseudotime,
+        cpu,
+        te_cpu,
+        gaussian_te_cpu,
+        histogram_te_cpu,
+        network_deconvolution_cpu,
+        CUDAExtension(
+            name="tenex._ext.gaussian_te_cuda", sources=["tenex/csrc/gaussian_te_cuda.cu"],
+            depends=["tenex/csrc/kernel_stack.h", "tenex/csrc/kernel_stack_stage.h", "tenex/csrc/thread_group.h"],
+            include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")] + cuda_includes,
+            library_dirs=cuda_libraries, libraries=["cublas"],
+            # float64 moments without fast math or contraction, the arithmetic of the CPU path, in the device and in the
+            # host code (the host computes the log table and the exact values of undecided series of mHTE); OpenMP on
+            # Linux for the at::parallel_for of the host code (the exact values of undecided series, the zero test of
+            # mHTE, the host eigensolver), where each thread computes whole values
+            extra_compile_args={"cxx": ["-O3", "-ffp-contract=off"] + openmp,
+                                "nvcc": ["-O3", "--fmad=false", "-Xcompiler", "-ffp-contract=off"] +
+                                        (["-Xcompiler", "-fopenmp"] if openmp else [])},
+            runtime_library_dirs=runtime_dirs, extra_link_args=runtime_link_args + openmp,
+        ),
+        CUDAExtension(
+            name="tenex._ext.gaussian_surrogate_cuda", sources=["tenex/csrc/gaussian_surrogate_cuda.cu"],
+            include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")] + cuda_includes,
+            library_dirs=cuda_libraries,
+            # the float64 arithmetic of the Gaussian TE: no fast math and no contraction
+            extra_compile_args={"cxx": ["-O3", "-ffp-contract=off"], "nvcc": ["-O3", "--fmad=false"]},
+            runtime_library_dirs=runtime_dirs, extra_link_args=runtime_link_args,
+        ),
+        CUDAExtension(
+            name="tenex._ext.network_deconvolution", sources=["tenex/csrc/network_deconvolution.cu"],
+            include_dirs=cuda_includes, library_dirs=cuda_libraries, libraries=["cusolver"],
+            # the IEEE division and addition of the PyTorch sequence and the fixed-order solve: no fast math and
+            # no contraction, in the device and in the host code
+            extra_compile_args={"cxx": ["-O3", "-ffp-contract=off"],
+                                "nvcc": ["-O3", "--fmad=false", "-Xcompiler", "-ffp-contract=off"]},
+            runtime_library_dirs=runtime_dirs, extra_link_args=runtime_link_args,
+        ),
+        native_pipeline,
+    ])
 
 
+def add_build_tag(extensions):
+    """Compile the build tag of tenex/_build_tag.py (version and digest of the native sources) into every
+    extension. The loader of tenex/kernels/_loader.py refuses a module whose tag differs from its package. The
+    version of the tag is the package version (tenex.__version__), which the loader expects, whatever
+    TENEX_VERSION sets for the distribution."""
+    root = Path(__file__).resolve().parent
+    build_tag = runpy.run_path(str(root / "tenex" / "_build_tag.py"))
+    source = build_tag["tag_source"](build_tag["tag_text"](PACKAGE_VERSION,
+                                                           build_tag["source_digest"](root / "tenex")))
+    path = root / "build" / "tenex_build_tag.cpp"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file() or path.read_text() != source:
+        path.write_text(source)
+    for extension in extensions:
+        extension.sources = list(extension.sources) + ["build/tenex_build_tag.cpp"]
+        if os.name == "nt":
+            # The linker keeps the unreferenced constant.
+            extension.extra_link_args = list(extension.extra_link_args) + ["/INCLUDE:tenex_build_tag"]
+    return extensions
+
+
+from torch.utils.cpp_extension import BuildExtension
+
+# The extensions built at once when build_ext gets no -j (--parallel).
+_BUILD_JOBS = 8
+
+# The MSVC options of the GCC options of the extensions: cl.exe ignores an option it does not know (warning D9002),
+# so -O3 would leave a unit unoptimized and -ffp-contract=off would not be stated. /fp:strict is the option the CPU
+# extensions use on Windows for the IEEE operation sequence (no contraction).
+_MSVC_OPTIONS = {"-O3": "/O2", "-O2": "/O2", "-ffp-contract=off": "/fp:strict", "-frounding-math": "/fp:strict",
+                 "-fopenmp": "/openmp"}
+
+
+def windows_compiler_flags(flags, nvcc=False):
+    """The flags of an extension for cl.exe (nvcc: the host options after -Xcompiler), each option once."""
+    def host(flag):
+        if flag.startswith("/"):
+            return flag
+        if flag.startswith("-D"):
+            return "/D" + flag[2:]
+        if flag not in _MSVC_OPTIONS:
+            raise ValueError(f"no MSVC option for the compiler flag {flag!r} on Windows")
+        return _MSVC_OPTIONS[flag]
+
+    result, host_options = [], set()
+    items = iter(flags)
+    for flag in items:
+        if nvcc and flag != "-Xcompiler":
+            result.append(flag)
+            continue
+        option = host(next(items) if nvcc else flag)
+        if option not in host_options:
+            host_options.add(option)
+            result += ["-Xcompiler", option] if nvcc else [option]
+    return result
+
+
+class TenexBuildExtension(BuildExtension):
+    """Build each extension in its own temporary directory, several extensions at once."""
+
+    # The temporary directory of the extension a thread is building; the base directory otherwise. Extensions
+    # are built in parallel threads (build_ext -j, default _BUILD_JOBS), so the directory cannot be shared state.
+    _thread = threading.local()
+
+    @property
+    def build_temp(self):
+        return getattr(self._thread, "build_temp", None) or self.__dict__.get("_build_temp_base")
+
+    @build_temp.setter
+    def build_temp(self, value):
+        self.__dict__["_build_temp_base"] = value
+
+    def finalize_options(self):
+        super().finalize_options()
+        if not self.parallel:
+            self.parallel = _BUILD_JOBS
+
+    def build_extension(self, extension):
+        # CPU and CUDA use different macros for shared translation units.
+        # Separate caches prevent them from replacing each other's objects.
+        self._thread.build_temp = os.path.join(self.__dict__["_build_temp_base"], extension.name.replace(".", "_"))
+        try:
+            super().build_extension(extension)
+        finally:
+            self._thread.build_temp = None
+        # Compiler drivers can add an absolute -rpath of their own prefix after the
+        # command-line flags; only the package-relative runtime paths are kept.
+        if sys.platform.startswith("linux"):
+            remove = runpy.run_path(str(Path(__file__).resolve().parent / "tenex" / "_build_paths.py"))["remove_absolute_runtime_paths"]
+            remove(self.get_ext_fullpath(extension.name))
+
+    def build_extensions(self):
+        # Absolute runtime search paths of the build environment are removed from the
+        # link commands, so that no build path is recorded in the extensions.
+        if sys.platform.startswith("linux"):
+            clean = runpy.run_path(str(Path(__file__).resolve().parent / "tenex" / "_build_paths.py"))["portable_runtime_linker_flags"]
+            for name in ("linker_so", "linker_so_cxx"):
+                arguments = getattr(self.compiler, name, None)
+                if arguments is not None:
+                    setattr(self.compiler, name, clean(arguments))
+        if os.name != "nt":
+            for extension in self.extensions:
+                add_file_prefix_maps(extension)
+                add_hidden_visibility(extension)
+        else:
+            for extension in self.extensions:
+                arguments = extension.extra_compile_args
+                if isinstance(arguments, dict) and "nvcc" in arguments:
+                    # A CUDA extension. The NVTX headers of CUB include <windows.h>, whose macros (near, far, OUT,
+                    # ...) would replace names of the CUDA sources: on Windows CUB is compiled without its NVTX
+                    # ranges. The thread support of the CUDA C++ library still includes <windows.h> in the host
+                    # pass: NOMINMAX keeps min and max of it out of CUB and the sources, WIN32_LEAN_AND_MEAN the
+                    # rarely used headers. USE_CUDA is the macro of the CUDA build of PyTorch: its headers select
+                    # the declarations of that build (the device assertion registry of c10_cuda and the Windows
+                    # branch of the compiled autograd packer, whose if-constexpr chain nvcc cannot compile).
+                    defines = ["NOMINMAX", "WIN32_LEAN_AND_MEAN", "USE_CUDA"]
+                    extension.extra_compile_args = dict(
+                        arguments,
+                        cxx=windows_compiler_flags(arguments.get("cxx", [])) + ["/D" + name for name in defines],
+                        nvcc=windows_compiler_flags(arguments["nvcc"], nvcc=True) + ["-DCCCL_DISABLE_NVTX"]
+                        + ["-D" + name for name in defines])
+                elif isinstance(arguments, list):
+                    extension.extra_compile_args = windows_compiler_flags(arguments)
+        # Longest builds first (by the size of their CUDA sources), so that the parallel build is not left
+        # waiting for one long extension started last.
+        self.extensions.sort(key=lambda extension: -sum(os.path.getsize(source) for source in extension.sources
+                                                        if source.endswith(".cu") and os.path.isfile(source)))
+        super().build_extensions()
+
+
+# Every symbol of an extension is local except its module init (PyInit_*, which pybind11 and PyTorch mark visible),
+# so that no other object of the process can replace the internal symbols of TENEX: the static locals of inline
+# functions are otherwise GNU unique symbols of the dynamic linker, shared by every object that defines them (a unit of
+# the log2 header built with other flags then served the log2 of the CPU extension). The flags change no code of a
+# function, only the binding of its symbols.
+HIDDEN_VISIBILITY = ["-fvisibility=hidden", "-fvisibility-inlines-hidden"]
+
+
+def add_hidden_visibility(extension):
+    # New lists: several extensions share their flag lists.
+    arguments = extension.extra_compile_args
+    if isinstance(arguments, dict):
+        arguments = dict(arguments)
+        arguments["cxx"] = list(arguments.get("cxx", [])) + HIDDEN_VISIBILITY
+        if "nvcc" in arguments:
+            arguments["nvcc"] = list(arguments["nvcc"]) + [
+                part for flag in HIDDEN_VISIBILITY for part in ("-Xcompiler", flag)]
+        extension.extra_compile_args = arguments
+    else:
+        extension.extra_compile_args = list(arguments) + HIDDEN_VISIBILITY
+
+
+def file_prefix_maps():
+    """-ffile-prefix-map options that replace the source directory and the
+    installation prefixes of the build environment (Python, CUDA toolkit) by fixed
+    names in __FILE__ strings, so that the extensions record no build path. They do
+    not change code generation."""
+    from torch.utils.cpp_extension import CUDA_HOME
+    prefixes = []
+    for path, name in ((str(Path(__file__).resolve().parent), "tenex-src"),
+                       (os.path.realpath(sys.prefix), "python-prefix"), (sys.prefix, "python-prefix"),
+                       (os.path.realpath(CUDA_HOME) if CUDA_HOME else None, "cuda-toolkit")):
+        if path and path not in (known for known, _ in prefixes):
+            prefixes.append((path, name))
+    # GCC uses the last matching option: list the longest (most specific) prefix last.
+    prefixes.sort(key=lambda item: len(item[0]))
+    return [f"-ffile-prefix-map={path}={name}" for path, name in prefixes]
+
+
+def add_file_prefix_maps(extension):
+    # New lists: several extensions share their flag lists.
+    flags = file_prefix_maps()
+    arguments = extension.extra_compile_args
+    if isinstance(arguments, dict):
+        arguments = dict(arguments)
+        arguments["cxx"] = list(arguments.get("cxx", [])) + flags
+        if "nvcc" in arguments:
+            arguments["nvcc"] = list(arguments["nvcc"]) + [
+                part for flag in flags for part in ("-Xcompiler", flag)]
+        extension.extra_compile_args = arguments
+    else:
+        extension.extra_compile_args = list(arguments) + flags
+
+
+ext_modules = native_ext_modules(cpu_only=CPU_ONLY)
+cmdclass = {"build_ext": TenexBuildExtension, "build_py": TenexBuildPy}
+# Lower bounds: the oldest versions that the release workflow tests (NumPy 1.26 in the Intel macOS job, SciPy 1.15
+# with Python 3.10). Upper bounds: the next major versions, which no workflow tests. The package does not import
+# pandas (FSBQ computes the rule of pandas.qcut itself). The tests use it, so the dev extra names it.
+runtime_requirements = ["numpy>=1.26,<3", "scipy>=1.15,<2"]
+import torch
+torch_line = ".".join(torch.__version__.split("+")[0].split(".")[:2])
+next_minor = str(int(torch_line.split(".")[1]) + 1)
+# The extensions work with the PyTorch line they were built against only.
+torch_requirement = f"torch>={torch_line},<{torch_line.split('.')[0]}.{next_minor}"
+cuda_major = torch.version.cuda.split(".")[0] if torch.version.cuda and not CPU_ONLY else "13"
+extras_require = {
+    "cuda": [torch_requirement],
+    "cpu": [torch_requirement],
+    "cupy": [f"cupy-cuda{cuda_major}x>=13.0"],
+    "kmeans": [],  # k-means binning needs no extra package. The name stays so that install commands keep working.
+    "dev": ["pytest", torch_requirement, "scikit-learn", "pandas>=2.3,<4"],
+    "pseudotime-reference": ["scikit-learn", "numba", "threadpoolctl"],
+}
 if CPU_ONLY:
-    ext_modules, cmdclass = [], {}
-else:
-    from torch.utils.cpp_extension import BuildExtension
-
-    ext_modules = cuda_ext_modules()
-    cmdclass = {"build_ext": BuildExtension}
+    runtime_requirements.append(torch_requirement)
+    if sys.platform == "darwin" and X86_64:
+        runtime_requirements[0] = "numpy>=1.26,<2"  # The upstream Intel Mac torch line uses NumPy 1.x.
 
 setup(
     name="tnx",
     version=VERSION,
+    install_requires=runtime_requirements,
+    extras_require=extras_require,
+    options={"build": {"build_base": os.path.join(
+        "build", "cpu-portable" if CPU_ONLY and PORTABLE_CPU else "cpu" if CPU_ONLY else "cuda")}},
     packages=find_packages(include=["tenex", "tenex.*"]),
     ext_modules=ext_modules,
     cmdclass=cmdclass,
-    package_data={"tenex": ["csrc/*.cu", "assets/*.png"]},
+    package_data={
+        "tenex": [
+            "csrc/*.cu", "csrc/*.cpp", "csrc/*.h", "assets/*.png",
+            "csrc/dpt_arnaud/*.h", "csrc/dpt_arnaud/*.cpp", "csrc/dpt_arnaud/*.cu",
+            "csrc/dpt_arnaud/README.md", "csrc/dpt_arnaud/dense/*",
+            # Device headers: the classes of the histogram kernels (te_classes.cuh, included
+            # by full_smem.cu, adaptive_smem.cu and gmem.cu) and the SoftFloat-derived
+            # binary80 helper (slingshot_ext80_cuda.cuh, pseudotime_cuda.cu and others).
+            "csrc/*.cuh",
+            # Slingshot curve fitting stage (compiled into tenex._ext.pseudotime).
+            "csrc/slingshot_curves/*.h", "csrc/slingshot_curves/*.cpp",
+            # Cluster distances and cluster graph of the Slingshot path (shared host and
+            # device code, compiled into tenex._ext.pseudotime).
+            "csrc/slingshot_geometry/*.h", "csrc/slingshot_geometry/*.cpp",
+            "csrc/slingshot_geometry/*.cu",
+            # First principal component of a single-cluster lineage on CUDA (shared host
+            # and device code, compiled into tenex._ext.pseudotime).
+            "csrc/slingshot_pc1/*.h", "csrc/slingshot_pc1/*.cuh", "csrc/slingshot_pc1/*.cu",
+            # Trajectory modules compiled into tenex._ext.pseudotime (and by the
+            # explicitly selected JIT of tenex/pseudotime/_ext.py).
+            "csrc/trajectory/*/*.h", "csrc/trajectory/*/*.cpp", "csrc/trajectory/*/*.cu",
+            "csrc/trajectory/*/*.inc",
+            # Native reproduction of the OpenBLAS 0.3.33 and 0.3.34 routines of the
+            # exact Monocle 3 and Slingshot paths (compiled into tenex._ext.pseudotime).
+            "csrc/openblas_native/include/*.h", "csrc/openblas_native/src/*.h",
+            "csrc/openblas_native/src/*.cpp",
+            # Block kernels of the CPU k-nearest-neighbor scan (compiled into the
+            # pseudotime modules).
+            "csrc/knn_cpu/*.h", "csrc/knn_cpu/*.cpp",
+            # Every file at every depth of every third_party directory: the license
+            # texts and READMEs, the Annoy headers, and the Eigen 3.4.0 and
+            # Spectra 0.9.0 headers of the spectral start of the UMAP step. The build
+            # tag hashes each of these headers, so none may be left out of a wheel.
+            "csrc/third_party/**/*",
+            # Copy of the top-level THIRD_PARTY_NOTICES, so that wheels carry
+            # all third-party notices. Keep this list equal to
+            # [tool.setuptools.package-data] in pyproject.toml.
+            "THIRD_PARTY_NOTICES",
+        ]
+    },
 )

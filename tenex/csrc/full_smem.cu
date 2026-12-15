@@ -1,3 +1,4 @@
+#include "device_calls_api.h"
 #include <cuda_runtime.h>
 #include <torch/extension.h>
 #include <math.h>
@@ -11,6 +12,10 @@ __device__ __forceinline__ float warp_reduce_sum(float v) {
     v += __shfl_down_sync(0xffffffff, v,  1);
     return v;
 }
+
+#include "te_classes.cuh"
+#include "kernel_code.h"
+#include "kernel_code_bindings.h"
 
 // ── Full-SMEM Transfer Entropy kernel ────────────────────────────────────────
 //
@@ -52,8 +57,8 @@ __global__ void te_smem_kernel(
     const int TK      = T * K;
 
     // Gene indices for this pair
-    int target_var = (int)pairs[pair_id * 2    ];
-    int source_var = (int)pairs[pair_id * 2 + 1];
+    int target_var = (int)pairs[(int64_t)pair_id * 2    ];
+    int source_var = (int)pairs[(int64_t)pair_id * 2 + 1];
 
     // Base pointers into bin_arrs (BinType: int8/int16/int32 — widening to int is free)
     const BinType* target_base = bin_arrs + (int64_t)target_var * TK;
@@ -88,25 +93,25 @@ __global__ void te_smem_kernel(
     // BUG FIX: original used if(tid<B2)/if(tid>=B2&&tid<2*B2) which fails when
     // 2*B^2 > block_size (e.g. B=27, block_size=1024: 2*729=1458 > 1024).
     for (int j = tid; j < B; j += BLOCK) {     // cnt1[j]
-        float s = 0.0f;
+        int s = 0;
         for (int i = 0; i < B; i++)
             for (int k = 0; k < B; k++)
-                s += (float)cnt3[i * B2 + j * B + k];
-        cnt1_sm[j] = s;
+                s += cnt3[i * B2 + j * B + k];
+        cnt1_sm[j] = (float)s;
     }
     for (int t = tid; t < B2; t += BLOCK) {    // cnt2a[i,j] = Σ_k cnt3[i,j,k]
         int i = t / B, j = t % B;
-        float s = 0.0f;
+        int s = 0;
         for (int k = 0; k < B; k++)
-            s += (float)cnt3[i * B2 + j * B + k];
-        cnt2a[t] = s;
+            s += cnt3[i * B2 + j * B + k];
+        cnt2a[t] = (float)s;
     }
     for (int t = tid; t < B2; t += BLOCK) {    // cnt2b[j,k] = Σ_i cnt3[i,j,k]
         int j = t / B, k = t % B;
-        float s = 0.0f;
+        int s = 0;
         for (int i = 0; i < B; i++)
-            s += (float)cnt3[i * B2 + j * B + k];
-        cnt2b[t] = s;
+            s += cnt3[i * B2 + j * B + k];
+        cnt2b[t] = (float)s;
     }
     __syncthreads();
 
@@ -137,8 +142,11 @@ __global__ void te_smem_kernel(
     te_local = (tid < WARPS) ? warp_buf[tid] : 0.0f;
     te_local = warp_reduce_sum(te_local);
 
-    if (tid == 0)
-        te_ptr[pair_id] = te_local / (float)N;
+    if (tid == 0) {
+        // A plug-in TE is not negative: a value below 0 is float rounding and is stored as 0.
+        const float te_value = te_local / (float)N;
+        te_ptr[pair_id] = te_value > 0.0f ? te_value : 0.0f;
+    }
 }
 
 
@@ -223,25 +231,25 @@ __global__ void te_smem_kernel_pairfree(
 
     // ── Phase 2: marginals
     for (int j = tid; j < B; j += BLOCK) {
-        float s = 0.0f;
+        int s = 0;
         for (int i = 0; i < B; i++)
             for (int k = 0; k < B; k++)
-                s += (float)cnt3[i * B2 + j * B + k];
-        cnt1_sm[j] = s;
+                s += cnt3[i * B2 + j * B + k];
+        cnt1_sm[j] = (float)s;
     }
     for (int t = tid; t < B2; t += BLOCK) {
         int i = t / B, j = t % B;
-        float s = 0.0f;
+        int s = 0;
         for (int k = 0; k < B; k++)
-            s += (float)cnt3[i * B2 + j * B + k];
-        cnt2a[t] = s;
+            s += cnt3[i * B2 + j * B + k];
+        cnt2a[t] = (float)s;
     }
     for (int t = tid; t < B2; t += BLOCK) {
         int j = t / B, k = t % B;
-        float s = 0.0f;
+        int s = 0;
         for (int i = 0; i < B; i++)
-            s += (float)cnt3[i * B2 + j * B + k];
-        cnt2b[t] = s;
+            s += cnt3[i * B2 + j * B + k];
+        cnt2b[t] = (float)s;
     }
     __syncthreads();
 
@@ -271,8 +279,11 @@ __global__ void te_smem_kernel_pairfree(
     te_local = (tid < WARPS) ? warp_buf[tid] : 0.0f;
     te_local = warp_reduce_sum(te_local);
 
-    if (tid == 0)
-        te_ptr[local_id] = te_local / (float)N;
+    if (tid == 0) {
+        // A plug-in TE is not negative: a value below 0 is float rounding and is stored as 0.
+        const float te_value = te_local / (float)N;
+        te_ptr[local_id] = te_value > 0.0f ? te_value : 0.0f;
+    }
 }
 
 
@@ -288,7 +299,7 @@ void _launch_smem(
         (int)smem
     );
     int n_pairs = (int)pairs.size(0);
-    te_smem_kernel<BinType><<<n_pairs, block_size, smem>>>(
+    te_smem_kernel<BinType><<<n_pairs, block_size, smem, at::cuda::getCurrentCUDAStream()>>>(
         bin_arrs.data_ptr<BinType>(),
         pairs.data_ptr<int64_t>(),
         te.data_ptr<float>(),
@@ -307,7 +318,7 @@ void _launch_smem_pairfree(
         cudaFuncAttributeMaxDynamicSharedMemorySize,
         (int)smem
     );
-    te_smem_kernel_pairfree<BinType><<<(int)n_pairs_local, block_size, smem>>>(
+    te_smem_kernel_pairfree<BinType><<<(int)n_pairs_local, block_size, smem, at::cuda::getCurrentCUDAStream()>>>(
         bin_arrs.data_ptr<BinType>(),
         te.data_ptr<float>(),
         T, K, tau, L, B, B2, B3,
@@ -323,10 +334,12 @@ torch::Tensor te_smem_launch(
     int B, int B2, int B3,
     int block_size
 ) {
+    const c10::cuda::CUDAGuard device_guard(bin_arrs.device());   // the device of the data
     int64_t n_pairs64 = pairs.size(0);
     TORCH_CHECK(n_pairs64 <= (int64_t)INT_MAX,
         "n_pairs (", n_pairs64, ") exceeds INT_MAX grid limit; split into smaller batches");
     auto te = torch::empty({n_pairs64}, pairs.options().dtype(torch::kFloat32));
+    if (n_pairs64 == 0) return te;              // no pair: no launch (a grid of zero blocks is invalid)
 
     int L     = T - tau;
     int warps = block_size / 32;
@@ -336,12 +349,16 @@ torch::Tensor te_smem_launch(
                 + (size_t)warps * 4;
 
     auto dtype = bin_arrs.scalar_type();
+    const torch::Tensor no_bins;
     if (dtype == torch::kInt8) {
-        _launch_smem<int8_t>(bin_arrs, pairs, te, T, K, tau, L, B, B2, B3, block_size, smem);
+        if (!te_classes::run_classes<int8_t>(bin_arrs, no_bins, T, K, tau, block_size, true, B, smem, te, 0, 0, pairs))
+            _launch_smem<int8_t>(bin_arrs, pairs, te, T, K, tau, L, B, B2, B3, block_size, smem);
     } else if (dtype == torch::kInt16) {
-        _launch_smem<int16_t>(bin_arrs, pairs, te, T, K, tau, L, B, B2, B3, block_size, smem);
+        if (!te_classes::run_classes<int16_t>(bin_arrs, no_bins, T, K, tau, block_size, true, B, smem, te, 0, 0, pairs))
+            _launch_smem<int16_t>(bin_arrs, pairs, te, T, K, tau, L, B, B2, B3, block_size, smem);
     } else {
-        _launch_smem<int32_t>(bin_arrs, pairs, te, T, K, tau, L, B, B2, B3, block_size, smem);
+        if (!te_classes::run_classes<int32_t>(bin_arrs, no_bins, T, K, tau, block_size, true, B, smem, te, 0, 0, pairs))
+            _launch_smem<int32_t>(bin_arrs, pairs, te, T, K, tau, L, B, B2, B3, block_size, smem);
     }
     return te;
 }
@@ -356,6 +373,7 @@ torch::Tensor te_smem_launch_pairfree(
     int64_t pair_offset,
     int64_t n_pairs_local
 ) {
+    const c10::cuda::CUDAGuard device_guard(bin_arrs.device());   // the device of the data
     TORCH_CHECK(n_pairs_local <= (int64_t)INT_MAX,
         "n_pairs_local (", n_pairs_local, ") exceeds INT_MAX grid limit; "
         "use multi-GPU or call with smaller chunks");
@@ -370,21 +388,42 @@ torch::Tensor te_smem_launch_pairfree(
                 + (size_t)warps * 4;
 
     auto dtype = bin_arrs.scalar_type();
+    const torch::Tensor no_bins;
+    const torch::Tensor no_pairs;
+    const int64_t pair_end = pair_offset + n_pairs_local;
     if (dtype == torch::kInt8) {
-        _launch_smem_pairfree<int8_t>(bin_arrs, te, T, K, tau, L, B, B2, B3, block_size, n_vars, pair_offset, n_pairs_local, smem);
+        if (!te_classes::run_classes<int8_t>(bin_arrs, no_bins, T, K, tau, block_size, true, B, smem, te,
+                                             pair_offset, pair_end, no_pairs))
+            _launch_smem_pairfree<int8_t>(bin_arrs, te, T, K, tau, L, B, B2, B3, block_size, n_vars, pair_offset, n_pairs_local, smem);
     } else if (dtype == torch::kInt16) {
-        _launch_smem_pairfree<int16_t>(bin_arrs, te, T, K, tau, L, B, B2, B3, block_size, n_vars, pair_offset, n_pairs_local, smem);
+        if (!te_classes::run_classes<int16_t>(bin_arrs, no_bins, T, K, tau, block_size, true, B, smem, te,
+                                              pair_offset, pair_end, no_pairs))
+            _launch_smem_pairfree<int16_t>(bin_arrs, te, T, K, tau, L, B, B2, B3, block_size, n_vars, pair_offset, n_pairs_local, smem);
     } else {
-        _launch_smem_pairfree<int32_t>(bin_arrs, te, T, K, tau, L, B, B2, B3, block_size, n_vars, pair_offset, n_pairs_local, smem);
+        if (!te_classes::run_classes<int32_t>(bin_arrs, no_bins, T, K, tau, block_size, true, B, smem, te,
+                                              pair_offset, pair_end, no_pairs))
+            _launch_smem_pairfree<int32_t>(bin_arrs, te, T, K, tau, L, B, B2, B3, block_size, n_vars, pair_offset, n_pairs_local, smem);
     }
     return te;
 }
 
+TENEX_KERNEL_CODE_MODULE(te_smem_kernel<uint8_t>);   // (the module of this file, for the preload of its code, kernel_code.h)
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+    // (the developer and test switches of this module: _set_hook, fail_thread_start_at, thread_start_count;
+    // test_hooks.h)
+    TENEX_EXPORT_HOOKS(m);
+    // (the preload of the code of the kernels of this extension, kernel_code_bindings.h)
+    tenex_code::define_code_bindings(m, true, false);
+    // one TENEX call at a time on each GPU: the lease table of the process (tenex._ext.device_leases)
+    tenex_device_calls::attach();
+
     m.def("te_smem_launch", &te_smem_launch,
           "Full-SMEM Transfer Entropy kernel (direct bin_arrs access, cnt3 fully in SMEM)");
     m.def("te_smem_launch_pairfree", &te_smem_launch_pairfree,
           "Full-SMEM TE kernel — pair-free mode (no explicit pairs tensor)");
     m.def("get_smem_optin", &get_smem_optin,
           "Max configurable dynamic shared memory per block (opt-in) for current device");
+    // every function holds the GPUs of its CUDA tensors (and of its device index argument) for its call
+    tenex_device_calls::wrap_module(m, {});
 }

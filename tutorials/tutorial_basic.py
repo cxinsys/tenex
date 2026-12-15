@@ -1,73 +1,56 @@
-"""
-TENEX basic usage tutorial.
-
-Computes the pairwise transfer entropy (TE) matrix for an scRNA-seq dataset and
-prints the strongest directed gene-gene relationships.
-
-Usage:
-    python tutorial_basic.py [dataset_dir]
-
-With no argument it runs on the mESC dataset bundled with the repository
-(data/mesc). Pass a directory that contains expression.csv, pseudotime.txt, and
-branch.txt to use your own dataset.
-"""
-
-import os
-import sys
+"""Basic TENEX tutorial: scRNA-seq loading, composable pipelines, and GRN inference."""
 
 import numpy as np
-
 import tenex as tnx
 
-# ── Load the data ────────────────────────────────────────────────────────────
-# `load_scrna` filters cells by branch and orders them along pseudotime.
-# Default to the bundled mESC dataset so the tutorial runs out of the box.
-default_dir = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "mesc"
-)
-data_dir = sys.argv[1] if len(sys.argv) > 1 else default_dir
 
-scrna = tnx.load_scrna(
-    expression=f"{data_dir}/expression.csv",
-    pseudotime=f"{data_dir}/pseudotime.txt",
-    branch=f"{data_dir}/branch.txt",
-)
+def main():
+    # 1. Create synthetic aligned scRNA-seq data (or load via `tnx.io.load_scrna`)
+    rng = np.random.default_rng(42)
+    n_genes, n_cells = 32, 400
+    expression = rng.lognormal(mean=0.0, sigma=0.5, size=(n_genes, n_cells)).astype(np.float32)
+    expression[1, 1:] += 3.5 * expression[0, :-1]  # g0 -> g1
+    expression[2, 1:] += 3.5 * expression[1, :-1]  # g1 -> g2
+    gene_names = np.array([f"G{i}" for i in range(n_genes)])
+    tfs = gene_names[:8]
 
-print(f"genes: {scrna.data.shape[0]:,}")
-print(f"cells: {scrna.data.shape[1]:,}")
+    data = tnx.ExpressionData(values=expression, variable_names=gene_names, sources=tfs)
 
-# ── Compute the transfer entropy matrix ──────────────────────────────────────
-engine = tnx.TransferEntropyEngine(
-    data=scrna.data,
-    variable_names=scrna.gene_names,
-)
+    # 2. Eager mode: compute TE once (stays device-native on GPU when available)
+    te = tnx.HistogramTE(tau=1, binning="FSBW-L")
+    scores = te(data, device="auto")
+    print("ScoreMatrix:", scores)
 
-result = engine.compute(
-    accelerator="auto",   # "auto" | "gpu" | "cpu"
-    devices="auto",       # "auto" (all GPUs), an int, or a list of indices
-    tau=1,                # time lag
-)
+    # Reuse the same device-resident ScoreMatrix across multiple selectors & transforms
+    fdr_res = tnx.FDR(alpha=0.05, dpi_trim=True)(scores)
+    clr_res = tnx.FDR(alpha=0.05, dpi_trim=False)(tnx.CLR()(scores))
+    print(f"FDR edges: {len(fdr_res.grn)} (pre-trim: {len(fdr_res.pre_trim_grn)})")
+    print(f"CLR edges: {len(clr_res.grn)}")
 
-te = result.matrix        # (n_genes, n_genes), te[i, j] = TE(i -> j)
-print(f"\nTE matrix shape: {te.shape}")
-print(f"TE range: [{te.min():.6f}, {te.max():.6f}]")
+    # 3. Composable Pipeline (pipe-operator syntax)
+    pipe = (
+        tnx.HistogramTE(tau=1)
+        | tnx.NetworkDeconvolution(scale=0.99)
+        | tnx.CLR()
+        | tnx.FDR(alpha=0.05, dpi_trim=False)
+    )
+    print("Execution plan:", pipe.explain(device="auto"))
+    pipe_res = pipe(data, device="auto")
+    print("Top 5 edges:", pipe_res.grn.to_edge_list()[:5])
 
-# ── Top directed relationships ───────────────────────────────────────────────
-names = scrna.gene_names
-n = te.shape[0]
-order = np.argsort(te.ravel())[::-1]
+    # 4. Surrogate statistical test + post-selection edge deconvolution
+    surr_pipe = (
+        tnx.HistogramTE(tau=1)
+        | tnx.SurrogateTest(n_surrogates=50, alpha=0.05)
+        | tnx.NetworkDeconvolution(scale=0.99)
+    )
+    surr_res = surr_pipe(data, device="auto")
+    print(f"Surrogate significant edges: {len(surr_res.grn)}")
 
-print("\nTop 10 transfer entropies (source -> target):")
-shown = 0
-for fi in order:
-    i, j = divmod(int(fi), n)
-    if i != j:
-        print(f"  {names[i]} -> {names[j]}  TE={te[i, j]:.6f}")
-        shown += 1
-        if shown == 10:
-            break
+    # 5. Functional one-liner
+    quick = tnx.infer_network(data, estimator="gaussian", selector="fdr", device="auto")
+    print(f"Gaussian TE edges: {len(quick.grn)}")
 
-# ── Optional: infer a gene regulatory network ────────────────────────────────
-# nw = tnx.NetWeaver(result, fdr=0.01, is_trimming=True)
-# grn, trimmed = nw.infer(method="fdr")
-# print(f"\nGRN edges: {len(grn)}  (after DPI trimming: {len(trimmed)})")
+
+if __name__ == "__main__":
+    main()

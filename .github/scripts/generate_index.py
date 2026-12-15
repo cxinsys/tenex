@@ -5,7 +5,7 @@ Each CUDA line (cpu, cu126, cu128, cu132, ...) gets its own sub-index, so that
     pip install tnx --extra-index-url https://cxinsys.github.io/tenex/whl/cu132/
 
 resolves to exactly the wheels built for that line. A single flat index does not
-work here: the CUDA wheels carry local version labels (0.1.0+pt213cu132), and pip
+work here: the CUDA wheels carry local version labels (0.2.0+pt215cu132), and pip
 would pick the highest-sorting label for the platform regardless of which torch is
 installed, which can mismatch the installed torch and crash on import.
 
@@ -27,8 +27,8 @@ PACKAGE = "tnx"
 def cuda_line(filename):
     """Return the CUDA line for a wheel name.
 
-    'tnx-0.1.0+pt213cu132-cp312-...' -> 'cu132'
-    'tnx-0.1.0-py3-none-any.whl'     -> 'cpu'
+    'tnx-0.2.0+pt215cu132-cp312-...' -> 'cu132'
+    'tnx-0.2.0-cp312-cp312-linux_x86_64.whl' -> 'cpu'
     """
     m = re.search(r"\+[0-9a-z]*?(cu\d+)", filename)
     return m.group(1) if m else "cpu"

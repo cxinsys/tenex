@@ -4,16 +4,16 @@ message: >-
   is in preparation, and its citation will be added upon publication.
 title: "TENEX: TENET eXtremely optimized"
 abstract: >-
-  TENEX is a GPU-accelerated framework for computing pairwise transfer entropy
-  and inferring gene regulatory networks from single-cell RNA-seq data.
+  TENEX is a GPU-accelerated framework for computing pairwise and multivariate
+  transfer entropy, pseudotime trajectories, and gene regulatory networks from
+  single-cell RNA-seq and time-series data.
 type: software
 authors:
   - family-names: "Lee"
     given-names: "Daewon"
     email: "dwlee@cau.ac.kr"
-version: "0.1.0"
-date-released: "2026-07-13"
-license: "LicenseRef-TENEX-NonCommercial"
+version: "0.2.0"
+license-url: "https://github.com/cxinsys/tenex/blob/main/LICENSE"
 repository-code: "https://github.com/cxinsys/tenex"
 url: "https://github.com/cxinsys/tenex"
 keywords:

@@ -45,169 +45,19 @@ Tutorial (n=3281, T=459): ~600× (from ~1.2s → ~2ms)
 import numpy as np
 import torch
 
-try:
-    import triton
-    import triton.language as tl
-    _TRITON_AVAILABLE = True
-except ImportError:
-    _TRITON_AVAILABLE = False
-
-__all__ = [
-    'compute_te_gemm_b2',
-    'compute_te_gemm_b2_multi_gpu',
-]
+from tenex import _hooks
+from tenex._memory_plan import release_cache
+from tenex._memory_plan import require_torch_blas_image
+from tenex._memory_plan import retries_out_of_memory
+from tenex._device_calls import hold_for_call
+from tenex._device_calls import scoped
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Triton fused kernel: C, D, E → TE  (eliminates (8, n, n) intermediate tensors)
+# TE of the counts: a compiled CUDA kernel of the package (te_gmem)
 # ─────────────────────────────────────────────────────────────────────────────
 
-if _TRITON_AVAILABLE:
-    @triton.autotune(
-        configs=[
-            triton.Config({'BLOCK_N': 32, 'BLOCK_M': 64}),
-            triton.Config({'BLOCK_N': 64, 'BLOCK_M': 64}),
-            triton.Config({'BLOCK_N': 64, 'BLOCK_M': 128}),
-            triton.Config({'BLOCK_N': 128, 'BLOCK_M': 64}),
-            triton.Config({'BLOCK_N': 128, 'BLOCK_M': 128}),
-        ],
-        key=['n', 'm'],
-    )
-    @triton.jit
-    def _te_b2_triton(
-        C_ptr, D_ptr, E_ptr,
-        nf_ptr, np_ptr, nfp_ptr, npj_ptr,
-        out_ptr,
-        N_val: tl.constexpr,
-        n, m,
-        BLOCK_N: tl.constexpr,
-        BLOCK_M: tl.constexpr,
-    ):
-        """
-        Fused Triton kernel: (C, D, E) + per-var marginals → TE(j→i).
-        Each program handles a (BLOCK_N, BLOCK_M) tile of the output.
-        Memory traffic: read ~3×tile + small marginals, write 1×tile.
-        """
-        pid_n = tl.program_id(0)
-        pid_m = tl.program_id(1)
-
-        i0 = pid_n * BLOCK_N
-        j0 = pid_m * BLOCK_M
-        rows = i0 + tl.arange(0, BLOCK_N)[:, None]   # (BN, 1)
-        cols = j0 + tl.arange(0, BLOCK_M)[None, :]   # (1, BM)
-        mask = (rows < n) & (cols < m)
-
-        N = tl.cast(N_val, tl.float32)
-
-        # Load 3 GEMM outputs: (BN, BM) tiles
-        C = tl.load(C_ptr + rows * m + cols, mask=mask, other=0.0).to(tl.float32)
-        D = tl.load(D_ptr + rows * m + cols, mask=mask, other=0.0).to(tl.float32)
-        E = tl.load(E_ptr + rows * m + cols, mask=mask, other=0.0).to(tl.float32)
-
-        # Load per-var i marginals: shape (BN, 1)
-        row_mask = rows < n   # (BN, 1)
-        nf  = tl.load(nf_ptr  + rows, mask=row_mask, other=0.0).to(tl.float32)
-        np_ = tl.load(np_ptr  + rows, mask=row_mask, other=0.0).to(tl.float32)
-        nfp = tl.load(nfp_ptr + rows, mask=row_mask, other=0.0).to(tl.float32)
-
-        # Load per-var j marginals: shape (1, BM)
-        col_mask = cols < m   # (1, BM)
-        np_j = tl.load(npj_ptr + cols, mask=col_mask, other=0.0).to(tl.float32)
-
-        # 8 joint counts (clamp to ≥ 0 for numerical safety)
-        cnt_111 = tl.maximum(C, 0.0)
-        cnt_011 = tl.maximum(D - C, 0.0)
-        cnt_101 = tl.maximum(E - C, 0.0)
-        cnt_001 = tl.maximum(np_j - D - E + C, 0.0)
-        cnt_110 = tl.maximum(nfp - C, 0.0)
-        cnt_010 = tl.maximum(np_ - D - nfp + C, 0.0)
-        cnt_100 = tl.maximum(nf - E - nfp + C, 0.0)
-        cnt_000 = tl.maximum(N - nf - np_ - np_j + nfp + D + E - C, 0.0)
-
-        # Per-variable i marginals
-        c1_1  = np_
-        c1_0  = N - np_
-        c2a11 = nfp
-        c2a01 = np_ - nfp
-        c2a10 = nf - nfp
-        c2a00 = N - nf - np_ + nfp
-
-        # Per-pair (i,j) marginals
-        c2b11 = D
-        c2b01 = np_j - D
-        c2b10 = np_ - D
-        c2b00 = N - np_ - np_j + D
-
-        # TE = Σ (cnt/N) * log2(cnt * c1 / (c2a * c2b))
-        # Each term inlined (Triton does not support nested def).
-        # When cnt=0 → term=0; denom clamped ≥ 1 for safety.
-
-        # [1,1,1]
-        d = tl.maximum(c2a11 * c2b11, 1.0)
-        n_ = cnt_111 * c1_1
-        te = cnt_111 * tl.where(cnt_111 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        # [0,1,1]
-        d = tl.maximum(c2a01 * c2b11, 1.0)
-        n_ = cnt_011 * c1_1
-        te += cnt_011 * tl.where(cnt_011 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        # [1,0,1]
-        d = tl.maximum(c2a10 * c2b01, 1.0)
-        n_ = cnt_101 * c1_0
-        te += cnt_101 * tl.where(cnt_101 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        # [0,0,1]
-        d = tl.maximum(c2a00 * c2b01, 1.0)
-        n_ = cnt_001 * c1_0
-        te += cnt_001 * tl.where(cnt_001 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        # [1,1,0]
-        d = tl.maximum(c2a11 * c2b10, 1.0)
-        n_ = cnt_110 * c1_1
-        te += cnt_110 * tl.where(cnt_110 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        # [0,1,0]
-        d = tl.maximum(c2a01 * c2b10, 1.0)
-        n_ = cnt_010 * c1_1
-        te += cnt_010 * tl.where(cnt_010 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        # [1,0,0]
-        d = tl.maximum(c2a10 * c2b00, 1.0)
-        n_ = cnt_100 * c1_0
-        te += cnt_100 * tl.where(cnt_100 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        # [0,0,0]
-        d = tl.maximum(c2a00 * c2b00, 1.0)
-        n_ = cnt_000 * c1_0
-        te += cnt_000 * tl.where(cnt_000 > 0.0, tl.log2(tl.maximum(n_ / d, 1e-30)), 0.0)
-
-        te = te / N
-
-        tl.store(out_ptr + rows * m + cols, te, mask=mask)
-
-
-    def _te_triton_dispatch(C, D, E, n_f, n_p, n_fp, n_p_j, L, out):
-        """Launch the Triton fused TE kernel."""
-        n, m = C.shape
-        grid = lambda meta: (
-            triton.cdiv(n, meta['BLOCK_N']),
-            triton.cdiv(m, meta['BLOCK_M']),
-        )
-        _te_b2_triton[grid](
-            C, D, E,
-            n_f, n_p, n_fp, n_p_j,
-            out,
-            int(L),   # passed as tl.constexpr (Python int → Triton scalar)
-            n, m,
-        )
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Internal helpers
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _te_from_gemms(
+def _te_from_counts(
     C: torch.Tensor,      # (n, m): cnt3[1,1,1](i,j)
     D: torch.Tensor,      # (n, m): cnt2b[1,1](i,j)
     E: torch.Tensor,      # (n, m): count(fut_i=1, past_j=1)
@@ -218,111 +68,294 @@ def _te_from_gemms(
     L: int,               # number of time steps
 ) -> torch.Tensor:        # (n, m) float32
     """
-    Compute TE(j→i) for all (i, j) pairs from 3 GEMMs.
+    TE(j→i) for all (i, j) pairs of one block from the exact counts of the 3 GEMMs, on the device of C.
 
-    Vectorized over all 8 binary states simultaneously to minimize
-    CUDA kernel launch overhead (~15 launches vs ~80 in the loop version).
-
-    Shapes: n = n_target (rows), m = n_source (columns).
-    For the square case m=n; for chunked mode m < n.
+    The compiled kernel te_binary_counts_launch (tenex/csrc/gmem.cu) forms the 8 joint counts and the marginals
+    of each pair in integers and the TE with the arithmetic and the order of the histogram kernels of two bins,
+    so the values are those of backend='native' and of kernel='Full-SMEM' bit for bit. C, D and E are int32,
+    int64 or float32 exact counts; the marginals are integers.
     """
-    N = float(L)
-
-    # Broadcast per-var marginals to (n, 1) or (1, m)
-    nf  = n_f.unsqueeze(1)    # (n, 1)
-    np_ = n_p.unsqueeze(1)    # (n, 1)
-    nfp = n_fp.unsqueeze(1)   # (n, 1)
-    np_j = n_p_j.unsqueeze(0) # (1, m)
-
-    # ── 8 joint counts stacked as (8, n, m) ──────────────────────────────────
-    # State order: [1,1,1], [0,1,1], [1,0,1], [0,0,1], [1,1,0], [0,1,0], [1,0,0], [0,0,0]
-    # Index notation: cnt[xt1, xt, yt] where xt1=future_i, xt=past_i, yt=past_j
-    cnt = torch.stack([
-        C,                                          # [1,1,1]
-        D - C,                                      # [0,1,1]
-        E - C,                                      # [1,0,1]
-        np_j - D - E + C,                           # [0,0,1]
-        nfp - C,                                    # [1,1,0]
-        np_ - D - nfp + C,                          # [0,1,0]
-        nf - E - nfp + C,                           # [1,0,0]
-        N - nf - np_ - np_j + nfp + D + E - C,     # [0,0,0]
-    ], dim=0)                                       # (8, n, m)
-    cnt.clamp_(min=0.0)  # numerical safety for FP rounding
-
-    # ── c1_b factor per state: c1[xt] — shape (8, n, 1) ─────────────────────
-    # xt=1 for states [*,1,*]: indices 0,1,4,5; xt=0 for [*,0,*]: indices 2,3,6,7
-    c1_1 = np_           # (n, 1) — cnt1[xt=1]
-    c1_0 = N - np_       # (n, 1) — cnt1[xt=0]
-    c1 = torch.stack([c1_1, c1_1, c1_0, c1_0, c1_1, c1_1, c1_0, c1_0], dim=0)  # (8, n, 1)
-
-    # ── c2a[xt1, xt] factor per state — shape (8, n, 1) ─────────────────────
-    c2a_11 = nfp                    # count(fut=1, past=1)
-    c2a_01 = np_ - nfp              # count(fut=0, past=1)
-    c2a_10 = nf - nfp               # count(fut=1, past=0)
-    c2a_00 = N - nf - np_ + nfp    # count(fut=0, past=0)
-    c2a = torch.stack([c2a_11, c2a_01, c2a_10, c2a_00,
-                       c2a_11, c2a_01, c2a_10, c2a_00], dim=0)  # (8, n, 1)
-
-    # ── c2b[xt, yt] factor per state — shape (8, n, m) ───────────────────────
-    # yt=1 for states [*,1,1],[*,0,1]: indices 0,1,2,3; yt=0 for [*,*,0]: 4,5,6,7
-    c2b_11 = D                        # (n, m) — count(past_i=1, past_j=1)
-    c2b_01 = np_j - D                 # (n, m) — count(past_i=0, past_j=1)
-    c2b_10 = np_ - D                  # (n, m) — count(past_i=1, past_j=0)
-    c2b_00 = N - np_ - np_j + D      # (n, m) — count(past_i=0, past_j=0)
-    c2b = torch.stack([c2b_11, c2b_11, c2b_01, c2b_01,
-                       c2b_10, c2b_10, c2b_00, c2b_00], dim=0)  # (8, n, m)
-
-    # ── TE = Σ_{8 states} (cnt/N) · log2(cnt · c1 / (c2a · c2b)) ────────────
-    # When cnt=0 → term=0; when cnt>0 → denom>0 (mathematical guarantee).
-    # Clamp denom ≥ 1 for numerical safety (cnt=0 branch gives 0 anyway).
-    numer = cnt * c1                       # (8, n, m)
-    denom = (c2a * c2b).clamp_(min=1.0)   # (8, n, m)
-
-    zero = torch.zeros(1, dtype=cnt.dtype, device=cnt.device)
-    log_r = torch.where(cnt > 0, torch.log2(numer / denom), zero)  # (8, n, m)
-
-    te = (cnt * log_r).sum(dim=0) / N     # (n, m)
-    return te
+    from tenex.kernels.gmem import _load_module
+    as_int64 = lambda v: v.to(device=C.device, dtype=torch.int64).contiguous()
+    return _load_module().te_binary_counts_launch(
+        C, D, E, as_int64(n_f), as_int64(n_p), as_int64(n_fp), as_int64(n_p_j), int(L))
 
 
-def _te_from_gemms_triton(C, D, E, n_f, n_p, n_fp, n_p_j, L):
-    """
-    Triton-fused path: read (C, D, E) → compute TE → write result.
-    Eliminates all intermediate (n, n) tensors: memory traffic ~4× (n, n).
-    Falls back to _te_from_gemms if Triton unavailable.
-    """
-    if not _TRITON_AVAILABLE or C.device.type != 'cuda':
-        return _te_from_gemms(C, D, E, n_f, n_p, n_fp, n_p_j, L)
+# ─────────────────────────────────────────────────────────────────────────────
+# Exact int8 tensor-core counts
+# ─────────────────────────────────────────────────────────────────────────────
+# The three count matrices are inner products of 0/1 rows. On GPUs with int8
+# tensor cores (Turing and newer) they run as int8 GEMMs with int32 sums, exact
+# for any sample count below 2^31. The float32 GEMMs are exact for up to 2^24
+# samples and are summed in int64 over pieces of 2^24 samples above, so both give
+# the same counts and the same TE bits. Rows and the sample axis are zero-padded to
+# multiples of 32 (the shape rule of the int8 GEMMs on Turing); zero rows and
+# columns add nothing to the counts. The private hook gemm_b2_int8="0"
+# (tenex._hooks) selects the float32 GEMMs, for the tests of the equal counts.
 
-    n, m = C.shape
-    out = torch.empty(n, m, dtype=torch.float32, device=C.device)
-    _te_triton_dispatch(C, D, E, n_f, n_p, n_fp, n_p_j, L, out)
+_PAD = 32
+
+
+def _round_up(v: int, unit: int = _PAD) -> int:
+    return -(-v // unit) * unit
+
+
+def _int8_counts_available(device: torch.device) -> bool:
+    if _hooks.get('gemm_b2_int8', '1') == '0':
+        return False
+    return (device.type == 'cuda' and hasattr(torch, '_int_mm')
+            and torch.cuda.get_device_capability(device) >= (7, 5))
+
+
+def _padded_int8(rows: torch.Tensor, n_rows: int, n_cols: int) -> torch.Tensor:
+    """(n_rows, n_cols) int8 zeros with rows copied into the top left corner."""
+    out = torch.zeros((n_rows, n_cols), dtype=torch.int8, device=rows.device)
+    out[:rows.shape[0], :rows.shape[1]] = rows
     return out
+
+
+def _binary_rows_int8(bin_arrs, tau: int, device: torch.device, lo: int = 0, hi: int | None = None):
+    """future, past and future AND past of the rows lo:hi as zero-padded int8 (rows, L_pad) on the device, the
+    int64 marginals of those rows (exact integer sums), the row count and L."""
+    if isinstance(bin_arrs, np.ndarray):
+        src = bin_arrs[lo:hi] if hi is not None or lo else bin_arrs
+        arr = torch.as_tensor(np.ascontiguousarray(src), device=device)
+    else:
+        arr = bin_arrs[lo:hi].to(device=device)
+    if arr.dim() == 3:
+        if arr.shape[2] != 1:
+            raise ValueError(f"GEMM-B2 kernel only supports K=1, got K={arr.shape[2]}")
+        arr = arr[:, :, 0]
+    arr = arr.to(torch.int8)
+    n, T = arr.shape
+    L = T - tau
+    n_pad, L_pad = _round_up(max(n, _PAD)), _round_up(L)
+    future = _padded_int8(arr[:, tau:], n_pad, L_pad)
+    past = _padded_int8(arr[:, :-tau], n_pad, L_pad)
+    del arr
+    fp = future & past
+    ones = torch.ones((_PAD, L_pad), dtype=torch.int8, device=future.device)
+    n_f, n_p, n_fp = (_count_gemm(rows, ones)[:n, 0].to(torch.int64) for rows in (future, past, fp))
+    del ones
+    return future, past, fp, n_f, n_p, n_fp, n, L
+
+
+def _count_gemm(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    """Exact int32 counts a @ b.T of zero-padded int8 rows (row counts and widths multiples of 32)."""
+    return torch._int_mm(a, b.t())
+
+
+# The marginal counts of the rows (the ones of each row) are the products with rows of ones: exact integers, without
+# the int64 copy of all rows that a sum to int64 makes.
+
+
+# float32 holds every integer up to 2^24, so a float32 GEMM of 0/1 rows over at most 2^24 samples is exact
+_FLOAT32_EXACT_SAMPLES = 1 << 24
+
+
+def _count_mm(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+    """Exact counts a @ b.T of 0/1 float32 rows: one float32 GEMM up to 2^24 samples (float32), int64 sums of
+    float32 GEMMs over pieces of 2^24 samples above."""
+    if a.shape[1] <= _FLOAT32_EXACT_SAMPLES:
+        return torch.mm(a, b.t())
+    counts = None
+    for s in range(0, a.shape[1], _FLOAT32_EXACT_SAMPLES):
+        part = torch.mm(a[:, s:s + _FLOAT32_EXACT_SAMPLES], b[:, s:s + _FLOAT32_EXACT_SAMPLES].t()).to(torch.int64)
+        counts = part if counts is None else counts.add_(part)
+    return counts
+
+
+def _item_bytes(bin_arrs) -> int:
+    """Bytes of one bin of a NumPy array or a tensor."""
+    return int(bin_arrs.itemsize if isinstance(bin_arrs, np.ndarray) else bin_arrs.element_size())
+
+
+def _is_int8(bin_arrs) -> bool:
+    return bin_arrs.dtype == (np.int8 if isinstance(bin_arrs, np.ndarray) else torch.int8)
+
+
+def _chunk_sizes(n: int, rows: int, columns: int, L: int, int8: bool) -> tuple:
+    """The device tensors of a chunk of ``columns`` source columns against ``rows`` count rows (n_pad on the int8
+    path, n otherwise): the three count blocks (int32 of the int8 GEMMs, float32, or above 2^24 samples int64 sums
+    with the int64 part of one piece) and the float32 TE block of the n target rows."""
+    if int8:
+        return (4 * rows * columns,) * 3 + (4 * n * columns,)
+    if L > _FLOAT32_EXACT_SAMPLES:
+        return (8 * rows * columns,) * 4 + (4 * n * columns,)
+    return (4 * rows * columns,) * 3 + (4 * n * columns,)
+
+
+def unsplit_bytes(bin_arrs, tau: int, device: torch.device, resident: bool = False) -> int:
+    """Device bytes, beyond the bins themselves and in the segments of the PyTorch allocator (reserved_bytes), of the
+    single-GPU computation that holds the future, past and future AND past rows of every gene at once: the copy of
+    the bins to the device (none when they are resident there) and their int8 conversion, those rows (zero-padded
+    int8 for the int8 GEMMs with the rows of ones of the marginals, else the float32 copy of the bins, future * past
+    and the row of ones), and the counts of the smallest chunk of source columns (_chunk_sizes)."""
+    from tenex._memory_plan import device_reserved_bytes
+    n, T = int(bin_arrs.shape[0]), int(bin_arrs.shape[1])
+    L = T - tau
+    copy = 0 if resident else n * T * _item_bytes(bin_arrs)
+    if _int8_counts_available(device):
+        n_pad, L_pad = _round_up(max(n, _PAD)), _round_up(L)
+        return device_reserved_bytes(device, copy, 0 if _is_int8(bin_arrs) else n * T, *(n_pad * L_pad,) * 3,
+                                     _PAD * L_pad, *_chunk_sizes(n, n_pad, _PAD, L, True))
+    return device_reserved_bytes(device, copy, n * T * 4, n * L * 4, L * 4, *_chunk_sizes(n, n, 64, L, False))
+
+
+def _slab(bin_arrs, r0: int, r1: int, c0: int, c1: int, device: torch.device, dtype: torch.dtype):
+    """Rows r0:r1 and samples c0:c1 of the (n, T) or (n, T, 1) bins on the device in ``dtype``."""
+    if isinstance(bin_arrs, np.ndarray):
+        part = torch.as_tensor(np.ascontiguousarray(bin_arrs[r0:r1, c0:c1]), device=device)
+    else:
+        part = bin_arrs[r0:r1, c0:c1].to(device=device)
+    if part.dim() == 3:
+        if part.shape[2] != 1:
+            raise ValueError(f"GEMM-B2 kernel only supports K=1, got K={part.shape[2]}")
+        part = part[:, :, 0]
+    return part.to(dtype)
+
+
+def _gemm_b2_slabs(bin_arrs, tau: int, device: torch.device, out: np.ndarray, lo: int = 0, hi: int | None = None):
+    """TE rows lo:hi of ``out`` ((n, n) float32 on the host, out[i, j] = TE(j -> i)) from slabs of the samples and
+    chunks of the source columns whose rows and counts fit the device memory available (the rows of all genes need
+    not fit). The counts are exact integer sums over the slabs (int32 sums of int8 GEMMs below 2^31 samples, or int64
+    sums of float32 GEMMs of at most 2^24 samples, each exact), so every value is that of the unsplit computation.
+    A slab and a chunk of the pad unit (32 with int8 GEMMs, else 1) that do not fit raise ValueError before any
+    work."""
+    from tenex.kernels import available_device_bytes
+    int8_counts = _int8_counts_available(device)
+    n, T = int(bin_arrs.shape[0]), int(bin_arrs.shape[1])
+    hi = n if hi is None else hi
+    n_t = hi - lo
+    L = T - tau
+    if n_t <= 0:
+        return
+    unit = _PAD if int8_counts else 1
+    value_bytes = 1 if int8_counts else 4
+    count_bytes = 4 if int8_counts else 8
+    product_bytes = 4 if int8_counts else 12      # the int32 product, or the float32 product and its int64 copy
+    in_bytes = _item_bytes(bin_arrs)
+    dtype = torch.int8 if int8_counts else torch.float32
+    largest_samples = L if int8_counts else min(L, _FLOAT32_EXACT_SAMPLES)    # float32 sums are exact to 2^24
+
+    def pad(value):
+        return _round_up(max(value, unit), unit) if int8_counts else value
+
+    t_pad = pad(n_t)
+
+    from tenex.kernels import reserved_bytes
+
+    def need(columns, samples):
+        # the blocks held at one time, in the segments of the PyTorch allocator: the three count blocks and the
+        # marginals of a chunk, the future, past and future AND past rows of a slab with the copy and conversion
+        # of its bins, the past rows of the sources and a product
+        c_pad, s_pad = pad(columns), pad(samples)
+        counts = (t_pad * c_pad * count_bytes,) * 3 + (8 * n_t,) * 3 + (8 * columns,)
+        rows = (t_pad * s_pad * value_bytes,) * 3 + ((samples + tau) * n_t * in_bytes, (samples + tau) * n_t * 4)
+        sources = (c_pad * s_pad * value_bytes, samples * columns * in_bytes, samples * columns * 4)
+        ones = (_PAD if int8_counts else 1) * s_pad * value_bytes
+        return reserved_bytes(*counts, *rows, *sources, ones, t_pad * c_pad * product_bytes, n_t * columns * 4,
+                              device=device)
+
+    release_cache(device)
+    room = available_device_bytes(device)
+    plan = None
+    columns = n
+    while True:
+        low, high = 0, largest_samples        # the most samples of a slab that fit with these columns
+        while low < high:
+            middle = (low + high + 1) // 2
+            if need(columns, middle) <= room:
+                low = middle
+            else:
+                high = middle - 1
+        samples = low if low >= largest_samples else low // unit * unit
+        if samples >= 1:
+            launches = -(-n // columns) * -(-L // samples)
+            if plan is None or launches < plan[0]:
+                plan = (launches, columns, samples)
+        if columns <= unit:
+            break
+        columns = max(unit, (columns // 2) // unit * unit)
+    if plan is None:
+        from tenex._memory_plan import refusal
+        raise refusal("GEMM-B2", need(unit, unit), room, device,
+                      detail=f" for one slab of {unit} samples and {unit} source genes")
+    _, columns, samples = plan
+
+    def gemm(a, b):
+        return _count_gemm(a, b) if int8_counts else torch.mm(a, b.t()).to(torch.int64)
+
+    for j0 in range(0, n, columns):
+        j1 = min(j0 + columns, n)
+        m = j1 - j0
+        m_pad = pad(m)
+        counts_type = torch.int32 if int8_counts else torch.int64
+        C = torch.zeros((t_pad, m_pad), dtype=counts_type, device=device)
+        D = torch.zeros_like(C)
+        E = torch.zeros_like(C)
+        n_f = torch.zeros(n_t, dtype=torch.int64, device=device)
+        n_p = torch.zeros_like(n_f)
+        n_fp = torch.zeros_like(n_f)
+        n_p_j = torch.zeros(m, dtype=torch.int64, device=device)
+        for s0 in range(0, L, samples):
+            s1 = min(s0 + samples, L)
+            width = pad(s1 - s0)
+            rows = _slab(bin_arrs, lo, hi, s0, s1 + tau, device, dtype)
+            if int8_counts:
+                future = _padded_int8(rows[:, tau:], t_pad, width)
+                past = _padded_int8(rows[:, :s1 - s0], t_pad, width)
+                fp = future & past
+            else:
+                future, past = rows[:, tau:], rows[:, :s1 - s0]
+                fp = future * past
+            del rows
+            source = _slab(bin_arrs, j0, j1, s0, s1, device, dtype)
+            past_j = _padded_int8(source, m_pad, width) if int8_counts else source
+            del source
+            C.add_(gemm(fp, past_j))
+            D.add_(gemm(past, past_j))
+            E.add_(gemm(future, past_j))
+            # the ones of each row: products with rows of ones (exact; no int64 copy of the rows)
+            ones = (torch.ones((_PAD, width), dtype=torch.int8, device=device) if int8_counts
+                    else torch.ones((1, width), dtype=torch.float32, device=device))
+            for total, rows_of, count in ((n_f, future, n_t), (n_p, past, n_t), (n_fp, fp, n_t), (n_p_j, past_j, m)):
+                total.add_(gemm(rows_of, ones)[:count, 0].to(torch.int64))
+            del future, past, fp, past_j, ones
+        te = _te_from_counts(C[:n_t, :m], D[:n_t, :m], E[:n_t, :m], n_f, n_p, n_fp, n_p_j, L)
+        del C, D, E
+        out[lo:hi, j0:j1] = te.cpu().numpy()
+        del te
+    index = np.arange(lo, hi)
+    out[index, index] = 0.0
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Public API
 # ─────────────────────────────────────────────────────────────────────────────
 
+@retries_out_of_memory
 def compute_te_gemm_b2(
     bin_arrs: np.ndarray | torch.Tensor,
     tau: int = 1,
     device: torch.device | None = None,
     chunk_size: int | None = None,
-    use_triton: bool = True,
 ) -> np.ndarray:
     """
-    Compute TE for all n*(n-1) pairs via 3 GEMMs (binary data only).
+    Compute TE for all n*(n-1) pairs via 3 GEMMs (binary data only) on a CUDA device.
+
+    The counts come from the GEMMs (int8 tensor cores, or float32 GEMMs summed exactly), and the TE of each pair
+    from a compiled CUDA kernel of the package with the arithmetic of the histogram kernels: the values are those
+    of backend='native' bit for bit. No run-time compiler is needed.
 
     Parameters
     ----------
     bin_arrs   : (n, T) or (n, T, 1) array of ints ∈ {0, 1}
     tau         : temporal lag (default 1)
-    device     : torch.device; default cuda:0 if available, else cpu
+    device     : CUDA torch.device; default cuda:0. A CPU device raises
+                 ValueError (on the CPU compute() selects CPU-Kernel).
     chunk_size : process j-axis in chunks (memory saving for large n).
                  Defaults to full-matrix computation.
-    use_triton : if True (default), use Triton fused kernel for the TE
-                 computation step (eliminates intermediate tensors, faster).
 
     Returns
     -------
@@ -331,6 +364,25 @@ def compute_te_gemm_b2(
     """
     if device is None:
         device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
+    device = torch.device(device)
+    if device.type != 'cuda':
+        raise ValueError(f"GEMM-B2 runs on a CUDA device, got device={device}; on the CPU compute() selects "
+                         f"CPU-Kernel")
+    # (the cuBLAS handle of PyTorch with its workspace and, under eager loading, the image of cuBLAS, made before the
+    # plans of the counts: refused typed when the device cannot hold them, tenex._memory_plan)
+    require_torch_blas_image(device, 'GEMM-B2', ('int8', 'float32'))     # (torch._int_mm or float32 counts)
+    if chunk_size is None:
+        from tenex.kernels import available_device_bytes
+        resident = isinstance(bin_arrs, torch.Tensor) and bin_arrs.device == device
+        release_cache(device)
+        if unsplit_bytes(bin_arrs, tau, device, resident) > available_device_bytes(device):
+            # The rows of all genes do not fit the device: slabs of samples and chunks of columns (the same counts)
+            n = int(bin_arrs.shape[0])
+            out = np.empty((n, n), dtype=np.float32)
+            _gemm_b2_slabs(bin_arrs, tau, device, out)
+            return out
+    if _int8_counts_available(device):
+        return _compute_te_gemm_b2_int8(bin_arrs, tau, device, chunk_size)
 
     # Coerce to (n, T) float32 tensor on device
     if isinstance(bin_arrs, np.ndarray):
@@ -352,71 +404,58 @@ def compute_te_gemm_b2(
     past   = arr[:, :-tau]   # (n, L)
     fp     = future * past  # (n, L)
 
-    # Per-variable marginals (stay on device)
-    n_f  = future.sum(1)    # (n,)
-    n_p  = past.sum(1)      # (n,)
-    n_fp = fp.sum(1)        # (n,)
-
-    # Select TE computation function (Triton or PyTorch)
-    _te_fn = _te_from_gemms_triton if use_triton else _te_from_gemms
+    # Per-variable marginals (stay on device), exact int64 counts of the 0/1 rows: products with a row of ones
+    # (exact, see _count_mm), without the copies of all rows that count_nonzero makes
+    ones = torch.ones((1, L), dtype=torch.float32, device=arr.device)
+    n_f, n_p, n_fp = (_count_mm(rows, ones)[:, 0].to(torch.int64) for rows in (future, past, fp))
+    del ones
 
     # Auto chunk_size: estimate peak memory for full n*n computation.
-    # Full path needs: 3 GEMMs (n,n) + TE intermediates (~6 n*n matrices in Triton,
-    # ~12 n*n in PyTorch path). Use Triton estimate as lower bound.
-    # If that exceeds available VRAM, auto-chunk.
+    # Full path needs: 3 GEMMs (n,n) + the TE output. If that exceeds available VRAM, auto-chunk.
     if chunk_size is None and device.type == 'cuda':
-        torch.cuda.empty_cache()
-        free_mem, _ = torch.cuda.mem_get_info(device)
-        # 3 GEMM outputs + TE output + result = 5 * (n*n*4)
-        # Triton fused path: reads 3, writes 1 = 4 * (n*n*4)
-        # PyTorch path: up to 12 * (n*n*4) intermediates
-        # Conservative estimate: 6 * (n*n*4) for Triton, 14 for PyTorch
-        n_matrices = 6 if use_triton else 14
-        full_peak = n_matrices * n * n * 4
-        # Reserve 128 MB for overhead
-        available = max(0, free_mem - 128 * 1024 * 1024)
-        if full_peak > available:
-            # Chunked: peak = 3 * (n*chunk*4) + output (n*n*4)
-            # Solve: 3*n*cs*4 * factor <= available - n*n*4
-            factor = 6 if use_triton else 14
-            output_bytes = n * n * 4
-            chunk_budget = max(0, available - output_bytes)
-            chunk_size = max(64, int(chunk_budget // (factor * n * 4)))
+        release_cache(device, None)  # (the cuBLAS handle of a first product is made outside the allocator)
+        # The GEMM workspace of this device and stream is allocated by a first small product (it stays cached), so
+        # the memory available afterwards is what the count matrices can take.
+        if n > 0:
+            _count_mm(past[:1], past[:1])
+        from tenex._memory_plan import fits
+        from tenex._memory_plan import fitting_items
+        from tenex.kernels import available_device_bytes
+        free_mem = available_device_bytes(device)
+        # the three count matrices and the TE of every pair at once, else chunks of source columns (the output is
+        # kept in host memory), counted in the segments of the PyTorch allocator
+        if not fits(free_mem, *_chunk_sizes(n, n, n, L, False), device=device):
+            chunk_size = max(64, fitting_items(n, lambda columns: _chunk_sizes(n, n, columns, L, False), free_mem, device=device))
             chunk_size = min(chunk_size, n)
 
     if chunk_size is None or chunk_size >= n:
         # ── Full matrix computation (3 GEMMs, O(n²) peak memory) ─────────────
-        C = torch.mm(fp, past.t())      # (n, n)
-        D = torch.mm(past, past.t())    # (n, n)
-        E = torch.mm(future, past.t())  # (n, n)
+        C = _count_mm(fp, past)        # (n, n)
+        D = _count_mm(past, past)      # (n, n)
+        E = _count_mm(future, past)    # (n, n)
 
-        te = _te_fn(C, D, E, n_f, n_p, n_fp, n_p, L)
+        te = _te_from_counts(C, D, E, n_f, n_p, n_fp, n_p, L)
         te.fill_diagonal_(0.0)
 
         # ── D2H with pinned memory (7-8× faster than pageable copy) ─────────────
-        if device.type == 'cuda':
-            pin_buf = torch.empty(n, n, dtype=torch.float32, pin_memory=True)
-            pin_buf.copy_(te)
-            return pin_buf.numpy()
-        return te.cpu().numpy()
+        pin_buf = torch.empty(n, n, dtype=torch.float32, pin_memory=True)
+        pin_buf.copy_(te)
+        return pin_buf.numpy()
 
     # ── Chunked computation: keep the full output on host pinned memory so
     # we don't undo the chunk-size memory savings with an (n, n) GPU buffer.
-    if device.type == 'cuda':
-        out_pinned = torch.empty(n, n, dtype=torch.float32, pin_memory=True)
-    else:
-        out_pinned = torch.empty(n, n, dtype=torch.float32)
+    out_pinned = torch.empty(n, n, dtype=torch.float32, pin_memory=True)
 
     for j0 in range(0, n, chunk_size):
         j1 = min(j0 + chunk_size, n)
         past_j   = past[j0:j1]     # (chunk, L)
         n_p_j    = n_p[j0:j1]      # (chunk,)
 
-        C_c = torch.mm(fp,     past_j.t())   # (n, chunk)
-        D_c = torch.mm(past,   past_j.t())   # (n, chunk)
-        E_c = torch.mm(future, past_j.t())   # (n, chunk)
+        C_c = _count_mm(fp,     past_j)   # (n, chunk)
+        D_c = _count_mm(past,   past_j)   # (n, chunk)
+        E_c = _count_mm(future, past_j)   # (n, chunk)
 
-        te_c = _te_fn(C_c, D_c, E_c, n_f, n_p, n_fp, n_p_j, L)
+        te_c = _te_from_counts(C_c, D_c, E_c, n_f, n_p, n_fp, n_p_j, L)
         out_pinned[:, j0:j1].copy_(te_c, non_blocking=False)
         del C_c, D_c, E_c, te_c
 
@@ -425,6 +464,56 @@ def compute_te_gemm_b2(
     return out_np
 
 
+def _compute_te_gemm_b2_int8(bin_arrs, tau, device, chunk_size):
+    """compute_te_gemm_b2 with exact int8 tensor-core counts (the results of the float32 GEMMs)."""
+    future, past, fp, n_f, n_p, n_fp, n, L = _binary_rows_int8(bin_arrs, tau, device)
+    n_pad = past.shape[0]
+
+    if chunk_size is None:
+        release_cache(device, None)  # (the cuBLAS handle of a first product is made outside the allocator)
+        # The GEMM workspace is allocated by a first small product (it stays cached), as in the float32 path.
+        if n > 0:
+            _count_gemm(past[:_PAD], past[:_PAD])
+        from tenex._memory_plan import fits
+        from tenex._memory_plan import fitting_items
+        from tenex.kernels import available_device_bytes
+        free_mem = available_device_bytes(device)
+        # the three int32 count matrices and the TE of every pair at once, else chunks of whole multiples of 32
+        # source columns (the output is kept in host memory), counted in the segments of the PyTorch allocator
+        if not fits(free_mem, *_chunk_sizes(n, n_pad, n_pad, L, True), device=device):
+            chunk_size = _PAD * fitting_items(n_pad // _PAD, lambda tiles: _chunk_sizes(n, n_pad, _PAD * tiles, L, True),
+                                              free_mem, device=device)
+    if chunk_size is not None:
+        chunk_size = max(_PAD, _round_up(min(chunk_size, n_pad)))
+
+    if chunk_size is None or chunk_size >= n_pad:
+        C = _count_gemm(fp, past)[:n, :n]
+        D = _count_gemm(past, past)[:n, :n]
+        E = _count_gemm(future, past)[:n, :n]
+        te = _te_from_counts(C, D, E, n_f, n_p, n_fp, n_p, L)
+        del C, D, E
+        te.fill_diagonal_(0.0)
+        pin_buf = torch.empty(n, n, dtype=torch.float32, pin_memory=True)
+        pin_buf.copy_(te)
+        return pin_buf.numpy()
+
+    out_pinned = torch.empty(n, n, dtype=torch.float32, pin_memory=True)
+    for j0 in range(0, n, chunk_size):
+        j1 = min(j0 + chunk_size, n)
+        past_j = past[j0:j0 + chunk_size]          # a whole multiple of 32 rows (n_pad is one)
+        C_c = _count_gemm(fp, past_j)[:n, :j1 - j0]
+        D_c = _count_gemm(past, past_j)[:n, :j1 - j0]
+        E_c = _count_gemm(future, past_j)[:n, :j1 - j0]
+        te_c = _te_from_counts(C_c, D_c, E_c, n_f, n_p, n_fp, n_p[j0:j1], L)
+        out_pinned[:, j0:j1].copy_(te_c, non_blocking=False)
+        del C_c, D_c, E_c, te_c
+    out_np = out_pinned.numpy()
+    np.fill_diagonal(out_np, 0.0)
+    return out_np
+
+
+@scoped
+@retries_out_of_memory
 def compute_te_gemm_b2_multi_gpu(
     bin_arrs: np.ndarray,
     tau: int = 1,
@@ -440,14 +529,14 @@ def compute_te_gemm_b2_multi_gpu(
     ----------
     bin_arrs   : (n, T) or (n, T, 1) int array ∈ {0, 1}
     tau         : temporal lag (default 1)
-    device_ids : list of GPU indices (default: all available)
+    device_ids : list of GPU indices (default: all available; every GPU of the call is held for the whole call, in one
+                 request, after the input is read)
     chunk_size : passed to compute_te_gemm_b2 on each device
 
     Returns
     -------
     result : (n, n) float32 ndarray, result[i,j] = TE(j→i)
     """
-    import threading
 
     if device_ids is None:
         device_ids = list(range(torch.cuda.device_count()))
@@ -461,9 +550,66 @@ def compute_te_gemm_b2_multi_gpu(
         bin_arrs = bin_arrs[:, :, 0]
 
     n, T = bin_arrs.shape
+    # every GPU of the call (also all GPUs for device_ids=None) in one request, from here to the end of the call
+    # (tenex._device_calls): the workers of the GPUs run under it
+    hold_for_call(device_ids)
     L = T - tau
     N = float(L)
     n_gpus = len(device_ids)
+
+    # Distribute target variables across GPUs as contiguous row ranges so each
+    # device slices views (no fancy-index copy on the host under the GIL).
+    bounds = np.linspace(0, n, n_gpus + 1).astype(int)
+    ranges = [(int(bounds[i]), int(bounds[i + 1]))
+              for i in range(n_gpus) if bounds[i + 1] > bounds[i]]
+
+    # The device bytes of a GPU of the row split below, in the segments of the PyTorch allocator (worker_bytes),
+    # and the host bytes of the int8 copies (the bins, future, past and their AND) and the result. When a GPU or the
+    # host cannot hold them, every GPU computes its targets from slabs of the samples and chunks of the columns read
+    # from the bins (_gemm_b2_slabs: the same counts).
+    from tenex._memory_plan import blas_workspace_bytes
+    from tenex._memory_plan import host_room
+    from tenex._memory_plan import device_reserved_bytes
+    from tenex.kernels import available_device_bytes
+
+    def worker_bytes(dev_id, lo, hi):
+        # the tensors of _worker in the order of their allocation: the int8 copy of the past rows of all genes (the
+        # largest copy before a conversion or a padding, freed after it, counted for all of them), the past rows of
+        # all genes and the future, past and future AND past rows of the targets (zero-padded int8, else float32),
+        # the int64 marginals, the cuBLAS workspace of the worker thread, the three count blocks (above 2^24 samples
+        # the int64 sums with the float32 product and the int64 part of one piece), the TE block and the indices of
+        # its diagonal
+        dev = torch.device(f'cuda:{dev_id}')
+        rows = hi - lo
+        marginals = (8 * rows,) * 3 + (8 * n,)
+        if _int8_counts_available(dev):
+            n_pad, rows_pad, L_pad = _round_up(max(n, _PAD)), _round_up(max(rows, _PAD)), _round_up(L)
+            sizes = (n * L, n_pad * L_pad) + (rows_pad * L_pad,) * 3 + marginals + (blas_workspace_bytes(dev),) \
+                + (4 * rows_pad * n_pad,) * 3
+        else:
+            counts = (8 * rows * n,) * 4 + (4 * rows * n,) if L > _FLOAT32_EXACT_SAMPLES else (4 * rows * n,) * 3
+            sizes = (n * L, 4 * n * L) + (4 * rows * L,) * 3 + marginals + (blas_workspace_bytes(dev),) + counts
+        return device_reserved_bytes(dev, *sizes, 4 * rows * n, 8 * rows, 8 * rows)
+
+    host = host_room()
+    split = ((host is not None and 4 * n * T + 4 * n * n > host)
+             or any(worker_bytes(device_ids[k], lo, hi) > available_device_bytes(torch.device(f'cuda:{device_ids[k]}'))
+                    for k, (lo, hi) in enumerate(ranges)))
+    from tenex._worker_pool import Progress
+    from tenex._worker_pool import run_threads
+    if split:
+        result = np.zeros((n, n), dtype=np.float32)
+        slab_rows = Progress(n)
+
+        def _slab_worker(dev_idx: int, lo: int, hi: int):
+            torch.cuda.set_device(device_ids[dev_idx])
+            _gemm_b2_slabs(bin_arrs, tau, torch.device(f'cuda:{device_ids[dev_idx]}'), result, lo, hi)
+            slab_rows.add(hi - lo)
+
+        # (the first error of a device is raised after the join, then a row that no device finished)
+        run_threads(_slab_worker, [(k, lo, hi) for k, (lo, hi) in enumerate(ranges)], stop=slab_rows.stop)
+        slab_rows.check('the slabs of the multi-GPU GEMM-B2 TE')
+        return result
 
     # Precompute all marginals on the host. The data is binary {0,1}, so the
     # future/past/joint matrices are kept as int8 and pinned. The shared past
@@ -476,9 +622,9 @@ def compute_te_gemm_b2_multi_gpu(
     arr_f  = np.ascontiguousarray(b[:, tau:])      # (n, L) {0,1}
     arr_p  = np.ascontiguousarray(b[:, :-tau])     # (n, L) {0,1}
     arr_fp = arr_f & arr_p                          # (n, L) {0,1}  (logical AND)
-    n_f  = arr_f.sum(1, dtype=np.int64).astype(np.float32)   # (n,)
-    n_p  = arr_p.sum(1, dtype=np.int64).astype(np.float32)   # (n,)
-    n_fp = arr_fp.sum(1, dtype=np.int64).astype(np.float32)  # (n,)
+    n_f  = arr_f.sum(1, dtype=np.int64)   # (n,) exact counts
+    n_p  = arr_p.sum(1, dtype=np.int64)   # (n,)
+    n_fp = arr_fp.sum(1, dtype=np.int64)  # (n,)
 
     t_f  = torch.from_numpy(arr_f).pin_memory()
     t_p  = torch.from_numpy(arr_p).pin_memory()
@@ -488,72 +634,57 @@ def compute_te_gemm_b2_multi_gpu(
     tn_fp = torch.from_numpy(n_fp).pin_memory()
 
     result = np.zeros((n, n), dtype=np.float32)
-    errors = []
-    lock = threading.Lock()
-    # Serialize the Triton fused kernel so concurrent worker threads do not race
-    # on the autotune cache (which is keyed by (n, m) and not thread-safe). The
-    # heavy GEMMs above still run in parallel across devices.
-    triton_lock = threading.Lock()
-
-    # Distribute target variables across GPUs as contiguous row ranges so each
-    # device slices views (no fancy-index copy on the host under the GIL).
-    bounds = np.linspace(0, n, n_gpus + 1).astype(int)
-    ranges = [(int(bounds[i]), int(bounds[i + 1]))
-              for i in range(n_gpus) if bounds[i + 1] > bounds[i]]
+    done_rows = Progress(n)
 
     def _worker(dev_idx: int, lo: int, hi: int):
-        try:
-            torch.cuda.set_device(device_ids[dev_idx])
-            dev = torch.device(f'cuda:{device_ids[dev_idx]}')
+        torch.cuda.set_device(device_ids[dev_idx])
+        dev = torch.device(f'cuda:{device_ids[dev_idx]}')
 
+        int8_counts = _int8_counts_available(dev)
+        if int8_counts:
+            # Async H2D of int8 rows, zero-padded on the device for the exact int8 GEMMs
+            L_pad, rows_i = _round_up(L), _round_up(max(hi - lo, _PAD))
+            p_all = _padded_int8(t_p.to(dev, non_blocking=True), _round_up(max(n, _PAD)), L_pad)
+            f_i   = _padded_int8(t_f[lo:hi].to(dev, non_blocking=True), rows_i, L_pad)
+            p_i   = _padded_int8(t_p[lo:hi].to(dev, non_blocking=True), rows_i, L_pad)
+            fp_i  = _padded_int8(t_fp[lo:hi].to(dev, non_blocking=True), rows_i, L_pad)
+        else:
             # Async H2D of int8, then cast to float32 on-device
             p_all = t_p.to(dev, non_blocking=True).to(torch.float32)      # (n, L)
             f_i   = t_f[lo:hi].to(dev, non_blocking=True).to(torch.float32)
             p_i   = t_p[lo:hi].to(dev, non_blocking=True).to(torch.float32)
             fp_i  = t_fp[lo:hi].to(dev, non_blocking=True).to(torch.float32)
 
-            nf_i  = tn_f[lo:hi].to(dev, non_blocking=True)  # (n_i,)
-            np_i  = tn_p[lo:hi].to(dev, non_blocking=True)  # (n_i,)
-            nfp_i = tn_fp[lo:hi].to(dev, non_blocking=True)  # (n_i,)
-            np_j  = tn_p.to(dev, non_blocking=True)          # (n,)
+        nf_i  = tn_f[lo:hi].to(dev, non_blocking=True)  # (n_i,)
+        np_i  = tn_p[lo:hi].to(dev, non_blocking=True)  # (n_i,)
+        nfp_i = tn_fp[lo:hi].to(dev, non_blocking=True)  # (n_i,)
+        np_j  = tn_p.to(dev, non_blocking=True)          # (n,)
 
-            # 3 GEMMs: (n_i, L) × (L, n)
-            pT = p_all.t()
-            C = torch.mm(fp_i, pT)   # (n_i, n): cnt3[1,1,1]
-            D = torch.mm(p_i,  pT)   # (n_i, n)
-            E = torch.mm(f_i,  pT)   # (n_i, n): cnt[fut=1, past_j=1]
+        # 3 GEMMs: (n_i, L) × (L, n)
+        if int8_counts:
+            C = _count_gemm(fp_i, p_all)[:hi - lo, :n]   # (n_i, n): cnt3[1,1,1], exact int32
+            D = _count_gemm(p_i,  p_all)[:hi - lo, :n]
+            E = _count_gemm(f_i,  p_all)[:hi - lo, :n]   # cnt[fut=1, past_j=1]
+        else:
+            C = _count_mm(fp_i, p_all)   # (n_i, n): cnt3[1,1,1]
+            D = _count_mm(p_i,  p_all)   # (n_i, n)
+            E = _count_mm(f_i,  p_all)   # (n_i, n): cnt[fut=1, past_j=1]
 
-            with triton_lock:
-                te_block = _te_from_gemms_triton(C, D, E, nf_i, np_i, nfp_i, np_j, L)
+        te_block = _te_from_counts(C, D, E, nf_i, np_i, nfp_i, np_j, L)
 
-            # Zero self-TE on diagonal rows
-            rows = torch.arange(hi - lo, device=dev)
-            te_block[rows, torch.arange(lo, hi, device=dev)] = 0.0
+        # Zero self-TE on diagonal rows
+        rows = torch.arange(hi - lo, device=dev)
+        te_block[rows, torch.arange(lo, hi, device=dev)] = 0.0
 
-            # Disjoint row ranges per device, so this write needs no lock and
-            # the D2H copies overlap across devices.
-            result[lo:hi, :] = te_block.cpu().numpy()
+        # Disjoint row ranges per device, so this write needs no lock and
+        # the D2H copies overlap across devices.
+        result[lo:hi, :] = te_block.cpu().numpy()
+        done_rows.add(hi - lo)
 
-        except Exception as e:
-            with lock:
-                errors.append((dev_idx, e))
-
-    # Launch all GPUs in parallel. The triton_lock serializes the (rare) autotune
-    # compilation on a cold cache so concurrent threads do not race on the shared
-    # autotune dict. Once the cache is warm the lock is uncontended, so every
-    # device runs its GEMMs and fused kernel fully in parallel (proper scaling).
-    threads = []
-    for dev_idx, (lo, hi) in enumerate(ranges):
-        t = threading.Thread(target=_worker, args=(dev_idx, lo, hi))
-        t.start()
-        threads.append(t)
-
-    for t in threads:
-        t.join()
-
-    if errors:
-        raise RuntimeError(f"compute_te_gemm_b2_multi_gpu errors: {errors}")
-
+    # Launch all GPUs in parallel: every device runs its GEMMs and the compiled TE kernel (the first error of a device
+    # is raised after the join, then a row that no device finished).
+    run_threads(_worker, [(dev_idx, lo, hi) for dev_idx, (lo, hi) in enumerate(ranges)], stop=done_rows.stop)
+    done_rows.check('the multi-GPU GEMM-B2 TE')
     return result
 
 
@@ -579,18 +710,26 @@ class GEMMB2Kernel(TEKernel):
                  n_per_var, source_filter) -> bool:
         return on_cuda and b_max == 2 and not source_filter
 
+    def supports_components(self, n_components: int) -> bool:
+        # the three products count one 0/1 value of each sample (K = 1)
+        return int(n_components) == 1
+
     def compute_single_gpu(self, bin_arrs, pairs, b_max, n_per_var,
                            tau, batch_size, device, **kwargs):
-        te_matrix = compute_te_gemm_b2(bin_arrs, tau=tau, device=device, use_triton=True)
+        te_matrix = compute_te_gemm_b2(bin_arrs, tau=tau, device=device)
         p_np = pairs.cpu().numpy() if isinstance(pairs, torch.Tensor) else pairs
         return te_matrix[p_np[:, 0], p_np[:, 1]]
 
     def compute_matrix(self, data, n_vars, tau, device, **kwargs):
-        return compute_te_gemm_b2(data, tau=tau, device=device, use_triton=True)
+        return compute_te_gemm_b2(data, tau=tau, device=device)
 
     def compute_matrix_multi_gpu(self, data, n_vars, tau, device_ids, **kwargs):
+        # the GPUs of the call (device_ids; None: every GPU of the host) and the GPU of a CUDA input, in one request,
+        # before any device work (the copy of a CUDA input to the host included)
+        ids = list(range(torch.cuda.device_count())) if device_ids is None else list(device_ids)
+        hold_for_call(ids + ([data.device] if isinstance(data, torch.Tensor) and data.is_cuda else []))
         arr_np = data.cpu().numpy() if isinstance(data, torch.Tensor) else data
-        return compute_te_gemm_b2_multi_gpu(arr_np, tau=tau, device_ids=device_ids)
+        return compute_te_gemm_b2_multi_gpu(arr_np, tau=tau, device_ids=ids)
 
     def log_description(self, **kwargs):
-        return "GEMM-B2 (3 GEMMs + Triton fused, exact)"
+        return "GEMM-B2 (3 GEMMs + compiled TE kernel, exact)"

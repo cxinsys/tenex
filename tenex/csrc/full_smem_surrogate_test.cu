@@ -1,7 +1,12 @@
+#include "device_calls_api.h"
 #include <cuda_runtime.h>
 #include <c10/cuda/CUDAException.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <torch/extension.h>
+#include <c10/cuda/CUDAStream.h>
 #include <math.h>
+#include "kernel_code.h"
+#include "kernel_code_bindings.h"
 
 // ── Warp-level reduction ──────────────────────────────────────────────────────
 __device__ __forceinline__ float warp_reduce_sum_surr(float v) {
@@ -24,9 +29,13 @@ __device__ __forceinline__ float warp_reduce_sum_surr(float v) {
 //   sum_te[i,j]    = Σ_k te_k
 //   sum_sq_te[i,j] = Σ_k te_k²
 //   count_ge[i,j]  = #{k : te_k >= te_obs}
-// entirely on the GPU. Outputs are pre-zeroed by the caller; because one
-// block uniquely owns each (i,j) slot no atomics are required for the final
-// write.
+//   count_upper[i,j] = #{k : te_k >= upper_te[i,j]}
+//   extremes[0][i,j] = min_k te_k, extremes[1][i,j] = max_k te_k
+// entirely on the GPU (count_upper and the tie band of the Monte Carlo p-value, the extremes for the test of
+// no spread). The two sums are double and continue from the values
+// the caller passes in (zeros before the first launch), and count_ge is
+// written; because one block uniquely owns each (i,j) slot no atomics are
+// required for the final write.
 //
 // Shared memory layout mirrors the pair-free Full-SMEM kernel exactly:
 //   [0             .. B3*4)               : int32  cnt3[B3]
@@ -40,9 +49,12 @@ __global__ void full_smem_surrogate_test_kernel(
     const BinType*  __restrict__ bin_arrs,      // (n_vars * T * K,) row-major
     const int32_t*  __restrict__ block_perm,    // (n_surrogates, n_vars, n_blocks)
     const float*    __restrict__ observed_te,   // (n_vars * n_vars,) row-major
-    float*          __restrict__ sum_te,        // (n_vars * n_vars,) inout
-    float*          __restrict__ sum_sq_te,     // (n_vars * n_vars,) inout
+    double*         __restrict__ sum_te,        // (n_vars * n_vars,) inout
+    double*         __restrict__ sum_sq_te,     // (n_vars * n_vars,) inout
     int32_t*        __restrict__ count_ge,      // (n_vars * n_vars,) inout
+    const float*    __restrict__ upper_te,      // (n_vars * n_vars,) row-major
+    int32_t*        __restrict__ count_upper,   // (n_vars * n_vars,) out
+    float*          __restrict__ extremes,      // (2, n_vars * n_vars) inout: minimum, maximum
     int T, int K, int tau, int L,
     int B, int B2, int B3,
     int block_length, int n_blocks,
@@ -82,14 +94,21 @@ __global__ void full_smem_surrogate_test_kernel(
     // ``[source_var, target_var]``.
     const int64_t pair_slot = (int64_t)source_var * n_vars + target_var;
     float te_obs = observed_te[pair_slot];
+    const float te_upper = upper_te[pair_slot];
 
     // Cover length of the "head" region that the permutation touches.
     const int head_len = n_blocks * block_length;
 
-    // Thread-0 registers: surrogate accumulators.
-    float   loc_sum    = 0.0f;
-    float   loc_sum_sq = 0.0f;
+    // Thread-0 registers: surrogate accumulators. The two sums are double and continue from the values
+    // of the caller, so that a pair adds its surrogate values one after the other over all launches, as
+    // the loop path adds them.
+    double  loc_sum    = (tid == 0) ? sum_te[pair_slot] : 0.0;
+    double  loc_sum_sq = (tid == 0) ? sum_sq_te[pair_slot] : 0.0;
     int32_t loc_count  = 0;
+    int32_t loc_count_upper = 0;
+    const int64_t n_slots = (int64_t)n_vars * n_vars;
+    float loc_minimum = (tid == 0) ? extremes[pair_slot] : 0.0f;
+    float loc_maximum = (tid == 0) ? extremes[n_slots + pair_slot] : 0.0f;
 
     for (int k = 0; k < n_surrogates; ++k) {
         // Per-surrogate base pointers into block_perm: each variable owns
@@ -97,10 +116,8 @@ __global__ void full_smem_surrogate_test_kernel(
         // _block_shuffle_gpu / _random_shuffle_gpu Python paths, which
         // shuffle every variable's time axis independently before calling
         // the pair-free kernel).
-        //   block_perm[k, target_var, :]   — drives ``xt1v`` / ``xtv``
+        //   the target is read unshifted (xt1v / xtv)
         //   block_perm[k, source_var, :]   — drives ``ytv``
-        const int32_t* perm_tgt = block_perm
-            + ((int64_t)k * n_vars + (int64_t)target_var) * n_blocks;
         const int32_t* perm_src = block_perm
             + ((int64_t)k * n_vars + (int64_t)source_var) * n_blocks;
 
@@ -109,7 +126,7 @@ __global__ void full_smem_surrogate_test_kernel(
             cnt3[b] = 0;
         __syncthreads();
 
-        // ── Phase 1: build histogram with PERMUTED target + source reads ──
+        // ── Phase 1: build histogram with the unshifted target and PERMUTED source reads ──
         // The original pair-free kernel reads from ``bin_shuf`` at time
         // indices ``i`` / ``tau + i``; the fused kernel reproduces those
         // reads by indirecting through the per-variable block permutation.
@@ -117,24 +134,15 @@ __global__ void full_smem_surrogate_test_kernel(
             for (int i = tid; i < L; i += BLOCK) {
                 // tau + i indirection (target "next" sample). tau + i may fall
                 // in the head or tail depending on block alignment.
-                int xt1_t;
-                int it = tau + i;
-                if (it < head_len) {
-                    int bi = it / block_length;
-                    int of = it - bi * block_length;
-                    xt1_t = perm_tgt[bi] * block_length + of;
-                } else {
-                    xt1_t = it;
-                }
-
-                int xt_t, y_t;
+                // The target is read at its own time points (only the source is shifted).
+                const int xt1_t = tau + i;
+                const int xt_t = i;
+                int y_t;
                 if (i < head_len) {
                     int bi = i / block_length;
                     int of = i - bi * block_length;
-                    xt_t = perm_tgt[bi] * block_length + of;
                     y_t  = perm_src[bi] * block_length + of;
                 } else {
-                    xt_t = i;
                     y_t  = i;
                 }
 
@@ -147,24 +155,15 @@ __global__ void full_smem_surrogate_test_kernel(
             for (int i = tid; i < N; i += BLOCK) {
                 int t = i / K, c = i % K;
 
-                int xt1_t;
-                int it = tau + t;
-                if (it < head_len) {
-                    int bi = it / block_length;
-                    int of = it - bi * block_length;
-                    xt1_t = perm_tgt[bi] * block_length + of;
-                } else {
-                    xt1_t = it;
-                }
-
-                int xt_t, y_t;
+                // The target is read at its own time points (only the source is shifted).
+                const int xt1_t = tau + t;
+                const int xt_t = t;
+                int y_t;
                 if (t < head_len) {
                     int bi = t / block_length;
                     int of = t - bi * block_length;
-                    xt_t = perm_tgt[bi] * block_length + of;
                     y_t  = perm_src[bi] * block_length + of;
                 } else {
-                    xt_t = t;
                     y_t  = t;
                 }
 
@@ -178,25 +177,25 @@ __global__ void full_smem_surrogate_test_kernel(
 
         // ── Phase 2: marginals ───────────────────────────────────────────
         for (int j = tid; j < B; j += BLOCK) {
-            float s = 0.0f;
+            int s = 0;
             for (int i = 0; i < B; i++)
                 for (int kk = 0; kk < B; kk++)
-                    s += (float)cnt3[i * B2 + j * B + kk];
-            cnt1_sm[j] = s;
+                    s += cnt3[i * B2 + j * B + kk];
+            cnt1_sm[j] = (float)s;
         }
         for (int t = tid; t < B2; t += BLOCK) {
             int i = t / B, j = t % B;
-            float s = 0.0f;
+            int s = 0;
             for (int kk = 0; kk < B; kk++)
-                s += (float)cnt3[i * B2 + j * B + kk];
-            cnt2a[t] = s;
+                s += cnt3[i * B2 + j * B + kk];
+            cnt2a[t] = (float)s;
         }
         for (int t = tid; t < B2; t += BLOCK) {
             int j = t / B, kk = t % B;
-            float s = 0.0f;
+            int s = 0;
             for (int i = 0; i < B; i++)
-                s += (float)cnt3[i * B2 + j * B + kk];
-            cnt2b[t] = s;
+                s += cnt3[i * B2 + j * B + kk];
+            cnt2b[t] = (float)s;
         }
         __syncthreads();
 
@@ -229,9 +228,17 @@ __global__ void full_smem_surrogate_test_kernel(
         // Thread 0 updates accumulators.
         if (tid == 0) {
             float te_k = te_local / (float)N;
-            loc_sum    += te_k;
-            loc_sum_sq += te_k * te_k;
+            // A plug-in TE is not negative: a value below 0 is float rounding and counts as 0, as in the TE
+            // kernels whose values the loop path reads.
+            te_k = te_k > 0.0f ? te_k : 0.0f;
+            // Separate rounded operations (no fused multiply-add), as the loop path computes them.
+            const double te_k_wide = (double)te_k;
+            loc_sum    = __dadd_rn(loc_sum, te_k_wide);
+            loc_sum_sq = __dadd_rn(loc_sum_sq, __dmul_rn(te_k_wide, te_k_wide));
             if (te_k >= te_obs) loc_count += 1;
+            if (te_k >= te_upper) loc_count_upper += 1;
+            loc_minimum = fminf(loc_minimum, te_k);
+            loc_maximum = fmaxf(loc_maximum, te_k);
         }
 
         // Ensure all threads complete Phase 4 before the next iteration
@@ -243,14 +250,19 @@ __global__ void full_smem_surrogate_test_kernel(
         sum_te   [pair_slot] = loc_sum;
         sum_sq_te[pair_slot] = loc_sum_sq;
         count_ge [pair_slot] = loc_count;
+        count_upper[pair_slot] = loc_count_upper;
+        extremes[pair_slot] = loc_minimum;
+        extremes[n_slots + pair_slot] = loc_maximum;
     }
 }
 
 
 // ── Opt-in shared memory query ────────────────────────────────────────────────
-int64_t get_smem_optin() {
-    int dev = 0, val = 0;
-    cudaGetDevice(&dev);
+// The opt-in shared memory of the CUDA device `device` (the current device when it is negative), read without
+// making that device current.
+int64_t get_smem_optin(int64_t device) {
+    int dev = static_cast<int>(device), val = 0;
+    if (device < 0) cudaGetDevice(&dev);
     cudaDeviceGetAttribute(&val, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
     return (int64_t)val;
 }
@@ -264,6 +276,9 @@ void _launch_full_smem_surrogate_test(
     torch::Tensor& sum_te,
     torch::Tensor& sum_sq_te,
     torch::Tensor& count_ge,
+    torch::Tensor& upper_te,
+    torch::Tensor& count_upper,
+    torch::Tensor& extremes,
     int T, int K, int tau, int L,
     int B, int B2, int B3,
     int block_length, int n_blocks,
@@ -279,13 +294,16 @@ void _launch_full_smem_surrogate_test(
     TORCH_CHECK(attr_err == cudaSuccess,
         "cudaFuncSetAttribute for full_smem_surrogate_test_kernel failed: ",
         cudaGetErrorString(attr_err));
-    full_smem_surrogate_test_kernel<BinType><<<(int)n_pairs_local, block_size, smem>>>(
+    full_smem_surrogate_test_kernel<BinType><<<(int)n_pairs_local, block_size, smem, c10::cuda::getCurrentCUDAStream()>>>(
         bin_arrs.data_ptr<BinType>(),
         block_perm.data_ptr<int32_t>(),
         observed_te.data_ptr<float>(),
-        sum_te.data_ptr<float>(),
-        sum_sq_te.data_ptr<float>(),
+        sum_te.data_ptr<double>(),
+        sum_sq_te.data_ptr<double>(),
         count_ge.data_ptr<int32_t>(),
+        upper_te.data_ptr<float>(),
+        count_upper.data_ptr<int32_t>(),
+        extremes.data_ptr<float>(),
         T, K, tau, L, B, B2, B3,
         block_length, n_blocks,
         n_surrogates, n_vars, pair_offset
@@ -298,9 +316,12 @@ void full_smem_surrogate_test_launch(
     torch::Tensor bin_arrs,      // (n_vars, T, K) int{8,16,32} CUDA
     torch::Tensor block_perm,    // (n_surrogates, n_vars, n_blocks) int32 CUDA
     torch::Tensor observed_te,   // (n_vars, n_vars) float32 CUDA
-    torch::Tensor sum_te,        // (n_vars, n_vars) float32 CUDA, pre-zeroed
-    torch::Tensor sum_sq_te,     // (n_vars, n_vars) float32 CUDA, pre-zeroed
+    torch::Tensor sum_te,        // (n_vars, n_vars) float64 CUDA, continued
+    torch::Tensor sum_sq_te,     // (n_vars, n_vars) float64 CUDA, continued
     torch::Tensor count_ge,      // (n_vars, n_vars) int32 CUDA, pre-zeroed
+    torch::Tensor upper_te,      // (n_vars, n_vars) float32 CUDA: the upper end of the tie band
+    torch::Tensor count_upper,   // (n_vars, n_vars) int32 CUDA, written
+    torch::Tensor extremes,      // (2, n_vars, n_vars) float32 CUDA: minimum and maximum, continued
     int T, int K, int tau,
     int B, int B2, int B3,
     int block_length, int n_surrogates,
@@ -319,6 +340,8 @@ void full_smem_surrogate_test_launch(
                 sum_sq_te.is_cuda() && count_ge.is_cuda(),
         "all tensors must be on CUDA");
     auto dev = bin_arrs.device();
+    // the kernel runs on the device of the bins (and of every other tensor), whatever device is current
+    const c10::cuda::CUDAGuard device_guard(dev);
     TORCH_CHECK(block_perm.device() == dev && observed_te.device() == dev &&
                 sum_te.device() == dev && sum_sq_te.device() == dev &&
                 count_ge.device() == dev,
@@ -349,13 +372,26 @@ void full_smem_surrogate_test_launch(
         "block_perm must be int32");
     TORCH_CHECK(observed_te.scalar_type() == torch::kFloat32,
         "observed_te must be float32");
-    TORCH_CHECK(sum_te.scalar_type() == torch::kFloat32,
-        "sum_te must be float32");
-    TORCH_CHECK(sum_sq_te.scalar_type() == torch::kFloat32,
-        "sum_sq_te must be float32");
+    TORCH_CHECK(sum_te.scalar_type() == torch::kFloat64,
+        "sum_te must be float64");
+    TORCH_CHECK(sum_sq_te.scalar_type() == torch::kFloat64,
+        "sum_sq_te must be float64");
     TORCH_CHECK(count_ge.scalar_type() == torch::kInt32,
         "count_ge must be int32");
 
+    TORCH_CHECK(upper_te.is_cuda() && count_upper.is_cuda() && extremes.is_cuda() &&
+                upper_te.device() == dev && count_upper.device() == dev && extremes.device() == dev &&
+                upper_te.is_contiguous() && count_upper.is_contiguous() && extremes.is_contiguous(),
+        "upper_te, count_upper and extremes must be contiguous CUDA tensors on the device of bin_arrs");
+    TORCH_CHECK(upper_te.dim() == 2 && upper_te.size(0) == n_vars && upper_te.size(1) == n_vars &&
+                upper_te.scalar_type() == torch::kFloat32,
+        "upper_te must be float32 with shape (n_vars, n_vars)");
+    TORCH_CHECK(count_upper.dim() == 2 && count_upper.size(0) == n_vars && count_upper.size(1) == n_vars &&
+                count_upper.scalar_type() == torch::kInt32,
+        "count_upper must be int32 with shape (n_vars, n_vars)");
+    TORCH_CHECK(extremes.dim() == 3 && extremes.size(0) == 2 && extremes.size(1) == n_vars &&
+                extremes.size(2) == n_vars && extremes.scalar_type() == torch::kFloat32,
+        "extremes must be float32 with shape (2, n_vars, n_vars)");
     const int n_blocks = (int)block_perm.size(2);
 
     int L     = T - tau;
@@ -369,7 +405,7 @@ void full_smem_surrogate_test_launch(
     if (dtype == torch::kInt8) {
         _launch_full_smem_surrogate_test<int8_t>(
             bin_arrs, block_perm, observed_te,
-            sum_te, sum_sq_te, count_ge,
+            sum_te, sum_sq_te, count_ge, upper_te, count_upper, extremes,
             T, K, tau, L, B, B2, B3,
             block_length, n_blocks,
             n_surrogates, n_vars, pair_offset, n_pairs_local,
@@ -377,7 +413,7 @@ void full_smem_surrogate_test_launch(
     } else if (dtype == torch::kInt16) {
         _launch_full_smem_surrogate_test<int16_t>(
             bin_arrs, block_perm, observed_te,
-            sum_te, sum_sq_te, count_ge,
+            sum_te, sum_sq_te, count_ge, upper_te, count_upper, extremes,
             T, K, tau, L, B, B2, B3,
             block_length, n_blocks,
             n_surrogates, n_vars, pair_offset, n_pairs_local,
@@ -385,7 +421,7 @@ void full_smem_surrogate_test_launch(
     } else {
         _launch_full_smem_surrogate_test<int32_t>(
             bin_arrs, block_perm, observed_te,
-            sum_te, sum_sq_te, count_ge,
+            sum_te, sum_sq_te, count_ge, upper_te, count_upper, extremes,
             T, K, tau, L, B, B2, B3,
             block_length, n_blocks,
             n_surrogates, n_vars, pair_offset, n_pairs_local,
@@ -393,9 +429,18 @@ void full_smem_surrogate_test_launch(
     }
 }
 
+TENEX_KERNEL_CODE_MODULE(full_smem_surrogate_test_kernel<uint8_t>);   // (the module of this file, for the preload of its code, kernel_code.h)
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+    // (the preload of the code of the kernels of this extension, kernel_code_bindings.h)
+    tenex_code::define_code_bindings(m, true, false);
+    // one TENEX call at a time on each GPU: the lease table of the process (tenex._ext.device_leases)
+    tenex_device_calls::attach();
+
     m.def("full_smem_surrogate_test_launch", &full_smem_surrogate_test_launch,
           "Fused Full-SMEM surrogate-test kernel (per-pair accumulators on GPU)");
-    m.def("get_smem_optin", &get_smem_optin,
-          "Max configurable dynamic shared memory per block (opt-in) for current device");
+    m.def("get_smem_optin", &get_smem_optin, pybind11::arg("device") = -1,
+          "Max configurable dynamic shared memory per block (opt-in) of a CUDA device (default: the current one)");
+    // every function holds the GPUs of its CUDA tensors (and of its device index argument) for its call
+    tenex_device_calls::wrap_module(m, {});
 }

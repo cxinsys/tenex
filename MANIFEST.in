@@ -1,2 +1,12 @@
-recursive-include tenex/csrc *.cu
+recursive-include tenex/csrc *.cu *.cuh *.cpp *.h LICENSE README.md
+recursive-include tenex/csrc/third_party *
+include THIRD_PARTY_NOTICES tenex/THIRD_PARTY_NOTICES
+include INSTALL.md CITATION.cff CHANGELOG.md mkdocs.yml
+recursive-include docs *
 recursive-include tenex/assets *.png
+recursive-include tenex/csrc/dpt_arnaud *.inc *.txt *.py
+recursive-include tenex/csrc/trajectory *.inc
+# The tests read files of the repository (docs, benchmarks, data): they are not part of the source distribution.
+# build/ holds the build tag that setup.py writes again in every build.
+prune tests
+prune build

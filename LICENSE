@@ -33,3 +33,10 @@ only, subject to the following conditions:
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
+
+4. Third-Party Components.
+   This license does not apply to the third-party code listed in the
+   THIRD_PARTY_NOTICES file: the files under tenex/csrc/third_party/ and the
+   portions of other files that THIRD_PARTY_NOTICES identifies as ported or
+   derived from that code. That code is governed by its own license, as
+   stated in THIRD_PARTY_NOTICES.

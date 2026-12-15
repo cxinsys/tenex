@@ -73,7 +73,9 @@ nav:
       - Inferring Gene Networks: inference.md
       - Running a Pipeline: pipeline.md
       - Kernels and Performance: kernels.md
+      - Pseudotime: pseudotime.md
   - AI Guide:
       - AI Agents: agents.md
   - Reference:
       - API Reference: api.md
+      - References: references.md

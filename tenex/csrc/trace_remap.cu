@@ -19,9 +19,15 @@
  * applied to multivariate states.
  */
 
+#include "device_calls_api.h"
 #include <cuda_runtime.h>
 #include <torch/extension.h>
+#include <c10/cuda/CUDAStream.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <math.h>
+#include <algorithm>
+#include "kernel_code.h"
+#include "kernel_code_bindings.h"
 
 __device__ __forceinline__ float warp_reduce_sum(float v) {
     v += __shfl_down_sync(0xffffffff, v, 16);
@@ -226,6 +232,77 @@ __global__ void trace_inte_remap_kernel(
 
 // ── Launchers ───────────────────────────────────────────────────────────────
 
+// A task reads L values of each state array from its data_offset and counts them in the cells of cnt3_gmem
+// from its offset, so the launchers check every task before the kernel runs: sizes on the host, the rows of
+// task_meta and the state values on the device (one flag word is read back).
+// Sets bit 0 of flag when the row of a task is outside the arrays (L, dimensions, data_offset, cells) and
+// bit 1 when a state value lies outside its dimension. columns = 5: rows [L, Uf, Up, Bx, data_offset] with
+// cells (Uf, Up, Bx); columns = 4: rows [L, Bx, Up, data_offset] with cells (Bx, Bx, Up).
+__global__ void remap_check_kernel(
+    const int32_t* __restrict__ a_all, const int32_t* __restrict__ b_all, const int32_t* __restrict__ c_all,
+    int64_t n_values, const int32_t* __restrict__ task_meta, int columns,
+    const int64_t* __restrict__ cnt3_offsets, int64_t n_cells, int32_t* __restrict__ flag
+) {
+    const int32_t* meta = task_meta + (int64_t)blockIdx.x * columns;
+    const int L = meta[0];
+    const int da = meta[1];
+    const int db = columns == 5 ? meta[2] : meta[1];
+    const int dc = columns == 5 ? meta[3] : meta[2];
+    const int64_t data_offset = meta[columns - 1];
+    // tasks the kernels answer with 0 before they read anything
+    if (columns == 5 ? (L == 0 || da == 0 || db == 0) : (L == 0 || dc == 0)) return;
+    int bad = 0;
+    if (L < 0 || da < 1 || db < 1 || dc < 1 || data_offset < 0 || data_offset + L > n_values) {
+        bad = 1;
+    } else {
+        const int64_t first = cnt3_offsets[blockIdx.x];
+        const int64_t ab = (int64_t)da * db;
+        if (ab > 2147483647LL || ab * dc > 2147483647LL || first < 0 || first + ab * dc > n_cells) bad = 1;
+    }
+    if (!bad) {
+        for (int t = threadIdx.x; t < L; t += blockDim.x) {
+            const int a = a_all[data_offset + t], b = b_all[data_offset + t], c = c_all[data_offset + t];
+            if (a < 0 || a >= da || b < 0 || b >= db || c < 0 || c >= dc) bad = 2;
+        }
+    }
+    if (bad) atomicOr(flag, bad);
+}
+
+static void check_remap_inputs(
+    const char* name, const torch::Tensor& a_all, const torch::Tensor& b_all, const torch::Tensor& c_all,
+    const torch::Tensor& task_meta, const torch::Tensor& cnt3_offsets, const torch::Tensor& cnt3_gmem,
+    int block_size, int columns
+) {
+    TORCH_CHECK(cnt3_gmem.is_cuda() && cnt3_gmem.scalar_type() == torch::kInt32 && cnt3_gmem.is_contiguous(),
+                name, ": cnt3_gmem must be a contiguous int32 CUDA tensor");
+    const auto dev = cnt3_gmem.device();
+    auto on_device = [&](const torch::Tensor& t, torch::ScalarType type) {
+        return t.device() == dev && t.scalar_type() == type && t.is_contiguous();
+    };
+    TORCH_CHECK(on_device(a_all, torch::kInt32) && on_device(b_all, torch::kInt32) &&
+                on_device(c_all, torch::kInt32) && on_device(task_meta, torch::kInt32) &&
+                on_device(cnt3_offsets, torch::kInt64),
+                name, ": the state arrays and task_meta must be int32 and cnt3_offsets int64, contiguous and "
+                "on the device of cnt3_gmem");
+    TORCH_CHECK(task_meta.dim() == 2 && task_meta.size(1) == columns && task_meta.size(0) >= 1 &&
+                cnt3_offsets.numel() >= task_meta.size(0),
+                name, ": task_meta must be (n_tasks, ", columns, ") with at least one task and cnt3_offsets "
+                "must hold an offset for each task");
+    TORCH_CHECK(block_size >= 32 && block_size <= 1024 && block_size % 32 == 0,
+                name, ": block_size must be a multiple of 32 in [32, 1024]; got ", block_size);
+    const int64_t n_values = std::min(a_all.numel(), std::min(b_all.numel(), c_all.numel()));
+    const c10::cuda::CUDAGuard device_guard(dev);
+    auto flag = torch::zeros({1}, cnt3_gmem.options().dtype(torch::kInt32));
+    remap_check_kernel<<<(int)task_meta.size(0), 256, 0, c10::cuda::getCurrentCUDAStream()>>>(
+        a_all.data_ptr<int32_t>(), b_all.data_ptr<int32_t>(), c_all.data_ptr<int32_t>(), n_values,
+        task_meta.data_ptr<int32_t>(), columns, cnt3_offsets.data_ptr<int64_t>(), cnt3_gmem.numel(),
+        flag.data_ptr<int32_t>());
+    const int bad = flag.item<int>();
+    TORCH_CHECK(!(bad & 1), name, ": a row of task_meta points outside the state arrays or outside cnt3_gmem "
+                "(L, the dimensions, data_offset or the cells from cnt3_offsets)");
+    TORCH_CHECK(!(bad & 2), name, ": a state value lies outside the dimension given in task_meta");
+}
+
 torch::Tensor trace_outte_remap_launch(
     torch::Tensor y_future_all,
     torch::Tensor y_past_all,
@@ -235,11 +312,15 @@ torch::Tensor trace_outte_remap_launch(
     torch::Tensor cnt3_gmem,
     int block_size
 ) {
+    check_remap_inputs("trace_outte_remap_launch", y_future_all, y_past_all, x_past_all, task_meta, cnt3_offsets,
+                       cnt3_gmem, block_size, 5);
+    // Launch on the device of the inputs, whatever the current device is.
+    const c10::cuda::CUDAGuard device_guard(cnt3_gmem.device());
     int n_tasks = task_meta.size(0);
     auto outte = torch::zeros({n_tasks}, cnt3_gmem.options().dtype(torch::kFloat32));
     int smem = (block_size / 32) * 4;
 
-    trace_outte_remap_kernel<<<n_tasks, block_size, smem>>>(
+    trace_outte_remap_kernel<<<n_tasks, block_size, smem, c10::cuda::getCurrentCUDAStream()>>>(
         y_future_all.data_ptr<int32_t>(),
         y_past_all.data_ptr<int32_t>(),
         x_past_all.data_ptr<int32_t>(),
@@ -259,11 +340,15 @@ torch::Tensor trace_inte_remap_launch(
     torch::Tensor cnt3_gmem,
     int block_size
 ) {
+    check_remap_inputs("trace_inte_remap_launch", x_future_all, x_past_all, y_past_all, task_meta, cnt3_offsets,
+                       cnt3_gmem, block_size, 4);
+    // Launch on the device of the inputs, whatever the current device is.
+    const c10::cuda::CUDAGuard device_guard(cnt3_gmem.device());
     int n_tasks = task_meta.size(0);
     auto inte = torch::zeros({n_tasks}, cnt3_gmem.options().dtype(torch::kFloat32));
     int smem = (block_size / 32) * 4;
 
-    trace_inte_remap_kernel<<<n_tasks, block_size, smem>>>(
+    trace_inte_remap_kernel<<<n_tasks, block_size, smem, c10::cuda::getCurrentCUDAStream()>>>(
         x_future_all.data_ptr<int32_t>(),
         x_past_all.data_ptr<int32_t>(),
         y_past_all.data_ptr<int32_t>(),
@@ -274,7 +359,16 @@ torch::Tensor trace_inte_remap_launch(
     return inte;
 }
 
+TENEX_KERNEL_CODE_MODULE(trace_outte_remap_kernel);   // (the module of this file, for the preload of its code, kernel_code.h)
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
+    // (the preload of the code of the kernels of this extension, kernel_code_bindings.h)
+    tenex_code::define_code_bindings(m, true, false);
+    // one TENEX call at a time on each GPU: the lease table of the process (tenex._ext.device_leases)
+    tenex_device_calls::attach();
+
     m.def("trace_outte_remap_launch", &trace_outte_remap_launch);
     m.def("trace_inte_remap_launch", &trace_inte_remap_launch);
+    // every function holds the GPUs of its CUDA tensors (and of its device index argument) for its call
+    tenex_device_calls::wrap_module(m, {});
 }

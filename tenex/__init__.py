@@ -1,45 +1,94 @@
-from tenex.transferentropy import TransferEntropyEngine
-from tenex.result import TransferEntropyResult
-from tenex.io import load_scrna, ScRnaData
-from tenex.pipeline import Pipeline, PipelineResult
-from tenex.inference import GRN, NetWeaver, available_methods
-from tenex.inference.trace import TRACEResult
-from tenex.inference.surrogate_test import SurrogateTestResult
-from tenex.kernels import TEKernel
-from tenex.kernels import auto_select
-from tenex.kernels import get_kernel
-from tenex.kernels import registered_kernels
-from tenex.binarize import binarize, available_binarizers
-from tenex._log import set_verbose, is_verbose
+"""TENEX — GPU-accelerated Transfer Entropy & GRN inference framework.
 
-__version__ = "0.1.0"
+Submodules
+----------
+- :mod:`tenex.io` — data containers and loaders (:class:`ExpressionData`, :func:`~tenex.io.load_scrna`, :func:`~tenex.io.log_total_counts`, :func:`~tenex.io.binarize`)
+- :mod:`tenex.te` — Transfer Entropy estimators (:class:`HistogramTE`, :class:`GaussianTE`, :class:`MultivariateGaussianTE`, :class:`MultivariateHistogramTE`, :class:`ScoreMatrix`)
+- :mod:`tenex.transforms` — score & edge transforms (:class:`NetworkDeconvolution`, :class:`CLR`)
+- :mod:`tenex.inference` — link selectors & results (:class:`FDR`, :class:`SurrogateTest`, :class:`TRACE`, :class:`POINT`, :class:`GRN`, :class:`NetworkResult`)
+- :mod:`tenex.pseudotime` — native trajectory/pseudotime inference (DPT, PAGA, Slingshot, Monocle 3)
+- :mod:`tenex.kernels` — TE compute kernel registry and extensibility (:class:`~tenex.kernels.TEKernel`)
+"""
+
+import os as _os
+
+from tenex import inference, io, kernels, pseudotime, te, transforms
+from tenex._device import SmallDataCUDAWarning
+from tenex._log import is_verbose, set_verbose, verbose_mode
+from tenex.functional import infer_network, transfer_entropy
+from tenex.inference import (
+    FDR,
+    GRN,
+    NetworkResult,
+    POINT,
+    POINTResult,
+    SurrogateResult,
+    SurrogateTest,
+    TRACE,
+    TRACEResult,
+    TrajectoryResult,
+)
+from tenex.io import ExpressionData, load_scrna, log_total_counts
+from tenex.pipeline import Pipeline
+from tenex.te import (
+    GaussianTE,
+    HistogramTE,
+    MultivariateGaussianTE,
+    MultivariateHistogramTE,
+    ScoreMatrix,
+)
+from tenex.trajectory import trajectory_grn
+from tenex.transforms import CLR, NetworkDeconvolution
+
+# Ensure children of os.fork() run host pseudotime loops on the package host pool.
+if hasattr(_os, "register_at_fork"):
+    from tenex.pseudotime import _ext as _pseudotime_ext
+
+    _os.register_at_fork(after_in_child=_pseudotime_ext.mark_forked_child)
+    del _pseudotime_ext
+del _os
+
+__version__ = "0.2.0"
+
 __all__ = [
-    # Core
-    "TransferEntropyEngine",
-    "TransferEntropyResult",
-    # I/O
-    "load_scrna",
-    "ScRnaData",
-    # Pipeline
-    "Pipeline",
-    "PipelineResult",
-    # Inference
-    "NetWeaver",
+    # Submodules
+    "io",
+    "te",
+    "transforms",
+    "inference",
+    "pseudotime",
+    "kernels",
+    # Data & containers
+    "ExpressionData",
+    "ScoreMatrix",
     "GRN",
+    "NetworkResult",
+    "SurrogateResult",
     "TRACEResult",
-    "SurrogateTestResult",
-    "available_methods",
-    # Kernels
-    "TEKernel",
-    "auto_select",
-    "registered_kernels",
-    "get_kernel",
-    # Binarization
-    "binarize",
-    "available_binarizers",
-    # Verbosity
+    "POINTResult",
+    "TrajectoryResult",
+    # Composable modules
+    "HistogramTE",
+    "GaussianTE",
+    "MultivariateGaussianTE",
+    "MultivariateHistogramTE",
+    "NetworkDeconvolution",
+    "CLR",
+    "FDR",
+    "SurrogateTest",
+    "TRACE",
+    "POINT",
+    "Pipeline",
+    # Functional shortcuts & I/O
+    "load_scrna",
+    "log_total_counts",
+    "transfer_entropy",
+    "infer_network",
+    "trajectory_grn",
+    # Diagnostics & runtime control
+    "SmallDataCUDAWarning",
     "set_verbose",
     "is_verbose",
-    # Version
+    "verbose_mode",
     "__version__",
 ]

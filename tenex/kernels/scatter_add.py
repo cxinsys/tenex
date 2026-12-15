@@ -17,13 +17,13 @@ where N = (T - tau) * K is the number of (time, kernel) observations per variabl
 
 
 import math
-import time
 from typing import Optional
 
 import numpy as np
 import torch
+from tenex._memory_plan import release_cache
 
-from tenex._log import vprint
+from tenex._device_calls import carried
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -40,9 +40,12 @@ def _compute_te_batch(
     """
     Core scatter_add-based TE computation for one batch of variable pairs.
 
-    Memory-optimised: intermediates are freed eagerly via ``del`` and
+    Memory-optimized: intermediates are freed eagerly via ``del`` and
     index / TE computations use in-place ops so that peak GPU memory
-    equals exactly ``_peak_bytes_per_pair(B, T, K, tau) * batch``.
+    equals exactly ``_peak_bytes_per_pair(B, T, K, tau) * batch``. The
+    cached blocks of the allocator are released before the histogram and
+    before the marginals, so that no block of an earlier step stays split
+    under a later one: each step holds the segments of _batch_blocks.
 
     Memory: O(batch * max(N, B^3))   where N = (T-tau)*K
     Time  : O(batch * T * K)
@@ -56,7 +59,7 @@ def _compute_te_batch(
 
     # ── 0. Flush residual cache from prior batches ──────────────────────────
     if device.type == 'cuda':
-        torch.cuda.empty_cache()
+        release_cache(device)
 
     # ── 1. Extract + compute flat index (in-place) ─────────────────────────
     # Peak: T*K*4 + 2*L*K*8  (target + two int64 slices)
@@ -82,6 +85,8 @@ def _compute_te_batch(
     idx = xt1.reshape(-1)                               # (batch*N,)
     del xt1
     # Live: idx only -- L*K*8 per pair
+    if device.type == 'cuda':
+        release_cache(device)       # (the blocks of step 2 are PyTorch tensors: the cache serves them, release_cache)
 
     # ── 2. Histogram via scatter_add ───────────────────────────────────────
     # Peak: N*8 + N*4 + B^3*4  (idx + ones + cnt3_flat)
@@ -89,15 +94,20 @@ def _compute_te_batch(
     cnt3_flat = torch.zeros(batch * B3, dtype=torch.int32, device=device)
     cnt3_flat.scatter_add_(0, idx, ones)
     del idx, ones
+    if device.type == 'cuda':
+        release_cache(device)       # (the blocks of step 3 are PyTorch tensors: the cache serves them, release_cache)
 
-    # ── 3. Marginals as float32 (exact for L < 2^24 = 16M) ────────────────
-    c3f = cnt3_flat.view(batch, B, B, B).float()        # (batch, B, B, B) f32
-    del cnt3_flat
+    # ── 3. Marginals as exact integer sums, each rounded once to float32 ──
+    # The sums are int32 like the counts (a sum of a pair is at most N, which the int32 counts hold already), so
+    # they are exact and no int64 copy of the counts is made.
+    c3i = cnt3_flat.view(batch, B, B, B)
+    cnt2a = c3i.sum(dim=3, dtype=torch.int32).float()   # (batch, B, B) f32
+    cnt2b = c3i.sum(dim=1, dtype=torch.int32).float()   # (batch, B, B) f32
+    cnt1  = c3i.sum(dim=(1, 3), dtype=torch.int32).float()  # (batch, B)   f32
+    c3f = c3i.float()                                   # (batch, B, B, B) f32
+    del cnt3_flat, c3i
 
-    # ── 4. Marginals + TE formula ─────────────────────────────────────────
-    cnt2a = c3f.sum(dim=3)                              # (batch, B, B) f32
-    cnt2b = c3f.sum(dim=1)                              # (batch, B, B) f32
-    cnt1  = c3f.sum(dim=(1, 3))                         # (batch, B)   f32
+    # ── 4. TE formula ─────────────────────────────────────────────────────
 
     # TE = sum (c3/N) * log2( c3*c1 / (c2a*c2b) )
     # Peak: c3f + numer + denom + cnt2a + cnt2b = 3*B^3*4 + 2*B^2*4
@@ -114,9 +124,19 @@ def _compute_te_batch(
     numer.mul_(c3f)              # numer = c3f * log2(ratio)
     # When c3f=0: numer was 0, log2(0/x)=-inf, 0*(-inf)=NaN -> fix:
     numer.nan_to_num_(0.0)
-    te = numer.sum(dim=(1, 2, 3)).div_(N)
-    del numer, c3f
-    return te
+    # Sum of the B^3 terms of each pair by halving in place: the upper half is added to the lower half until one
+    # term is left. The order of the additions follows B only, so the value of a pair does not follow the batch
+    # it is computed in (a reduction over the whole batch orders its additions by the batch shape).
+    terms = numer.view(batch, B3)
+    width = B3
+    while width > 1:
+        half = width // 2
+        terms[:, :half].add_(terms[:, width - half:width])
+        width -= half
+    te = terms[:, 0].div(N)
+    del terms, numer, c3f
+    # A plug-in TE is not negative: a value below 0 is float rounding and is stored as 0.
+    return torch.where(te > 0, te, torch.zeros_like(te))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -137,8 +157,9 @@ def _peak_bytes_per_pair(B: int, T: int, K: int, tau: int = 1) -> int:
         idx(int64) + ones(int32) + cnt3_flat(int32).
         => N*8 + N*4 + B^3*4  =  12*N + 4*B^3
 
-    Phase 3 (Float conversion):
-        cnt3_flat(int32) + c3f(f32) coexist before del cnt3_flat.
+    Phase 3 (Marginals and float conversion):
+        cnt3_flat(int32) + c3f(f32) coexist before del cnt3_flat (the
+        marginals are int32 sums of the counts: no int64 copy of them).
         => 2*B^3*4  =  8*B^3
 
     Phase 4 (Marginals + TE):
@@ -158,6 +179,67 @@ def _peak_bytes_per_pair(B: int, T: int, K: int, tau: int = 1) -> int:
     return max(p_extract, p_hist, p_conv, p_te)
 
 
+def _batch_blocks(B: int, T: int, K: int, tau: int = 1, batch: int = 1, item_bytes: int = 4) -> tuple:
+    """The device blocks that ``_compute_te_batch`` holds at one time for a batch of ``batch`` pairs and bins of
+    ``item_bytes`` bytes, at each of its peaks (the batch releases the cached blocks of the allocator after step 1
+    and after step 2, so a step holds only these blocks; a block freed and taken again with the same size counts
+    once, and the freed int32 sum and int32 cnt1 blocks of step 3 stay cached in step 4):
+
+    1. target bins, xt1, xt (source and yt take the blocks of target and xt), the row offsets and their product
+    2. idx, ones, cnt3
+    3. cnt3, c3f, cnt2a, cnt2b and the int32 sum block, cnt1 and its int32 sum
+    4. c3f, numer, denom, cnt2a, cnt2b, the int32 sum block, cnt1 and its int32 sum, the TE values
+    """
+    b = int(batch)
+    L = int(T) - int(tau)
+    N = L * int(K)
+    B = int(B)
+    rows, wide, small = int(T) * int(K) * int(item_bytes) * b, 8 * N * b, 8 * b
+    counts, plane, line = 4 * B ** 3 * b, 4 * B * B * b, 4 * B * b
+    return ((rows, wide, wide, small, small, small, small),
+            (wide, 4 * N * b, counts, small, small, small),
+            (counts, counts, plane, plane, plane, line, line, small, small, small),
+            (counts, counts, counts, plane, plane, plane, line, line, small, small, small, 4 * b))
+
+
+def _batch_reserved_bytes(B: int, T: int, K: int, tau: int = 1, batch: int = 1, item_bytes: int = 4,
+                          held: tuple = (), device=None) -> int:
+    """Device bytes of the segments of the PyTorch allocator that a batch of ``_compute_te_batch`` needs: the most
+    over its steps (_batch_blocks) of tenex.kernels.reserved_bytes, which models the 2 MiB segments of its small pool,
+    the shared 20 MiB segments of the blocks below 10 MiB and the 2 MiB rounding of the larger ones. ``held``: blocks
+    allocated beside the batch (for example the bins of a gene block), whose segments the blocks of the batch share,
+    counted with it; beside the held free blocks of CUDA device ``device`` (None: from an empty cache)."""
+    from tenex.kernels import reserved_bytes
+    return max(reserved_bytes(*held, *step, device=device) for step in _batch_blocks(B, T, K, tau, batch, item_bytes))
+
+
+def _batch_within(B: int, T: int, K: int, tau: int, room: int, available: int, item_bytes: int = 4, device=None,
+                  name: str = "Scatter-Add") -> int:
+    """Pairs of one batch whose segments (_batch_reserved_bytes) fit ``room`` bytes: a multiple of 64 from 64 on,
+    else as many as fit, at least one. A pair whose batch exceeds the ``available`` device bytes cannot run in any
+    batch: ValueError before any work. The values of a pair do not depend on its batch."""
+    def need(pairs):
+        return _batch_reserved_bytes(B, T, K, tau, pairs, item_bytes, device=device)
+
+    one = need(1)
+    if one > available:
+        from tenex._memory_plan import refusal
+        raise refusal(f"one gene pair of the {name} kernel", one, available, device,
+                      suffix="; coarsening=True (the default) or bin_max_fix bound the bins")
+    if one > room:
+        return 1
+    low, high = 1, 2
+    while need(high) <= room:
+        low, high = high, 2 * high
+    while high - low > 1:
+        middle = (low + high) // 2
+        if need(middle) <= room:
+            low = middle
+        else:
+            high = middle
+    return (low // 64) * 64 if low >= 64 else low
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Batch-size selection: heuristic (default) + runtime auto-tuning (optional)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -170,20 +252,24 @@ def _heuristic_batch_size(
     B: int, T: int, K: int,
     device: torch.device,
     tau: int = 1,
+    item_bytes: int = 4,
 ) -> int:
     """
-    VRAM-aware batch size heuristic (deterministic, zero cost).
+    VRAM-aware default batch size (no measurement). It follows the free memory of the device; the value of a
+    pair does not follow the batch it is computed in (see _compute_te_batch), so the batch changes the speed
+    and the memory only.
 
-    Two-stage budget:
+    Two stages:
     1. L2-based throughput target (350x L2 cache size).
-    2. VRAM safety cap: free - reserve (128 MB or 20% of free, whichever larger).
-       Critical for small-VRAM GPUs like RTX 2080 Ti (11 GB).
+    2. Memory cap: the device memory available now (free memory and the unused cache of the PyTorch
+       allocator), which the segments of a batch (_batch_reserved_bytes, bins of ``item_bytes`` bytes) must fit.
 
     Falls back to 17% of total VRAM when L2 size is unavailable.
     """
-    torch.cuda.empty_cache()
+    from tenex._device_calls import hold_pending
+    hold_pending()                  # a memory plan takes the pending GPUs of its call, before it frees the cache
+    release_cache(device)
     free, total = torch.cuda.mem_get_info(device)
-    peak_pp = _peak_bytes_per_pair(B, T, K, tau)
 
     # Stage 1: L2-based throughput target
     props = torch.cuda.get_device_properties(device)
@@ -193,116 +279,27 @@ def _heuristic_batch_size(
     else:
         target = int(total * _FALLBACK_VRAM_FRAC)
 
-    # Stage 2: VRAM safety cap
-    reserve = max(128 * 1024 * 1024, int(free * 0.20))
-    cap = max(0, free - reserve)
+    # Stage 2: the device memory available now (_batch_reserved_bytes holds every block of a batch)
+    from tenex.kernels import available_device_bytes
+    cap = available_device_bytes(device)
     budget = min(target, cap)
 
-    bs = max(64, budget // max(peak_pp, 1))
-    bs = (bs // 64) * 64
-    return bs
-
-
-# Module-level cache: (B, T, K, tau, device_index) -> batch_size
-_tuned_bs_cache: dict[tuple, int] = {}
-
-
-def _autotune_batch_size(
-    bin_arrs: torch.Tensor,
-    B: int,
-    tau: int = 1,
-) -> int:
-    """
-    Runtime auto-tuning via geometric doubling with early stopping.
-
-    Measures actual throughput at ~7 candidate batch sizes (from max/64
-    to max, doubling each step).  Stops early when throughput declines
-    for 2 consecutive steps.  Results are cached per (data_shape, GPU).
-
-    Cost: ~1-3 seconds on first call.  Zero on subsequent calls.
-    Thread-safe for multi-GPU (each device calibrates independently).
-    """
-    device = bin_arrs.device
-    T, K = bin_arrs.shape[1], bin_arrs.shape[2]
-    dev_idx = device.index if device.index is not None else 0
-    key = (B, T, K, tau, dev_idx)
-
-    cached = _tuned_bs_cache.get(key)
-    if cached is not None:
-        return cached
-
-    peak_pp = _peak_bytes_per_pair(B, T, K, tau)
-    n_vars = bin_arrs.shape[0]
-
-    torch.cuda.empty_cache()
-    free, _ = torch.cuda.mem_get_info(device)
-    max_bs = int(free * 0.90) // peak_pp
-    max_bs = max(64, (max_bs // 64) * 64)
-
-    # ~7 candidates: start from max/64, double up to max
-    start = max(64, (max_bs // 64 // 64) * 64)
-
-    best_bs = start
-    best_pps = 0.0
-    decline = 0
-    tested = []
-
-    bs = start
-    while bs <= max_bs and decline < 2:
-        actual = min((bs // 64) * 64, max_bs)
-        actual = max(actual, 64)
-
-        t_g = torch.randint(0, n_vars, (actual,), device=device, dtype=torch.int64)
-        s_g = torch.randint(0, n_vars, (actual,), device=device, dtype=torch.int64)
-
-        # warmup
-        _compute_te_batch(bin_arrs, t_g, s_g, B, tau)
-        torch.cuda.synchronize()
-
-        # measure
-        t0 = time.perf_counter()
-        _compute_te_batch(bin_arrs, t_g, s_g, B, tau)
-        torch.cuda.synchronize()
-        t1 = time.perf_counter()
-
-        pps = actual / max(t1 - t0, 1e-9)
-        tested.append((actual, pps))
-
-        if pps > best_pps:
-            best_pps = pps
-            best_bs = actual
-            decline = 0
-        else:
-            decline += 1
-
-        del t_g, s_g
-        torch.cuda.empty_cache()
-        bs *= 2
-
-    _tuned_bs_cache[key] = best_bs
-    vprint(f"[TENEX] auto-tuned batch_size={best_bs:,} "
-          f"({best_bs * peak_pp / 2**30:.1f} GB, "
-          f"{best_pps:,.0f} pairs/s) on cuda:{dev_idx} "
-          f"[tested {len(tested)} sizes]")
-    return best_bs
+    return _batch_within(B, T, K, tau, budget, cap, item_bytes, device=device)
 
 
 def _auto_batch_size(
     bin_arrs: torch.Tensor,
     B: int,
     tau: int = 1,
-    autotune: bool = False,
 ) -> int:
     """
-    Choose batch_size that maximises GPU throughput without OOM.
+    Choose batch_size that maximizes GPU throughput without OOM.
 
     Parameters
     ----------
-    bin_arrs  : discretised data tensor (on GPU)
+    bin_arrs  : discretized data tensor (on GPU)
     B         : b_max (number of histogram bins per dimension)
     tau        : time delay
-    autotune  : if True, run runtime calibration (slower but more accurate).
-                if False (default), use deterministic heuristic.
 
     For multi-GPU, each device selects its own batch size independently.
     """
@@ -311,11 +308,7 @@ def _auto_batch_size(
         return 2048
 
     T, K = bin_arrs.shape[1], bin_arrs.shape[2]
-
-    if autotune:
-        return _autotune_batch_size(bin_arrs, B, tau)
-
-    return _heuristic_batch_size(B, T, K, device, tau)
+    return _heuristic_batch_size(B, T, K, device, tau, bin_arrs.element_size())
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -325,37 +318,41 @@ def _auto_batch_size(
 def compute_te_scatter_add(
     bin_arrs: torch.Tensor,   # (n_vars, T, K) int32 -- already on device
     pairs:    torch.Tensor,   # (n_pairs, 2) int64    -- already on device
-    B:        int,
+    n_bins:        int,
     tau:       int = 1,
     batch_size: Optional[int] = None,
-    autotune: bool = False,
 ) -> np.ndarray:              # (n_pairs,) float32
     """
     Compute Transfer Entropy for all variable pairs on one GPU device (scatter_add path).
 
     Uses a scatter_add-based histogram (O(N) per pair). No torch.unique overhead.
-    Works for any B (no SMEM size constraint).
+    Works for any n_bins (no SMEM size constraint).
 
     Parameters
     ----------
-    bin_arrs   : discretised expression array (n_vars, T, K), int32 on GPU
+    bin_arrs   : discretized expression array (n_vars, T, K), int32 on GPU
     pairs      : (n_pairs, 2) -- column 0 = target, column 1 = source
-    B          : global max-bin + 1 (from preprocess.discretize)
+    n_bins     : global max-bin + 1 (from preprocess.discretize)
     tau         : time delay (default 1)
-    batch_size : pairs per GPU batch (auto-selected if None)
-    autotune   : use runtime calibration for batch_size (default False)
+    batch_size : pairs per GPU batch (auto-selected if None); the values do not follow it
 
     Returns
     -------
     entropies  : (n_pairs,) float32 numpy array
     """
-    device = bin_arrs.device
     n_pairs = pairs.shape[0]
+    if n_pairs == 0:
+        return np.empty(0, dtype=np.float32)
 
     if batch_size is None:
-        batch_size = _auto_batch_size(bin_arrs, B, tau=tau, autotune=autotune)
+        batch_size = _auto_batch_size(bin_arrs, n_bins, tau=tau)
+    elif isinstance(batch_size, (bool, np.bool_)) or not isinstance(batch_size, (int, np.integer)):
+        raise TypeError(f"batch_size must be a positive integer or None; got {batch_size!r}")
+    elif batch_size < 1:
+        raise ValueError(f"batch_size must be a positive integer or None; got {batch_size!r}")
 
-    entropy_list: list[torch.Tensor] = []
+    # The TE values of each batch go to the host as the batch is done, so that the device holds one batch.
+    entropies = np.empty(n_pairs, dtype=np.float32)
 
     for beg in range(0, n_pairs, batch_size):
         end = min(beg + batch_size, n_pairs)
@@ -365,11 +362,12 @@ def compute_te_scatter_add(
             bin_arrs,
             batch_pairs[:, 0],
             batch_pairs[:, 1],
-            B, tau,
+            n_bins, tau,
         )
-        entropy_list.append(te)
+        entropies[beg:end] = te.cpu().numpy()
+        del te
 
-    return torch.cat(entropy_list).cpu().numpy()
+    return entropies
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -379,35 +377,35 @@ def compute_te_scatter_add(
 def compute_te_scatter_add_multi_gpu(
     bin_arrs_cpu: torch.Tensor,   # (n_vars, T, K) int32 on CPU
     pairs_cpu:    np.ndarray,     # (n_pairs, 2) int32
-    B:            int,
+    n_bins:            int,
     device_ids:   list,
     tau:           int = 1,
     batch_size:   Optional[int] = None,
-    autotune:     bool = False,
 ) -> np.ndarray:
     """
     Distribute scatter_add TE computation across multiple GPUs (thread pool).
 
-    Each GPU independently selects its own optimal batch size (via heuristic
-    or auto-tuning), so heterogeneous GPU setups are handled correctly.
+    Each GPU selects its own batch size (from its free memory), so
+    heterogeneous GPU setups are handled correctly.
 
     Parameters
     ----------
-    bin_arrs_cpu : discretised data on CPU (copied to each GPU)
+    bin_arrs_cpu : discretized data on CPU (copied to each GPU)
     pairs_cpu    : all (target, source) pairs as numpy int32 array
-    B            : global max-bin + 1
+    n_bins       : global max-bin + 1
     device_ids   : list of CUDA device indices, e.g. [0, 1, 2, 3]
     tau           : time delay
-    batch_size   : per-GPU batch size (auto if None)
-    autotune     : use runtime calibration for batch_size (default False)
+    batch_size   : batch size on each GPU (auto if None)
     """
-    from concurrent.futures import ThreadPoolExecutor
+    from tenex._worker_pool import ThreadPoolExecutor
     from concurrent.futures import as_completed
 
     from tenex.kernels import _try_pin
 
     n_gpus  = len(device_ids)
     n_pairs = len(pairs_cpu)
+    if n_pairs == 0:
+        return np.empty(0, dtype=np.float32)
     chunk   = math.ceil(n_pairs / n_gpus)
 
     # Pin CPU tensor for async H2D transfer
@@ -427,17 +425,30 @@ def compute_te_scatter_add_multi_gpu(
 
         # Async transfer from pinned memory
         arr = bin_pinned.to(device, non_blocking=True)
-        p   = torch.from_numpy(pairs_cpu[beg:end].astype(np.int64)).to(device)
 
         bs = batch_size
         if bs is None:
-            bs = _auto_batch_size(arr, B, tau=tau, autotune=autotune)
+            bs = _auto_batch_size(arr, n_bins, tau=tau)
 
-        ents = compute_te_scatter_add(arr, p, B, tau=tau, batch_size=bs)
+        # The pairs of this GPU go to the device in chunks planned together with the batch (at most the pairs of
+        # a chunk) from one reading of the memory available; a pair has the same value in any chunk and batch.
+        from tenex.kernels import available_device_bytes
+        from tenex.kernels import pair_chunk
+        T, K = arr.shape[1], arr.shape[2]
+        pairs_per_chunk = pair_chunk(
+            end - beg, available_device_bytes(device),
+            batch_bytes=lambda pairs: _batch_reserved_bytes(n_bins, T, K, tau, min(bs, pairs), arr.element_size(),
+                                                            device=device), device=device)
+        ents = np.empty(end - beg, dtype=np.float32)
+        for start in range(beg, end, pairs_per_chunk):
+            stop = min(start + pairs_per_chunk, end)
+            p = torch.from_numpy(pairs_cpu[start:stop].astype(np.int64)).to(device)
+            ents[start - beg:stop - beg] = compute_te_scatter_add(arr, p, n_bins, tau=tau, batch_size=bs)
+            del p
         return gpu_rank, ents
 
     with ThreadPoolExecutor(max_workers=n_gpus) as pool:
-        futures = [pool.submit(_run, i) for i in range(n_gpus)]
+        futures = [pool.submit(carried(_run), i) for i in range(n_gpus)]
         for fut in as_completed(futures):
             rank, ents = fut.result()
             results[rank] = ents
@@ -453,15 +464,27 @@ from tenex.kernels import TEKernel
 
 
 class ScatterAddKernel(TEKernel):
-    """Universal fallback TE kernel using scatter_add (CPU or GPU)."""
+    """Reference TE kernel using scatter_add (CPU or GPU), run only by name."""
 
     @property
     def name(self) -> str:
-        return "scatter_add"
+        return "Scatter-Add"
 
     def supports(self, b_max, on_cuda, smem_optin, smem_bytes,
                  n_per_var, source_filter) -> bool:
-        return True  # universal fallback -- always supported
+        return True
+
+    @property
+    def auto_selectable(self) -> bool:
+        return False
+
+    def heuristic_batch_size(self, bin_arrs, b_max, tau=1):
+        """The batch of _heuristic_batch_size: the segments of a batch (_batch_reserved_bytes, bins of the
+        element size of ``bin_arrs``) within the L2 target and the device memory available now."""
+        if not bin_arrs.device.type.startswith('cuda'):
+            return 2048
+        return _heuristic_batch_size(b_max, bin_arrs.shape[1], bin_arrs.shape[2], bin_arrs.device, tau,
+                                     bin_arrs.element_size())
 
     def compute_single_gpu(self, bin_arrs, pairs, b_max, n_per_var,
                            tau, batch_size, device, **kwargs):
