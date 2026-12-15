@@ -19,7 +19,10 @@
 #include <string>
 #include <vector>
 
+#if defined(TENEX_WITH_CUDA) || __has_include(<c10/core/AllocatorConfig.h>)
 #include <c10/core/AllocatorConfig.h>
+#define TNX_HAS_ALLOCATOR_CONFIG 1
+#endif
 
 #include "kernel_stack_stage.h"
 #include "memory_refusal.h"
@@ -270,8 +273,13 @@ struct AllocatorRules {
     static int64_t request(int64_t size) {
         constexpr int64_t unit = 512;
         if (size < unit) return unit;
+#if defined(TNX_HAS_ALLOCATOR_CONFIG)
         const size_t divisions =
             c10::CachingAllocator::AcceleratorAllocatorConfig::roundup_power2_divisions(static_cast<size_t>(size));
+#else
+        // PyTorch 2.2 CPU builds have no configurable CUDA allocation policy.
+        constexpr size_t divisions = 0;
+#endif
         const uint64_t value = static_cast<uint64_t>(size);
         if (divisions > 1 && value > static_cast<uint64_t>(unit) * divisions && (value & (value - 1)) != 0) {
             uint64_t floor = 1;
@@ -307,8 +315,9 @@ struct AllocatorRules {
 };
 
 inline AllocatorRules allocator_rules() {
-    using Config = c10::CachingAllocator::AcceleratorAllocatorConfig;
     AllocatorRules rules;
+#if defined(TNX_HAS_ALLOCATOR_CONFIG)
+    using Config = c10::CachingAllocator::AcceleratorAllocatorConfig;
 #if defined(TENEX_WITH_CUDA)
     if (c10::cuda::CUDACachingAllocator::name() != "native")
         throw tenex_memory::UnsupportedAllocatorSettings(
@@ -324,8 +333,11 @@ inline AllocatorRules allocator_rules() {
         rules.max_split = static_cast<int64_t>(max_split);
     rules.non_split_rounding = static_cast<int64_t>(Config::max_non_split_rounding_size());
     rules.large_segment = static_cast<int64_t>(Config::large_segment_size());
+#endif
     return rules;
 }
+
+#undef TNX_HAS_ALLOCATOR_CONFIG
 
 // The bytes of the new segments of the PyTorch caching allocator that blocks of the given sizes (made in the order
 // given and held at one time) take beside the free blocks `small_free` (of its small pool) and `large_free` (of its

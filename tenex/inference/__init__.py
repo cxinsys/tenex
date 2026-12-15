@@ -267,7 +267,7 @@ def bh_fdr_gpu(p_values: torch.Tensor, fdr: float) -> torch.Tensor:
             return _bh_adjusted_in_buckets(p_values)
         try:
             return _bh_adjusted_one_sort(p_values, m)
-        except torch.OutOfMemoryError:
+        except torch.cuda.OutOfMemoryError:
             # the cached segments of other blocks held what the plan counted as room: the buckets (the same bits)
             release_cache(p_values.device)
             return _bh_adjusted_in_buckets(p_values)

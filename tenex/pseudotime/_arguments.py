@@ -308,9 +308,9 @@ EIGHT_BIT_FLOATS = frozenset(getattr(torch, name) for name in (
 # The real types whose values the functions convert (to float64 where they are not float32 or
 # float64).
 REAL_DTYPES = frozenset({
-    torch.bool, torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64, torch.uint16,
-    torch.uint32, torch.uint64, torch.float16, torch.bfloat16, torch.float32,
-    torch.float64}) | EIGHT_BIT_FLOATS
+    torch.bool, torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64,
+    torch.float16, torch.bfloat16, torch.float32, torch.float64}) | EIGHT_BIT_FLOATS | frozenset(
+        getattr(torch, name) for name in ("uint16", "uint32", "uint64") if hasattr(torch, name))
 
 # The types of numeric cluster labels.
 LABEL_DTYPES = REAL_DTYPES - EIGHT_BIT_FLOATS

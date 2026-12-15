@@ -2371,7 +2371,7 @@ def _pooled_p_values(
             ss[a:b] = acc.cpu().numpy()
             ok[a:b] = ((acc > 0) & (n_distinct >= max(min_distinct, 2))).cpu().numpy()
             del acc, m, n_distinct
-        except torch.OutOfMemoryError:
+        except torch.cuda.OutOfMemoryError:
             # the plan took the memory of the device as it was before this chunk: another process or the cache of the
             # allocator can leave less. The chunk is computed again in halves (the values do not depend on the
             # chunks); a chunk of one pair that does not fit raises.
@@ -2466,7 +2466,7 @@ def _pooled_p_values(
                                            device=dev) <= available:
             try:
                 guard.keep_on(dev, variables)
-            except torch.OutOfMemoryError:
+            except torch.cuda.OutOfMemoryError:
                 guard.release()
     try:
         _pooled_device_ranks(p, dev, N, P, ok, strata, z_obs, mu, ss, obs, guard,
@@ -2545,7 +2545,7 @@ def _pooled_device_ranks(p, dev, N, P, ok, strata, z_obs, mu, ss, obs, guard, pa
             short = False
             try:
                 s = chunk64(slice(a, b))
-            except torch.OutOfMemoryError:
+            except torch.cuda.OutOfMemoryError:
                 # the plan took the memory of the device as it was before this step: another process or the cache of
                 # the allocator can leave less. The step is loaded again in halves.
                 if b - a <= 1:
@@ -2576,7 +2576,7 @@ def _pooled_device_ranks(p, dev, N, P, ok, strata, z_obs, mu, ss, obs, guard, pa
                                                                 minlength=hits.numel()),
                                            _tail_counts(vals) if first == 0 and guard is None else None))
                         del vals
-                    except torch.OutOfMemoryError:
+                    except torch.cuda.OutOfMemoryError:
                         if j - i <= 1:
                             raise
                         short = True

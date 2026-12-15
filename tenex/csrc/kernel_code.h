@@ -19,6 +19,7 @@
 // which register its module too), at namespace scope after one of its kernels; every translation unit with kernels
 // registers its module (tests/test_kernel_code_preload.py scans the sources).
 #include <cuda_runtime.h>
+#include <cuda/atomic>
 
 #if defined(_WIN32)
 // (Windows: the one Win32 function of this header, as kernel32 declares it; <windows.h> stays out of the translation
@@ -156,27 +157,38 @@ TENEX_KERNEL_CODE_HIDDEN inline uint64_t*& image_words() {
     static uint64_t* words = own;
     return words;
 }
+// The same process-owned 64-bit words are shared across extensions. Use
+// system-scope references for host atomics on both MSVC and GNU toolchains.
+using ImageWord = cuda::atomic_ref<uint64_t, cuda::thread_scope_system>;
+inline uint64_t load_image_word(int index) {
+    return ImageWord(image_words()[index]).load(cuda::std::memory_order_acquire);
+}
 inline bool image_resident(LibraryImage image, int device) {
     if (device < 0 || device >= 64) return false;
-    return ((__atomic_load_n(&image_words()[image], __ATOMIC_ACQUIRE) >> device) & 1u) != 0;
+    return ((load_image_word(image) >> device) & 1u) != 0;
 }
 inline void mark_image_resident(LibraryImage image, int device) {
-    if (device >= 0 && device < 64) __atomic_fetch_or(&image_words()[image], uint64_t{1} << device, __ATOMIC_ACQ_REL);
+    if (device >= 0 && device < 64)
+        ImageWord(image_words()[image]).fetch_or(uint64_t{1} << device, cuda::std::memory_order_acq_rel);
 }
 // The cuBLAS and cuSOLVER handles that live on `device` as far as the package knows them (made by create_blas_handle,
 // after require_solver_handle_room, and the handles of PyTorch once made through the package; a handle that a library
 // made outside the package is not counted).
 inline uint64_t live_library_handles(int device) {
     if (device < 0 || device >= 64) return 0;
-    return __atomic_load_n(&image_words()[kLiveLibraryHandles + device], __ATOMIC_ACQUIRE);
+    return load_image_word(kLiveLibraryHandles + device);
 }
 // Counts a handle made (+1) or destroyed (-1) on `device`; returns the count after it.
 inline uint64_t add_live_library_handle(int device, int delta) {
     if (device < 0 || device >= 64) return 0;
-    uint64_t* word = &image_words()[kLiveLibraryHandles + device];
-    if (delta > 0) return __atomic_add_fetch(word, uint64_t(delta), __ATOMIC_ACQ_REL);
-    uint64_t now = __atomic_load_n(word, __ATOMIC_ACQUIRE);
-    while (now > 0 && !__atomic_compare_exchange_n(word, &now, now - 1, true, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    ImageWord word(image_words()[kLiveLibraryHandles + device]);
+    if (delta > 0) {
+        const uint64_t increment = static_cast<uint64_t>(delta);
+        return word.fetch_add(increment, cuda::std::memory_order_acq_rel) + increment;
+    }
+    uint64_t now = word.load(cuda::std::memory_order_acquire);
+    while (now > 0 && !word.compare_exchange_weak(now, now - 1, cuda::std::memory_order_acq_rel,
+                                                 cuda::std::memory_order_acquire)) {
     }
     return now > 0 ? now - 1 : 0;
 }
@@ -185,11 +197,11 @@ inline uint64_t add_live_library_handle(int device, int delta) {
 inline void set_image_words(uint64_t* words) {
     if (words == nullptr || words == image_words()) return;
     for (int image = 0; image < kLiveLibraryHandles; ++image)
-        __atomic_fetch_or(&words[image], __atomic_load_n(&image_words()[image], __ATOMIC_ACQUIRE), __ATOMIC_ACQ_REL);
+        ImageWord(words[image]).fetch_or(load_image_word(image), cuda::std::memory_order_acq_rel);
     for (int word = kLiveLibraryHandles; word < kLiveLibraryHandles + 64; ++word)
-        __atomic_fetch_add(&words[word], __atomic_load_n(&image_words()[word], __ATOMIC_ACQUIRE), __ATOMIC_ACQ_REL);
+        ImageWord(words[word]).fetch_add(load_image_word(word), cuda::std::memory_order_acq_rel);
     for (int image = kLiveLibraryHandles + 64; image < kImageWords; ++image)
-        __atomic_fetch_or(&words[image], __atomic_load_n(&image_words()[image], __ATOMIC_ACQUIRE), __ATOMIC_ACQ_REL);
+        ImageWord(words[image]).fetch_or(load_image_word(image), cuda::std::memory_order_acq_rel);
     image_words() = words;
 }
 

@@ -184,7 +184,7 @@ def _host_bytes():
 def _device_short_of_memory(error):
     """Whether an error of the CLR on the device is a device without memory: torch.OutOfMemoryError, or the CUDA error
     "out of memory" (torch.AcceleratorError, a RuntimeError) when the driver could not load the code of a kernel."""
-    return isinstance(error, torch.OutOfMemoryError) or (isinstance(error, RuntimeError) and
+    return isinstance(error, torch.cuda.OutOfMemoryError) or (isinstance(error, RuntimeError) and
                                                          "out of memory" in str(error))
 
 

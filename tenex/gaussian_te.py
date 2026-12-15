@@ -2245,7 +2245,7 @@ def _find_degenerate(src: np.ndarray, args: dict, device: int, device_csr, max_g
 # The errors of a native call that _out_of_memory may take for a failed device allocation: those of the PyTorch
 # allocator and of CUDA (RuntimeError), and the typed refusal of a cuBLAS handle that the call could not make
 # (MemoryRefusalError of the extension, a ValueError). Any other error goes on as it is.
-_ALLOCATION_ERRORS = (torch.OutOfMemoryError, RuntimeError, ValueError)
+_ALLOCATION_ERRORS = (torch.cuda.OutOfMemoryError, RuntimeError, ValueError)
 
 
 def _out_of_memory(error: BaseException) -> bool:
@@ -2254,7 +2254,7 @@ def _out_of_memory(error: BaseException) -> bool:
     (create_blas_handle, blas_handle_room.h). It counts as a failed allocation, as the untyped status 3 of cublasCreate
     did, so the item, block or launch runs again in smaller parts and the least part ends with the typed refusal. No
     other ValueError is one."""
-    if isinstance(error, torch.OutOfMemoryError):
+    if isinstance(error, torch.cuda.OutOfMemoryError):
         return True
     text = str(error)
     if isinstance(error, ValueError):

@@ -13,7 +13,9 @@
 #pragma once
 
 #include <ATen/Parallel.h>
+#if __has_include(<c10/util/ParallelGuard.h>)
 #include <c10/util/ParallelGuard.h>
+#endif
 
 #include <algorithm>
 #include <cstdint>
@@ -41,6 +43,12 @@ inline int64_t host_threads() {
 template <class Function>
 void parallel_for(int64_t begin, int64_t end, int64_t grain_size, const Function& function) {
     if (begin >= end) return;
+#if !__has_include(<c10/util/ParallelGuard.h>)
+    // PyTorch 2.2 on Intel macOS has no guard for nested ATen regions.
+    // Keep this loop on its caller so ATen controls the only thread pool.
+    function(begin, end);
+    tnx_traj::throw_if_stopped();
+#else
     const int64_t iterations = end - begin;
     const int64_t threads = host_threads();
     if (iterations <= std::max<int64_t>(grain_size, 1) || threads < 2 || inside_parallel_region()) {
@@ -75,6 +83,7 @@ void parallel_for(int64_t begin, int64_t end, int64_t grain_size, const Function
         if (saved != 1) omp_set_num_threads(saved);
 #endif
     });
+#endif
 }
 
 // Gives the threads of the pool of OpenMP the default floating-point state for the rest of the running host call of

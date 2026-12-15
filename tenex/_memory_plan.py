@@ -1327,7 +1327,8 @@ class MemoryRefusal(ValueError):
 
 def _out_of_memory_error():
     import torch
-    return torch.OutOfMemoryError
+    # PyTorch 2.2 exposes the same exception only in torch.cuda.
+    return torch.cuda.OutOfMemoryError
 
 
 class MemoryRetryRefusal(MemoryRefusal, _out_of_memory_error()):
@@ -2047,7 +2048,7 @@ def retry_out_of_memory(call, devices=None):
         while final is None:
             try:
                 return call()
-            except torch.OutOfMemoryError as error:
+            except torch.cuda.OutOfMemoryError as error:
                 failed = _failed_devices(error, devices)
                 if not failed or _final(error):
                     raise

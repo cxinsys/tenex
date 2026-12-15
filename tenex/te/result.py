@@ -60,7 +60,7 @@ class _SourceRowsOutput:
                     full = torch.full((self.n, self.n), self.fill, dtype=self.rows.dtype, device=device)
                     full[torch.as_tensor(self.src_idx, device=device)] = self.rows
                 return full
-            except torch.OutOfMemoryError:
+            except torch.cuda.OutOfMemoryError:
                 pass
         return torch.from_numpy(self.host())
 

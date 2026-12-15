@@ -338,7 +338,7 @@ def _each_chunk(work, total, step, name=None):
         stop = min(total, start + step)
         try:
             work(start, stop)
-        except torch.OutOfMemoryError:
+        except torch.cuda.OutOfMemoryError:
             if step == 1:
                 raise
             step = max(1, step // 2)
@@ -650,7 +650,7 @@ def _infinite_select_device(te_matrix, n, src_idx, m, fdr, device):
         return None
     try:
         return _infinite_select_chunks(read, read_at, m, fdr, zc, native, device)
-    except torch.OutOfMemoryError:
+    except torch.cuda.OutOfMemoryError:
         # an allocation beyond the plan (the candidates of the native step) did not fit: the host route (the same
         # pairs)
         release_cache(device)

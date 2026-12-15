@@ -44,7 +44,7 @@ def _to_host(value):
     if isinstance(value, np.ndarray):
         return value
     import torch
-    if value.dtype == torch.uint16:
+    if value.dtype == getattr(torch, "uint16", None):
         # NumPy has uint16; the copy goes through the signed view of the same bits.
         return _to_host(value.view(torch.int16)).view(np.uint16)
     nbytes = value.numel() * value.element_size()

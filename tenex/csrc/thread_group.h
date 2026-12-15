@@ -136,6 +136,13 @@ void start(std::vector<std::thread>& threads, OutsideStage, Args&&... args) {
     started_thread_counter().fetch_add(1);
 }
 
+// Keep the destructor outside the generic lambda so Apple Clang emits a
+// definition even when a worker captures a translation-unit-local type.
+struct LeaveStage {
+    void (*leave)();
+    ~LeaveStage() { leave(); }
+};
+
 // Starts a thread of a pool: threads.emplace_back(args...), after the count of the test-only switch, in the stage of
 // the calling thread when it is inside one (StageHooks).
 template <class... Args>
@@ -147,10 +154,7 @@ void start(std::vector<std::thread>& threads, Args&&... args) {
         threads.emplace_back(
             [hooks, groups](auto&& function, auto&&... arguments) {
                 hooks.enter(groups);
-                struct Leave {
-                    void (*leave)();
-                    ~Leave() { leave(); }
-                } const leave{hooks.leave};
+                const LeaveStage leave{hooks.leave};
                 std::invoke(std::forward<decltype(function)>(function),
                             std::forward<decltype(arguments)>(arguments)...);
             },
