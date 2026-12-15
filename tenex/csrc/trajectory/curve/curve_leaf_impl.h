@@ -5,6 +5,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 #include "curve_leaf.h"
 
@@ -15,7 +16,7 @@ void evaluate(const double* x, int64_t d, const double* start, const double* dir
               int64_t first_segment, Best* best) {
     using D = typename O::D;
     using M = typename O::M;
-    const D zero = O::zero(), one = O::set1(1.0), infinity = O::set1(1.0 / 0.0);
+    const D zero = O::zero(), one = O::set1(1.0), infinity = O::set1(std::numeric_limits<double>::infinity());
     D lane_distance = infinity, lane_index = infinity, lane_fraction = zero;
     M lane_finite = O::all_true();
     for (int64_t v = 0; v < k_leaf; v += O::W) {
@@ -53,7 +54,7 @@ void evaluate(const double* x, int64_t d, const double* start, const double* dir
     O::store(indices, lane_index);
     O::store(fractions, lane_fraction);
     for (int lane = 0; lane < O::W; ++lane) {
-        if (!(indices[lane] < 1.0 / 0.0)) continue;   // no candidate in this lane
+        if (!(indices[lane] < std::numeric_limits<double>::infinity())) continue;   // no candidate in this lane
         const int64_t k = static_cast<int64_t>(indices[lane]);
         if (distances[lane] < best->distance || (distances[lane] == best->distance && k < best->segment)) {
             best->distance = distances[lane];

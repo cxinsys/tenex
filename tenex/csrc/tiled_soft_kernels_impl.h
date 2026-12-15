@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 #include "tiled_principal_graph_core.h"
 #include "tiled_soft_kernels.h"
@@ -187,7 +188,7 @@ void nearest_bucket(const double* cells, int64_t count, const unsigned char* ski
     for (int64_t q = 0; q < count; ++q) {
         if (skip[q]) continue;
         const double* xi = cells + q * d;
-        D lane_best = O::set1(1.0 / 0.0);
+        D lane_best = O::set1(std::numeric_limits<double>::infinity());
         I lane_arg = O::set1_i(INT64_MAX);
         for (int64_t v = 0; v < kVectors; ++v) {
             D value = O::zero();

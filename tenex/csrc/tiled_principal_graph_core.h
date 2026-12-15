@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 #include "trajectory/common/traj_common.h"
 #include "trajectory/elementary/elementary.h"
@@ -79,7 +80,7 @@ TNX_TRAJ_HD double box_distance_bound(const double* lo_a, const double* hi_a,
 // term is skipped.
 TNX_TRAJ_HD double underflow_gap(double sigma) {
     const double gap = (-kSoftUnderflow * sigma) * (1.0 + 0x1p-40);
-    return gap >= 0x1p-900 ? gap : 1.0 / 0.0;
+    return gap >= 0x1p-900 ? gap : std::numeric_limits<double>::infinity();
 }
 
 // soft_weight with gap = underflow_gap(sigma): the same value, without the division and exp

@@ -4648,7 +4648,7 @@ torch::Tensor crt_cross_product(torch::Tensor S, torch::Tensor TP, int64_t n_mod
 // for each series, against T for the series and 2 T for each gathered surrogate block before). The products are the
 // int32 sums of the residues, as in crt_gemm: exact integers in any order, so the result is the same bits as
 // crt_cross_residues on the gathered planes.
-// Kernel: int8 tensor-core MMA (mma.sync m16n8k32 on sm_80 and later; four m8n8k16 on sm_75) with int32 accumulators,
+// Kernel: int8 tensor-core MMA (mma.sync m16n8k32 on sm_80 and later; four m8n8k16 on sm_75, signed dot products on sm_70) with int32 accumulators,
 // C tiles of BM TP rows x BN sources, BK samples a step, two shared-memory buffers. Kernel row m is target
 // j = m / kw, block row a = m % kw (the rows of a target together, so the overlapping windows of its future and lags
 // come from the same cache lines); its products go to TP row a tb + j. The windows start at any byte, so the TP tile
@@ -4683,9 +4683,21 @@ __device__ __forceinline__ uint32_t window_smem(const void* p) {
 }
 
 __device__ __forceinline__ void window_ldmatrix(uint32_t (&r)[4], uint32_t addr) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < 750
+    // Volta has no ldmatrix. Each group of four lanes reads one 16-byte row
+    // from each of the four matrices, using the same addresses as ldmatrix.x4.
+    const int lane = threadIdx.x & 31;
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        const uint32_t row = __shfl_sync(0xffffffffu, addr, 8 * i + (lane >> 2));
+        const uint32_t word = row + 4 * (lane & 3);
+        asm volatile("ld.shared.u32 %0, [%1];" : "=r"(r[i]) : "r"(word));
+    }
+#else
     asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0, %1, %2, %3}, [%4];\n"
                  : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3])
                  : "r"(addr));
+#endif
 }
 
 // c (16 x 8) += a (16 x 32, row-major fragment) b (32 x 8, column fragment), s8 x s8 -> s32
@@ -4695,7 +4707,7 @@ __device__ __forceinline__ void window_mma(int32_t (&c)[4], const uint32_t (&a)[
                  "{%0, %1, %2, %3};\n"
                  : "+r"(c[0]), "+r"(c[1]), "+r"(c[2]), "+r"(c[3])
                  : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
-#else
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 750
     asm volatile("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\n"
                  : "+r"(c[0]), "+r"(c[1]) : "r"(a[0]), "r"(b0));
     asm volatile("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\n"
@@ -4704,6 +4716,29 @@ __device__ __forceinline__ void window_mma(int32_t (&c)[4], const uint32_t (&a)[
                  : "+r"(c[2]), "+r"(c[3]) : "r"(a[1]), "r"(b0));
     asm volatile("mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\n"
                  : "+r"(c[2]), "+r"(c[3]) : "r"(a[3]), "r"(b1));
+#else
+    // On Volta, accumulate the same signed bytes with exact int32 dot products.
+    // Lane 4*g+t owns rows g and g+8 and the two columns starting at 2*t.
+    const int col = 2 * (threadIdx.x & 3);
+#pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        int lhs[4];
+#pragma unroll
+        for (int i = 0; i < 4; ++i)
+            lhs[i] = __shfl_sync(0xffffffffu, static_cast<int>(a[i]), k, 4);
+#pragma unroll
+        for (int j = 0; j < 2; ++j) {
+            const int src = 4 * (col + j) + k;
+            const int lo = __shfl_sync(0xffffffffu, static_cast<int>(b0), src);
+            const int hi = __shfl_sync(0xffffffffu, static_cast<int>(b1), src);
+#pragma unroll
+            for (int h = 0; h < 2; ++h) {
+                int32_t& sum = c[2 * h + j];
+                sum = __dp4a(lhs[h], lo, sum);
+                sum = __dp4a(lhs[h + 2], hi, sum);
+            }
+        }
+    }
 #endif
 }
 
