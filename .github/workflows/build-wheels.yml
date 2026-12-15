@@ -4,6 +4,19 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Expected TENEX version on the selected ref (for example 0.2.0)"
+        required: true
+        type: string
+      scope:
+        description: "Build and test only. Publication requires a new version tag push."
+        type: choice
+        options: [linux-cpu, full]
+        default: linux-cpu
+
+permissions:
+  contents: read
 
 # Separate platform-native wheel families:
 #   - Linux CUDA wheels   (GPU on Linux)
@@ -32,8 +45,23 @@ env:
   FORCE_CUDA: "1"
 
 jobs:
+  version:
+    name: Check source version and release ref
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: source
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: python .github/scripts/wheel_release.py
+      - run: python -m unittest discover -s .github/scripts -p 'test_*.py'
+
   # ── Linux CUDA wheels (GPU) ───────────────────────────────────────────────
   linux-cuda:
+    needs: version
+    if: github.event_name == 'push' || inputs.scope == 'full'
     name: linux ${{ matrix.cuda_tag }} py${{ matrix.python }}
     runs-on: ubuntu-latest
     strategy:
@@ -59,6 +87,11 @@ jobs:
             torch: "2.12.1"
     container:
       image: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MAX_JOBS: "2"
     steps:
       - uses: actions/checkout@v4
 
@@ -78,7 +111,7 @@ jobs:
       - name: Install build dependencies
         run: |
           PY='${{ steps.pybin.outputs.bin }}'
-          "$PY" -m pip install --upgrade pip "setuptools>=77" wheel numpy auditwheel patchelf
+          "$PY" -m pip install --upgrade pip "setuptools>=77" wheel ninja numpy auditwheel patchelf
           "$PY" -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/${{ matrix.cuda_tag }}
 
       - name: Build the wheel
@@ -87,7 +120,7 @@ jobs:
         run: |
           PY='${{ steps.pybin.outputs.bin }}'
           TORCH_SHORT=$(echo "${{ matrix.torch }}" | cut -d. -f1-2 | tr -d '.')
-          BASE_VERSION=$("$PY" setup.py --version)
+          BASE_VERSION='${{ needs.version.outputs.version }}'
           export TENEX_VERSION="${BASE_VERSION}+pt${TORCH_SHORT}${{ matrix.cuda_tag }}"
           "$PY" setup.py bdist_wheel
 
@@ -111,14 +144,21 @@ jobs:
             --exclude libnvJitLink.so.12 --exclude libnvJitLink.so.13 \
             --exclude libgomp.so.1 -w dist_fixed/
 
+      - name: Verify distribution version
+        run: |
+          PY='${{ steps.pybin.outputs.bin }}'
+          "$PY" .github/scripts/wheel_release.py --directory dist_fixed --torch ${{ matrix.torch }} --cuda ${{ matrix.cuda_tag }}
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-linux-${{ matrix.cuda_tag }}-py${{ matrix.python }}
+          if-no-files-found: error
+          name: wheel-${{ needs.version.outputs.version }}-linux-${{ matrix.cuda_tag }}-py${{ matrix.python }}
           path: dist_fixed/*.whl
 
   # ── Windows CUDA wheels (GPU) ─────────────────────────────────────────────
   # They do not gate publication: the release job includes the wheels of the legs that built, verified and loaded them.
   windows-cuda:
+    needs: version
+    if: github.event_name == 'push' || inputs.scope == 'full'
     name: windows ${{ matrix.cuda_tag }} py${{ matrix.python }}
     # windows-2022 provides Visual Studio 2022 (MSVC 14.4x), which nvcc 12.8 and 13.2 support.
     # setup.py passes USE_CUDA, NOMINMAX and WIN32_LEAN_AND_MEAN to every unit of the CUDA
@@ -187,7 +227,7 @@ jobs:
         run: |
           $short = ("${{ matrix.torch }}".Split('.')[0..1]) -join ''
           # Brace the variable so "$short" is not read as "$short<cuda_tag>".
-          $baseVersion = python setup.py --version
+          $baseVersion = "${{ needs.version.outputs.version }}"
           $env:TENEX_VERSION = "${baseVersion}+pt${short}${{ matrix.cuda_tag }}"
           python setup.py build_ext -j 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -221,20 +261,27 @@ jobs:
           print(tenex.__version__, torch.__version__, len(names), "extensions loaded:", ", ".join(names))
           PY
 
+      - name: Verify distribution version
+        run: |
+          python .github/scripts/wheel_release.py --directory dist --torch ${{ matrix.torch }} --cuda ${{ matrix.cuda_tag }}
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-windows-${{ matrix.cuda_tag }}-py${{ matrix.python }}
+          if-no-files-found: error
+          name: wheel-${{ needs.version.outputs.version }}-windows-${{ matrix.cuda_tag }}-py${{ matrix.python }}
           path: dist/*.whl
 
   # CPU pseudotime uses native code and cannot be a py3-none-any wheel.
   cpu-native:
+    needs: version
     name: Linux CPU AOT py${{ matrix.python }}
     runs-on: ubuntu-latest
     container:
       image: pytorch/manylinux2_28-builder:cuda13.2
+    env:
+      MAX_JOBS: "2"
     strategy:
       matrix:
-        python: ["3.10", "3.11", "3.12", "3.13"]
+        python: ${{ fromJSON(inputs.scope == 'linux-cpu' && '["3.12"]' || '["3.10","3.11","3.12","3.13"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -247,7 +294,7 @@ jobs:
         run: |
           uv venv --python ${{ matrix.python }}
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install build "setuptools>=77" wheel auditwheel patchelf
+          uv pip install build "setuptools>=77" wheel ninja numpy auditwheel patchelf
           uv run --no-project python -m build --wheel --no-isolation
 
       - name: Repair the CPU wheel without bundling PyTorch libraries
@@ -260,13 +307,19 @@ jobs:
       - name: Verify the native CPU payload
         run: uv run --no-project python benchmarks/verify_cpu_wheel.py dist_fixed/*.whl
 
+      - name: Verify distribution version
+        run: |
+          uv run --no-project python .github/scripts/wheel_release.py --directory dist_fixed
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-cpu-linux-py${{ matrix.python }}
+          if-no-files-found: error
+          name: wheel-${{ needs.version.outputs.version }}-cpu-linux-py${{ matrix.python }}
           path: dist_fixed/*.whl
 
   # Native CPU wheels include C++ TE and pseudotime, not a pure-Python substitute.
   cpu-native-desktop:
+    needs: version
+    if: github.event_name == 'push' || inputs.scope == 'full'
     name: CPU ${{ matrix.target.tag }} py${{ matrix.python }}
     runs-on: ${{ matrix.target.os }}
     strategy:
@@ -274,11 +327,11 @@ jobs:
       matrix:
         python: ["3.10", "3.11", "3.12"]
         target:
-          - {os: macos-14, tag: macos-arm64, torch: "2.12.1"}
+          - {os: macos-15, tag: macos-arm64, torch: "2.12.1"}
           - {os: macos-15-intel, tag: macos-x86_64, torch: "2.2.2"}
         include:
           - python: "3.13"
-            target: {os: macos-14, tag: macos-arm64, torch: "2.12.1"}
+            target: {os: macos-15, tag: macos-arm64, torch: "2.12.1"}
     env:
       TENEX_CPU_ONLY: "1"
       MAX_JOBS: "2"
@@ -310,14 +363,20 @@ jobs:
           cd "$RUNNER_TEMP"
           python -c "import tenex; print(tenex.__file__)"
           python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+      - name: Verify distribution version
+        run: |
+          python .github/scripts/wheel_release.py --directory dist
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-cpu-${{ matrix.target.tag }}-py${{ matrix.python }}
+          if-no-files-found: error
+          name: wheel-${{ needs.version.outputs.version }}-cpu-${{ matrix.target.tag }}-py${{ matrix.python }}
           path: dist/*.whl
 
   # The Windows CPU AOT wheels (Clang with the MSVC ABI). They do not gate publication: a leg that builds, verifies
   # and tests its wheel uploads it, and the publishing jobs include the wheels that are there.
   cpu-native-windows:
+    needs: version
+    if: github.event_name == 'push' || inputs.scope == 'full'
     name: CPU windows-x86_64 py${{ matrix.python }}
     runs-on: windows-latest
     strategy:
@@ -361,21 +420,25 @@ jobs:
           cd "$RUNNER_TEMP"
           python -c "import tenex; print(tenex.__file__)"
           python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+      - name: Verify distribution version
+        run: |
+          python .github/scripts/wheel_release.py --directory dist
       - uses: actions/upload-artifact@v4
         with:
-          name: wheel-cpu-windows-x86_64-py${{ matrix.python }}
+          if-no-files-found: error
+          name: wheel-${{ needs.version.outputs.version }}-cpu-windows-x86_64-py${{ matrix.python }}
           path: dist/*.whl
 
   # Linux CPU AOT install and default-API smoke checks.
   smoke-cpu:
-    name: smoke ${{ matrix.os }}
-    needs: cpu-native
+    name: smoke ${{ matrix.os }} py${{ matrix.python }}
+    needs: [version, cpu-native]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python: ["3.10", "3.11", "3.12", "3.13"]
+        python: ${{ fromJSON(inputs.scope == 'linux-cpu' && '["3.12"]' || '["3.10","3.11","3.12","3.13"]') }}
     defaults:
       run:
         shell: bash
@@ -384,7 +447,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: wheel-cpu-linux-py${{ matrix.python }}
+          name: wheel-${{ needs.version.outputs.version }}-cpu-linux-py${{ matrix.python }}
           path: dist
 
       - name: Install uv
@@ -405,9 +468,11 @@ jobs:
           "$CPU_PY" -c "import tenex; print('import OK', tenex.__version__, tenex.__file__)"
           "$CPU_PY" -c "from tenex.pseudotime._ext import ext; assert not ext('cpu').with_cuda()"
           "$CPU_PY" -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_explicit_contract.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" --import-mode=importlib -q -k "not cuda"
+          "$CPU_PY" -m pytest "$TEST_ROOT/test_pseudotime_api.py" --import-mode=importlib -q -k "test_order_"
 
   # ── Source distribution (for PyPI and source installs) ────────────────────
   sdist:
+    needs: version
     name: source distribution
     runs-on: ubuntu-latest
     steps:
@@ -425,37 +490,37 @@ jobs:
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           uv run --no-project python -m build --sdist --no-isolation
 
+      - name: Verify distribution version
+        run: |
+          uv run --no-project python .github/scripts/wheel_release.py --directory dist --sdist
       - uses: actions/upload-artifact@v4
         with:
-          name: sdist
+          if-no-files-found: error
+          name: sdist-${{ needs.version.outputs.version }}
           path: dist/*.tar.gz
 
   # ── Publish to PyPI (only on a v* tag) ────────────────────────────────────
-  # PyPI rejects local version labels, so CPU AOT wheels and the sdist
-  # go here. CUDA wheels
-  # (tnx-0.2.0+pt...cu...) are distributed through the GitHub Release below.
-  # The Windows CPU job is waited for (its wheels are published when it built them) but its result is not required.
+  # PyPI accepts the CPU wheels and source archive. CUDA wheels carry local version labels.
   publish-pypi:
     name: publish to PyPI
-    needs: [cpu-native, cpu-native-desktop, cpu-native-windows, sdist, smoke-cpu]
+    needs: [version, release, sdist]
     runs-on: ubuntu-latest
     if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
-      needs.cpu-native.result == 'success' && needs.cpu-native-desktop.result == 'success' &&
-      needs.sdist.result == 'success' && needs.smoke-cpu.result == 'success' }}
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.release.result == 'success' && needs.sdist.result == 'success' }}
     environment: pypi
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: wheel-cpu-*
+          pattern: wheel-${{ needs.version.outputs.version }}-cpu-*
           merge-multiple: true
           path: dist
 
       - uses: actions/download-artifact@v4
         with:
-          name: sdist
+          name: sdist-${{ needs.version.outputs.version }}
           path: dist
 
       - name: Publish to PyPI (Trusted Publishing)
@@ -466,10 +531,11 @@ jobs:
   # ── GitHub Release with every wheel (only on a v* tag) ────────────────────
   # The Windows jobs are waited for (their wheels are attached when they built them) but their results are not required.
   release:
-    needs: [linux-cuda, windows-cuda, cpu-native, cpu-native-desktop, cpu-native-windows, smoke-cpu]
+    needs: [version, linux-cuda, windows-cuda, cpu-native, cpu-native-desktop, cpu-native-windows, smoke-cpu, sdist]
     runs-on: ubuntu-latest
     if: >-
-      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      needs.version.result == 'success' && needs.sdist.result == 'success' &&
       needs.linux-cuda.result == 'success' && needs.cpu-native.result == 'success' &&
       needs.cpu-native-desktop.result == 'success' && needs.smoke-cpu.result == 'success' }}
     permissions:
@@ -477,12 +543,16 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: wheel-${{ needs.version.outputs.version }}-*
           path: all-wheels
           merge-multiple: true
 
       - name: Publish the GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.ref_name }}
+          fail_on_unmatched_files: true
+          overwrite_files: false
           files: all-wheels/*.whl
           generate_release_notes: true
 
@@ -492,7 +562,7 @@ jobs:
   # (an explicit result check: a failed Windows job upstream of the release would otherwise skip this job)
   publish-index:
     needs: release
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
     permissions:
       contents: write
     uses: ./.github/workflows/publish-index.yml

@@ -27,17 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-
       - name: Generate PEP 503 index
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          uv python install 3.11
-          uv venv
-          uv pip install requests
-          uv run --no-project python .github/scripts/generate_index.py
+          python -m unittest discover -s .github/scripts -p 'test_*.py'
+          python .github/scripts/generate_index.py
 
       - name: Deploy wheel index to gh-pages under whl/ (keep the docs site)
         uses: peaceiris/actions-gh-pages@v4

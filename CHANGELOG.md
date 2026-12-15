@@ -6,6 +6,10 @@ This version introduces the modular 0.2.0
 public API, native single-call C++/CUDA execution, Gaussian and multivariate TE
 estimators, and GPU-accelerated pseudotime inference.
 
+- CPU-only wheels support stable pseudotime ordering through the native CPU module.
+- Wheel builds check release versions and publish separate indexes per version
+  and accelerator. Manual builds produce artifacts for testing.
+
 ### Public API
 
 TENEX 0.2.0 organizes the package into six focused submodules (`tenex.io`,

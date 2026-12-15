@@ -9,6 +9,11 @@ This guide targets the 0.2.0 API. Check [Releases](https://github.com/cxinsys/te
 for a matching wheel. If it is unavailable, use the [CUDA source build](#2-build-from-source)
 or the [CPU build](#4-cpu-only-no-gpu) from this checkout.
 
+Each published version has its own index under `whl/vX.Y.Z/<line>/`.
+Use the full package version and matching PyTorch build in the commands below.
+The old unversioned URLs continue to serve 0.1.0. New paths become available
+after the corresponding release and index deployment.
+
 ## Requirements
 
 | Requirement | Version |
@@ -40,13 +45,13 @@ normally) and the TENEX wheel index added as an extra source.
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
 # Step 2: Install TENEX from the matching CUDA sub-index
 # For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1
-pip install "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/cu132/
+pip install "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
 
 # CUDA 12.8 (cu128), Linux or Windows, for drivers older than CUDA 13
 # Step 1: Install PyTorch (Python 3.10–3.13)
 pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 # Step 2: Install TENEX from the matching CUDA sub-index
-pip install "tnx==0.2.0+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/cu128/
+pip install "tnx==0.2.0+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu128/
 ```
 
 Use the same CUDA line in both URLs. The release workflow targets
@@ -79,12 +84,12 @@ native numerical settings do not need those reference packages.
 
 | Platform | CUDA line | PyTorch | Python | Sub-index |
 |----------|-----------|---------|--------|-----------|
-| Linux x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/cu132/` |
-| Linux x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/cu132/` |
-| Linux x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/cu128/` |
-| Windows x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/cu132/` |
-| Windows x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/cu132/` |
-| Windows x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/cu128/` |
+| Linux x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/v0.2.0/cu132/` |
+| Linux x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/v0.2.0/cu132/` |
+| Linux x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/v0.2.0/cu128/` |
+| Windows x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/v0.2.0/cu132/` |
+| Windows x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/v0.2.0/cu132/` |
+| Windows x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/v0.2.0/cu128/` |
 
 PyTorch 2.15.0 has no wheel for Python 3.10, so the `cu132` line uses PyTorch
 2.12.1 there. CUDA builds need PyTorch 2.11 or later. The `cu132` wheels contain
@@ -450,7 +455,7 @@ PyTorch, select a matching build from the [wheel matrix](#available-wheel-matrix
 For example, for PyTorch 2.15.0 on CUDA 13.2 and Python 3.11–3.13, run
 
 ```bash
-pip install --force-reinstall "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/cu132/
+pip install --force-reinstall "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
 ```
 
 ### `RuntimeError` when a compiled module is loaded

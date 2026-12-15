@@ -38,6 +38,25 @@ pytest -m cuda            # GPU tests (require a CUDA device)
 
 Please make sure the CPU test selection passes before opening a pull request.
 
+## Building release wheels
+
+In **Actions → Build Wheels**, select the branch with the intended source and
+enter its exact `tenex.__version__` (for example `0.2.0`). Select `linux-cpu` for
+a Python 3.12 wheel, an installation test and a source archive, or `full` for
+the complete CPU and CUDA matrix. Both manual modes upload build artifacts only.
+
+For publication, push a new `vX.Y.Z` tag at the tested commit. The workflow checks
+the tag against the source before compiling, then verifies the filenames,
+distribution metadata and packaged source before uploading. The release and
+PyPI jobs consume only the artifacts for that version from that run. The Linux
+and macOS jobs must pass. Only successful Windows builds are included.
+
+Each published release has separate CPU and CUDA indexes under
+`whl/vX.Y.Z/<line>/`. The unversioned paths remain dedicated to 0.1.0.
+Keep previously published tags and assets intact. The archived v0.1.0 tag
+contains its original workflow, so use a branch with the updated workflow
+for build-only runs.
+
 ## Coding conventions
 
 - Python identifiers use `snake_case` for variables, functions, and attributes.

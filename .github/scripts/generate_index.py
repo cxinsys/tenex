@@ -1,108 +1,81 @@
-"""Generate a PEP 503 simple index from GitHub Release wheels, split by CUDA line.
-
-Each CUDA line (cpu, cu126, cu128, cu132, ...) gets its own sub-index, so that
-
-    pip install tnx --extra-index-url https://cxinsys.github.io/tenex/whl/cu132/
-
-resolves to exactly the wheels built for that line. A single flat index does not
-work here: the CUDA wheels carry local version labels (0.2.0+pt215cu132), and pip
-would pick the highest-sorting label for the platform regardless of which torch is
-installed, which can mismatch the installed torch and crash on import.
-
-The files are written under `_site/`, which the workflow deploys to the gh-pages
-`whl/` directory (destination_dir: whl). So the paths here are relative to `whl/`
-and must NOT include a `whl/` prefix of their own.
-"""
+"""Write an independent PEP 503 index for each TENEX release and CPU/CUDA line."""
+from collections import defaultdict
+from html import escape
+import json
 import os
+from pathlib import Path
 import re
-import pathlib
-
-import requests
-
-OWNER = "cxinsys"
-REPO = "tenex"
-PACKAGE = "tnx"
+from urllib.request import Request, urlopen
 
 
-def cuda_line(filename):
-    """Return the CUDA line for a wheel name.
-
-    'tnx-0.2.0+pt215cu132-cp312-...' -> 'cu132'
-    'tnx-0.2.0-cp312-cp312-linux_x86_64.whl' -> 'cpu'
-    """
-    m = re.search(r"\+[0-9a-z]*?(cu\d+)", filename)
-    return m.group(1) if m else "cpu"
-
-
-def _simple_page(links):
-    return "<!DOCTYPE html>\n<html><body>\n" + "\n".join(links) + "\n</body></html>\n"
-
-
-def main():
-    api = f"https://api.github.com/repos/{OWNER}/{REPO}/releases"
+def published_releases():
+    url = "https://api.github.com/repos/cxinsys/tenex/releases"
     headers = {"Accept": "application/vnd.github+json"}
-    token = os.environ.get("GITHUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"token {token}"
-
-    releases = []
+    if os.environ.get("GITHUB_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
     page = 1
     while True:
-        resp = requests.get(
-            api, headers=headers, params={"page": page, "per_page": 100}
-        ).json()
-        if isinstance(resp, dict) and "message" in resp:
-            print(f"API error: {resp['message']}")
-            break
-        if not resp:
-            break
-        releases.extend(resp)
+        request = Request(f"{url}?page={page}&per_page=100", headers=headers)
+        with urlopen(request, timeout=30) as response:
+            entries = json.load(response)
+        if not isinstance(entries, list):
+            raise ValueError("Expected a list of GitHub releases")
+        yield from entries
+        if len(entries) < 100:
+            return
         page += 1
 
-    # Bucket each wheel by CUDA line.
-    buckets = {}
+
+def _page(directory, links):
+    directory.mkdir(parents=True, exist_ok=True)
+    body = "\n".join(links)
+    (directory / "index.html").write_text(
+        f"<!DOCTYPE html>\n<html><body>\n{body}\n</body></html>\n", encoding="utf-8"
+    )
+
+
+def _write_line(directory, wheels):
+    _page(directory, ['<a href="tnx/">tnx</a>'])
+    _page(directory / "tnx", [
+        f'<a href="{escape(url)}" data-requires-python="&gt;=3.10">{escape(name)}</a><br/>'
+        for name, url in sorted(wheels)
+    ])
+
+
+def generate(releases, site):
+    versions = []
     for release in releases:
-        for asset in release.get("assets", []):
+        tag = release["tag_name"]
+        if release.get("draft") or release.get("prerelease") or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+            continue
+        lines = defaultdict(list)
+        for asset in release["assets"]:
             name = asset["name"]
-            if name.endswith(".whl"):
-                buckets.setdefault(cuda_line(name), []).append(
-                    (name, asset["browser_download_url"])
-                )
-
-    site = pathlib.Path("_site")
-    site.mkdir(parents=True, exist_ok=True)
-
-    # One PEP 503 sub-index per line, deployed to whl/<line>/tnx/index.html
-    for line, wheels in buckets.items():
-        pkg_dir = site / line / PACKAGE
-        pkg_dir.mkdir(parents=True, exist_ok=True)
-        links = [
-            f'    <a href="{url}" data-requires-python="&gt;=3.10">{name}</a><br/>'
-            for name, url in sorted(wheels)
-        ]
-        (pkg_dir / "index.html").write_text(_simple_page(links))
-        (site / line / "index.html").write_text(
-            _simple_page([f'    <a href="{PACKAGE}/">{PACKAGE}</a><br/>'])
-        )
-
-    # Human-readable landing page (served at whl/) listing the available lines.
-    line_links = "\n".join(
-        f'    <a href="{line}/">{line}</a> ({len(w)} wheels)<br/>'
-        for line, w in sorted(buckets.items())
-    )
-    (site / "index.html").write_text(
-        "<!DOCTYPE html>\n<html><body>\n"
-        "<p>TENEX wheel index. Install torch for your CUDA line first, then use the "
-        "matching sub-index, for example<br/>\n"
-        "<code>pip install tnx --extra-index-url "
-        "https://cxinsys.github.io/tenex/whl/cu132/</code></p>\n"
-        + line_links
-        + "\n</body></html>\n"
-    )
-
-    total = sum(len(w) for w in buckets.values())
-    print(f"Generated index: {total} wheels across lines {sorted(buckets)}")
+            if not name.startswith("tnx-") or not name.endswith(".whl"):
+                continue
+            match = re.fullmatch(r"tnx-(\d+\.\d+\.\d+)(?:\+pt\d+(cu\d+))?-.+\.whl", name)
+            if not match or match[1] != tag[1:]:
+                raise ValueError(f"Wheel {name} does not match release {tag}")
+            lines[match[2] or "cpu"].append((name, asset["browser_download_url"]))
+        if not lines:
+            continue
+        for line, wheels in lines.items():
+            _write_line(site / tag / line, wheels)
+            # Existing installations of v0.1.0 use these unversioned URLs.
+            if tag == "v0.1.0":
+                _write_line(site / line, wheels)
+        _page(site / tag, [
+            f'<a href="{line}/">{line}</a> ({len(wheels)} wheels)<br/>'
+            for line, wheels in sorted(lines.items())
+        ])
+        versions.append(tag)
+    if not versions:
+        raise ValueError("No published TENEX wheels found")
+    versions.sort(key=lambda tag: tuple(map(int, tag[1:].split("."))), reverse=True)
+    _page(site, ["<h1>TENEX wheels</h1>", "<p>Choose a version, then the CPU or CUDA build.</p>"] +
+          [f'<a href="{tag}/">{tag}</a><br/>' for tag in versions])
+    print("Indexed", ", ".join(versions))
 
 
 if __name__ == "__main__":
-    main()
+    generate(published_releases(), Path("_site"))
