@@ -788,9 +788,15 @@ def test_pearsonr_port(ext):
     from tenex.pseudotime._blas import blas_profile
 
     def normalized(v):
-        centered = v - v.mean()
-        scale = np.max(np.abs(centered))
-        return centered / (scale * np.sqrt(np.sum((centered / scale) ** 2)))
+        # A single pairwise reduction matches npy_pairwise_sum. Splitting a
+        # 20,000-element vector across NumPy buffers changes the last bit.
+        previous = np.setbufsize(32768)
+        try:
+            centered = v - v.mean()
+            scale = np.max(np.abs(centered))
+            return centered / (scale * np.sqrt(np.sum((centered / scale) ** 2)))
+        finally:
+            np.setbufsize(previous)
 
     code, threads, table = blas_profile('numpy')
     rng = np.random.default_rng(1)
