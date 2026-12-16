@@ -1277,9 +1277,13 @@ workflow a data-driven global TE cutoff.</p>
 <h3 id="analytic-p-values">Analytic p-values<a class="headerlink" href="#analytic-p-values" title="Permanent link">&para;</a></h3>
 <p>Use <code>FDR(use_p_values=True)</code> with <code>GaussianTE</code> that includes <code>"p_values"</code> in
 <code>outputs</code>, or with <code>MultivariateGaussianTE(p_values=True)</code>. The selector
-copies scores and p-values to host memory and tests the requested source rows,
-excluding self-pairs. It uses <code>source_indices</code> to identify each multivariate
-source, even if every gene is a source in a different order.</p>
+tests the requested source rows and excludes self-pairs. It uses
+<code>source_indices</code> to identify each multivariate source, even when every gene
+is a source and the rows are reordered.</p>
+<p>In the development build, the selector copies only the requested rows of
+scores and p-values to host memory. It checks for space to hold these rows,
+the tested p-values and at least one row of working memory. If that check
+fails, the selector raises <code>ValueError</code> before copying the rows.</p>
 <ul>
 <li>With <code>top_k=0</code>, apply Benjamini-Hochberg to the tested p-values at <code>alpha</code>.</li>
 <li>With <code>top_k &gt; 0</code>, keep the smallest p-values without a multiple-testing

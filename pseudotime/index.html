@@ -899,6 +899,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#from-raw-counts-the-size-factors-and-preprocess_cds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From raw counts: the size factors and preprocess_cds
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-preprocessing-uses-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How preprocessing uses memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#approximate-simpleppt-core" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1354,6 +1376,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#from-raw-counts-the-size-factors-and-preprocess_cds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From raw counts: the size factors and preprocess_cds
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-preprocessing-uses-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How preprocessing uses memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#approximate-simpleppt-core" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1449,7 +1493,7 @@ the ARPACK path of Scanpy and runs the native replay of that call, so it gives
 the results of <code>"native"</code> without SciPy. Slingshot reproduces the smoothing
 spline of its reference natively on the CPU and on CUDA, and its lineage paths,
 pseudotime, and curve weights are all compared explicitly with Slingshot 2.20.0.</p>
-<p>The compiled extension <code>tenex._ext.pseudotime</code> carries ABI version 7. A
+<p>The compiled extension <code>tenex._ext.pseudotime</code> carries ABI version 8. A
 missing, incompatible or outdated AOT extension raises an error. TENEX does
 not compile a replacement automatically or change the requested device.
 Rebuild and install the wheel after updating native sources. A development
@@ -1606,12 +1650,14 @@ be built from given values, for example
 cell belongs to a lineage when its weight is greater than zero.</p>
 <p>The order follows one rule everywhere. The pseudotime is first rounded to
 float32. The cells of the lineage are then sorted in ascending order with a
-stable sort. Cells with equal values keep their cell order, <code>-0</code> equals
-<code>+0</code>, and <code>NaN</code> values come last. This is the order that <code>tnx.load_scrna</code>
+stable sort. Cells with equal values keep their cell order, and <code>-0</code> equals
+<code>+0</code>. Cells with an infinite pseudotime (cells that the root does not reach)
+come last with a <code>UserWarning</code>. A cell of the lineage with a <code>NaN</code>
+pseudotime raises <code>ValueError</code>. This is the order that <code>tnx.load_scrna</code>
 produces for the same pseudotime and lineage, which is
 <code>numpy.argsort(kind="stable")</code> of the float32 pseudotime of the selected
-cells. The order is computed by the native pipeline extension on the device
-of the result.</p>
+cells. The CPU extension orders the cells of a result on the CPU, and the
+native pipeline extension orders the cells of a result on a GPU.</p>
 <h3 id="from-pseudotime-to-a-gene-regulatory-network-on-one-gpu">From pseudotime to a gene regulatory network on one GPU<a class="headerlink" href="#from-pseudotime-to-a-gene-regulatory-network-on-one-gpu" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
@@ -1720,6 +1766,14 @@ a NumPy array. Pass <code>device="auto"</code> or <code>"cuda"</code> for the GP
 <tr>
 <td><code>ops.dpt_from_diffmap(evals, evecs, root)</code></td>
 <td><code>sc.tl.dpt</code></td>
+</tr>
+<tr>
+<td><code>ops.estimate_size_factors(counts)</code></td>
+<td><code>estimate_size_factors()</code> of Monocle 3 1.4.27, as <code>new_cell_data_set</code> calls it (see <a href="#from-raw-counts-the-size-factors-and-preprocess_cds">Monocle 3</a>)</td>
+</tr>
+<tr>
+<td><code>ops.preprocess_cds(counts)</code></td>
+<td><code>preprocess_cds(method = "PCA")</code> of Monocle 3 1.4.27 with its defaults (<code>method="LSI"</code>: <code>preprocess_cds(method = "LSI")</code>)</td>
 </tr>
 <tr>
 <td><code>ops.umap_embedding(pcs)</code></td>
@@ -2187,8 +2241,12 @@ cells.</p>
 in TENEX for soft assignments and the objective. This fixes the rounding
 order across host math libraries. Initialization and partition statistics
 still use host math functions for cell densities, center counts, normal
-deviates and normal tails. The approximate SimplePPT core uses ATen for
-<code>exp</code>. These steps can differ in the last bits between hosts.</p>
+deviates and normal tails. These steps can differ in the last bits between
+hosts. The approximate SimplePPT core (<code>path="tiled"</code>, also taken by
+<code>"auto"</code>) uses the TENEX port of <code>exp</code> and gives the same bits on the CPU and
+on every GPU model. Only <code>path="dense"</code> uses ATen for <code>exp</code> and other PyTorch
+operations, so its results can differ in the last bits between hosts and GPU
+models.</p>
 <p>Each SimplePPT iteration inverts twice the Laplacian of the principal tree plus
 a diagonal. Its LU factors keep a few non-zeros per row, so from 256 principal
 points on the solve forms only the products whose factors are both non-zero,
@@ -2282,6 +2340,278 @@ without room for the least unit of a stage raises an error before it.</p>
   to 200,000 cells and takes the exact nearest cells above
   (<code>neighbor_search</code>). The communities and the partitions run on the host.</li>
 </ul>
+<h3 id="from-raw-counts-the-size-factors-and-preprocess_cds">From raw counts: the size factors and <code>preprocess_cds</code><a class="headerlink" href="#from-raw-counts-the-size-factors-and-preprocess_cds" title="Permanent link">&para;</a></h3>
+<p><strong>Available in the development source.</strong> The published 0.2.0 wheels accept
+embeddings and principal components. To start from raw counts,
+<a href="https://github.com/cxinsys/tenex/blob/main/INSTALL.md#2-build-from-source">build the current source</a>
+and reinstall the wheel.</p>
+<p><code>tnx.pseudotime.monocle3(counts=X, root_cells=...)</code> runs the whole Monocle 3
+pathway from raw counts: the size factors of <code>new_cell_data_set</code>,
+<code>preprocess_cds</code> (method <code>"PCA"</code>), <code>reduce_dimension</code>, <code>cluster_cells</code>,
+<code>learn_graph</code> and <code>order_cells</code>, on the device of the call. <code>counts</code> and
+<code>embedding</code> are mutually exclusive, and calls with <code>embedding</code> keep working as
+before. The counts are a cells x genes matrix, the orientation of AnnData and
+of every other input of <code>tnx.pseudotime</code> (a Monocle 3 matrix of genes x cells
+is passed transposed, for example <code>counts_matrix.T</code> of a SciPy CSC matrix,
+which is a CSR matrix without a copy). Accepted inputs are SciPy sparse
+matrices (CSR as it is; CSC, COO, BSR, DIA, LIL and DOK converted to CSR after
+a check of their arrays; the stored zeros of CSR, CSC, COO, LIL and DOK are
+kept as stored entries, while BSR and DIA hold none: the zeros of the blocks
+of BSR and of the diagonals of DIA are dropped), torch tensors (dense, or sparse CSR, CSC or COO, also on a
+GPU, where they are read on the host), NumPy arrays and data frames. Dense
+input stores its values other than zero, as <code>new_cell_data_set</code> does.
+TENEX converts SciPy and PyTorch COO values to float64 before summing
+duplicate entries. This preserves totals that exceed the input dtype.
+Duplicate entries in CSR or CSC input raise <code>ValueError</code>.
+<code>preprocess_options</code> passes keyword arguments to <code>preprocess_cds</code> (for example
+<code>num_dim</code>, <code>norm_method</code>, <code>use_genes</code> with <code>gene_names</code>, <code>size_factors</code>, or
+<code>method="LSI"</code>, after which the UMAP step runs from the LSI matrix as
+<code>reduce_dimension(preprocess_method = "LSI")</code> does). With
+<code>return_details=True</code>, <code>details["preprocess_cds"]</code> holds its result.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">pseudotime</span><span class="p">,</span> <span class="n">details</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">monocle3</span><span class="p">(</span>
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>    <span class="n">counts</span><span class="o">=</span><span class="n">adata</span><span class="o">.</span><span class="n">X</span><span class="p">,</span>            <span class="c1"># cells x genes raw counts (SciPy CSR)</span>
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>    <span class="n">root_cells</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span>
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>    <span class="n">cell_names</span><span class="o">=</span><span class="n">adata</span><span class="o">.</span><span class="n">obs_names</span><span class="p">,</span>
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>    <span class="n">return_details</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="p">)</span>
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="n">pcs</span> <span class="o">=</span> <span class="n">details</span><span class="p">[</span><span class="s2">"preprocess_cds"</span><span class="p">]</span><span class="o">.</span><span class="n">pca</span>    <span class="c1"># reducedDims(cds)$PCA</span>
+</code></pre></div>
+<p>Both steps are also separate calls in <code>tnx.pseudotime.steps</code> (and
+<code>tnx.pseudotime.ops</code>):</p>
+<ul>
+<li><code>steps.estimate_size_factors(counts, *, round_exprs=True,
+  method="mean-geometric-mean-total", device="cpu")</code> returns a <code>SizeFactors</code>.
+  The size factor of a cell is the total of its counts, each rounded half to
+  even, divided by the geometric mean of the totals of all cells (the mean of
+  the logarithms as R forms it, with an extended-precision sum and one
+  correction pass). A NaN size factor becomes 1. The method
+  <code>"mean-geometric-mean-log-total"</code> takes the logarithms of the totals instead.</li>
+<li><code>steps.preprocess_cds(counts, *, size_factors=None, method="PCA",
+  num_dim=50, norm_method="log", use_genes=None, pseudo_count=None,
+  scaling=True, gene_names=None, device="cpu", return_details=False)</code> returns
+  a <code>PrincipalComponents</code> with <code>pca</code> (the scores), <code>svd_v</code>, <code>svd_sdev</code>,
+  <code>svd_center</code>, <code>svd_scale</code>, <code>prop_var_expl</code>, <code>genes_kept</code> (the zero-based
+  genes of the rows of <code>svd_v</code>), <code>rng_state</code> (the 626-word generator state
+  after the step), <code>converged</code>, <code>device</code> and <code>details</code>. With <code>method="LSI"</code> it
+  returns a <code>LatentSemanticIndexing</code> with <code>lsi</code> (the scores), <code>svd_v</code>,
+  <code>svd_sdev</code>, <code>col_sums</code>, <code>row_sums</code>, <code>num_cols</code>, <code>scale_factor</code>,
+  <code>genes_kept</code>, <code>rng_state</code>, <code>converged</code>, <code>device</code> and <code>details</code> (the model
+  that Monocle 3 keeps with <code>reducedDims(cds)$LSI</code>). <code>size_factors=None</code>
+  computes them with the defaults above. <code>use_genes</code> takes gene names of
+  <code>gene_names</code> or zero-based column indices, in their order, duplicates kept.</li>
+</ul>
+<p><code>preprocess_cds</code> normalizes every stored count <code>x</code> of a cell with size factor
+<code>sf</code> as <code>log2(x / sf + 1)</code> (<code>"log"</code>), <code>x / sf</code> (<code>"size_only"</code>) or <code>x</code>
+(<code>"none"</code>) and keeps the genes whose normalized values have a finite sum other
+than 0. PCA then centers and scales them (with <code>scaling</code>) and computes the
+leading <code>k = min(num_dim, min(n_kept, n_cells) - 1)</code> singular triplets of the
+cells x kept genes matrix by the augmented implicitly restarted Lanczos
+bidiagonalization of Baglama and Reichel (working dimension <code>k + 7</code>,
+tolerance <code>1e-5</code>, at most 1000 restarts, a random start from
+<code>set.seed(2016)</code>). Fewer than six cells or kept genes take the full SVD. The
+scores are <code>U d</code>. LSI forms the TF-IDF matrix instead:</p>
+<ul>
+<li>the term frequency <code>x / s</code> of every value, with <code>s</code> the sum of the kept
+  values of its cell (<code>col_sums</code>), as <code>log1p(1e5 x / s)</code>;</li>
+<li>times the inverse document frequency <code>log(1 + n_cells / n_g)</code> of its gene,
+  with <code>n_g</code> the number of cells with a positive value (<code>row_sums</code>).</li>
+</ul>
+<p>LSI then takes the leading <code>k</code> singular triplets of the cells x kept genes
+TF-IDF matrix in the same way, without centering or scaling, and its scores
+are <code>U %*% diag(d)</code> as a matrix product. <code>svd_sdev</code> is
+<code>d / sqrt(max(1, n_cells - 1))</code> for both methods.</p>
+<p>Both steps give the results of Monocle 3 1.4.27 in R 4.4.3 with OpenBLAS
+0.3.33 at one thread bit for bit, on the CPU at every
+<code>torch.get_num_threads()</code> and on a CUDA device. These results are the size
+factors, the normalized values, the kept genes, the column statistics, the
+start vector, the singular values and vectors, the scores, the rotation,
+<code>svd_sdev</code>, <code>prop_var_expl</code> (PCA), <code>col_sums</code> and <code>row_sums</code> (LSI), the
+restarts and products of the SVD, and the generator state after the step. The
+reference runs that give numbers in R are these:</p>
+<ul>
+<li>PCA on the sparse normalization path: 19 runs on synthetic sets with stored
+  zeros, non-integer counts, a constant gene, 7 kept genes that never
+  converge, 5 kept genes on the full-SVD branch, 995 genes x 80 cells and
+  12,000 cells, every <code>norm_method</code>, <code>scaling=False</code>, <code>use_genes</code> and
+  <code>num_dim=10</code>, and two real sets of 1,087 and 1,012 cells with 15,099 and
+  30,452 genes.</li>
+<li>PCA with <code>num_dim</code> 125, 150 (1,087 cells) and 200, whose working
+  dimensions are above 128, and with <code>num_dim</code> 79 of 80 cells.</li>
+<li>PCA on the dense normalization path: 10 runs with pseudo counts 0, 0.5, 2
+  and 3 (<code>"log"</code>) and 1 and 2 (<code>"size_only"</code>), with and without scaling, on
+  synthetic sets and on 1,087 cells.</li>
+<li>LSI: 18 runs on the synthetic sets above, every <code>norm_method</code>, the dense
+  normalization path (pseudo count 2, and 1 with <code>"size_only"</code>), <code>use_genes</code>
+  with duplicates, <code>num_dim</code> 10 and 150, the full-SVD branch and the three
+  larger sets.</li>
+</ul>
+<p>The pseudotime of the whole pathway from counts equals the reference bit for
+bit on the five pathway sets with PCA and on four sets with LSI (synthetic
+sets of 400 and 600 cells, and the two real sets).</p>
+<p>The normalization uses a port of the <code>log2</code> of Arm Optimized Routines, and
+LSI uses a port of the <code>log1p</code> of Sun fdlibm and of the <code>log</code> of Arm
+Optimized Routines, all with the results of the C math library of the
+reference. The small SVD of every restart uses the DGESDD of OpenBLAS 0.3.33
+(<code>tnx_ob033::dgesdd</code>, a variant of the LAPACK port of
+<code>tenex/csrc/openblas_native</code> used only here).</p>
+<p>A <code>pseudo_count</code> other than the default with <code>"log"</code> (other than 1) or
+<code>"size_only"</code> (other than 0) makes the normalized matrix dense, as in Monocle
+3 (<code>log2(x / sf + p)</code> or <code>x / sf + p</code> in every entry). PCA then takes the
+variant of the truncated SVD that Monocle 3 reaches for a dense matrix. That
+variant has its own products, acceptance and restart rules. LSI drops the
+TF-IDF values that are 0 and continues on a sparse matrix.</p>
+<p>Differences from Monocle 3, by design:</p>
+<ul>
+<li>Cells without counts raise <code>ValueError</code> in <code>estimate_size_factors</code>, naming
+  the cells. Monocle 3 keeps no size factors then (with a warning) and its
+  <code>preprocess_cds</code> stops with an error.</li>
+<li>A kept gene with the same normalized value in every cell (zero standard
+  deviation) with <code>scaling=True</code> (PCA) raises <code>ValueError</code>, naming the genes.
+  Monocle 3 does not check this on its sparse path and returns NaN scores. On
+  its dense path it stops with an error.</li>
+<li>LSI raises <code>ValueError</code> where its TF-IDF matrix is not finite. These cases
+  are a cell whose kept values sum to 0, a kept gene without positive values,
+  and negative normalized values below the range of <code>log1p</code>. Monocle 3
+  returns NaN results there.</li>
+<li>LSI with one component (<code>num_dim=1</code>) raises <code>ValueError</code> unless the
+  singular value lies in [1, 2). Monocle 3 forms <code>diag(d)</code> of a single value
+  as an identity matrix of size <code>floor(d)</code>, and R stops with a dimension error
+  in the matrix product for the other values.</li>
+<li>Counts that are not finite raise <code>ValueError</code>.</li>
+<li>A <code>pseudo_count</code> that is not finite (NaN or infinity) raises <code>ValueError</code>.
+  Monocle 3 accepts it, and its run then ends without kept genes.</li>
+</ul>
+<p><code>num_dim</code> is limited by the working dimension <code>k + 7</code> of the truncated SVD,
+which may be at most 17,514 (the workspace of the small SVD of every restart
+is counted in 32-bit integers); a larger one raises <code>ValueError</code> before the
+SVD. Before any work the CPU path compares an upper bound of its host memory
+(the largest of its phases, with the size factors when the call makes them)
+with the memory that is available, and raises <code>MemoryError</code> stating both when
+it does not fit. Both devices check the arguments first, then the host memory,
+then (on a GPU) the device, with the copies of the results that the call
+makes on the device, and only then make the size factors, so the same input
+gives the same exception on both.</p>
+<p>With a CUDA device, the following stages run on the GPU, each value in the
+order of the CPU path:</p>
+<ul>
+<li>the normalization, the order of the entries by gene and by cell, and the
+  gene sums;</li>
+<li>the column statistics (PCA) and the TF-IDF values (LSI);</li>
+<li>the Gram-Schmidt passes (in the order of the DGEMV kernels of OpenBLAS) and
+  the restart products of the SVD for the bases that the device holds;</li>
+<li>the sparse products of the SVD whose estimated time is shorter there.</li>
+</ul>
+<p>A sparse product forms the value of a cell (<code>A x</code>) or of a kept gene
+(<code>A^T z</code>) as one sequential chain over its stored entries. On the GPU one warp
+forms a chain, so a product takes at least the time of its longest chain (78
+ns for each entry on an RTX PRO 6000) and the time of all its entries and
+chains at the rate of the device (61 ps for each entry, 230 ps for each
+chain); on the host the threads share the chains (in timed runs of the call,
+about 566 ps for each entry and 5.6 ns for each chain divided by the square
+root of the threads). Each product runs where these fixed estimates, with the
+move of a column of the left basis between host and device, give the shorter
+time: the products <code>A^T z</code> of a few long genes run on the host, and the
+products <code>A x</code> of many cells mostly on the GPU. When the host memory does not
+hold the arrays that this placement keeps on the host, both compressed forms
+stay on the GPU as far as it holds them (the same bits, only the time
+changes). The arrays of the
+SVD that a product or a basis needs live where its operations run, and the
+operations on the host are those of the CPU path. The norms, the inner
+products and the partial sums of the restart products that the reference forms
+with long sequential chains run on the host from copies of the vectors. So do
+the small SVD and the control of the method. The results are those of the CPU
+bit for bit, wherever each operation runs.</p>
+<p>The pseudotime of the pathway from counts on a GPU has a Spearman correlation
+of 1.000000 with that on the CPU on the sets of 1,087, 1,012 and 12,000
+cells, with PCA and with LSI. On the two real sets it is identical. On the
+12,000 cells the later CUDA steps leave relative differences up to <code>7e-14</code>.
+The runtimes below come from one timed run each (the CUDA call after one
+warm-up run on a subset of the cells), with one RTX PRO 6000 GPU and 32 host
+threads (synthetic counts of <code>tests/test_monocle3_preprocess.py</code>, and for the
+1,000,000 cells counts of 30 genes with 7 of them empty):</p>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Method</th>
+<th>CUDA path</th>
+<th>CPU path</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1,087 cells x 15,099 genes</td>
+<td>PCA</td>
+<td>0.27 s</td>
+<td>0.61 s</td>
+</tr>
+<tr>
+<td>1,087 cells x 15,099 genes</td>
+<td>LSI</td>
+<td>0.25 s</td>
+<td>0.60 s</td>
+</tr>
+<tr>
+<td>12,000 synthetic cells x 2,000 genes (7.7 million stored counts)</td>
+<td>PCA</td>
+<td>0.56 s</td>
+<td>1.39 s</td>
+</tr>
+<tr>
+<td>12,000 synthetic cells x 2,000 genes (7.7 million stored counts)</td>
+<td>LSI</td>
+<td>0.51 s</td>
+<td>1.56 s</td>
+</tr>
+<tr>
+<td>100,000 synthetic cells x 3,000 genes (96 million stored counts)</td>
+<td>PCA</td>
+<td>12.7 s</td>
+<td>16.3 s</td>
+</tr>
+<tr>
+<td>100,000 synthetic cells x 3,000 genes (96 million stored counts)</td>
+<td>LSI</td>
+<td>17.5 s</td>
+<td>24.9 s</td>
+</tr>
+<tr>
+<td>1,000,000 synthetic cells x 30 genes (6.7 million stored counts)</td>
+<td>PCA</td>
+<td>10.8 s</td>
+<td>26.7 s</td>
+</tr>
+<tr>
+<td>1,000,000 synthetic cells x 30 genes (6.7 million stored counts)</td>
+<td>LSI</td>
+<td>0.69 s</td>
+<td>1.21 s</td>
+</tr>
+</tbody>
+</table>
+<h3 id="how-preprocessing-uses-memory">How preprocessing uses memory<a class="headerlink" href="#how-preprocessing-uses-memory" title="Permanent link">&para;</a></h3>
+<p>TENEX checks the host memory required for preprocessing before it checks
+device memory. The host estimate includes the largest working set of any
+stage, the results, and space for thread stacks and allocator buffers. It
+covers the preprocessing arrays after conversion of the input to compressed
+rows. Allow additional memory for the original input, the conversion and
+the first initialization of CUDA. A process that has already initialized
+its worker threads may use less additional memory than the estimate.</p>
+<p>When device memory is limited, TENEX processes cells in batches. Each gene
+sum continues in cell order across batches. The stable sort handles at most
+<code>2^31 - 1</code> entries at once. Column statistics and TF-IDF calculations use
+blocks of genes or cells. The SVD can keep compressed matrices and basis
+vectors on the host and perform the corresponding operations there.
+The order of arithmetic stays fixed as the batch sizes change.</p>
+<p>The dense normalization path and matrices with fewer than six cells or
+retained genes use the host implementation. In these cases,
+<code>details["on_device"]</code> is <code>False</code>. For a CUDA request, the device still
+needs space for the results.</p>
+<p>If the host cannot hold the required arrays, TENEX raises <code>MemoryError</code>.
+If the device cannot hold the smallest unit of work or the result tensors,
+TENEX raises <code>MemoryRefusalError</code>, a subclass of <code>ValueError</code>. The checks
+use the memory available at the time of planning. Other processes can
+change that amount during execution.</p>
 <h3 id="approximate-simpleppt-core">Approximate SimplePPT core<a class="headerlink" href="#approximate-simpleppt-core" title="Permanent link">&para;</a></h3>
 <p>Two implementations of the same algorithm are available through <code>path</code>.
 <code>"auto"</code>, the default, runs <code>"tiled"</code>.</p>
@@ -2374,14 +2704,14 @@ differ by at most 8e-15.</p>
 apply to the third-party code listed in <code>THIRD_PARTY_NOTICES</code>. Parts of
 <code>tenex.pseudotime</code> contain code ported or derived from permissively licensed
 projects, among them NumPy, SciPy (ARNAUD and ARPACK),
-scikit-learn, Scanpy, umap-learn, Numba, OpenBLAS, LAPACK, and Arm
-Optimized Routines. Their notices and license texts are listed
+scikit-learn, Scanpy, umap-learn, Numba, OpenBLAS, LAPACK, Arm
+Optimized Routines, and Sun fdlibm. Their notices and license texts are listed
 in <code>THIRD_PARTY_NOTICES</code>, which is installed as <code>tenex/THIRD_PARTY_NOTICES</code>,
 and copied under <code>tenex/csrc/third_party/</code>. Source files that follow such code
 name their origin and point to these notices. The binary80 arithmetic of
 <code>tenex/csrc/trajectory/curve</code> adapts Berkeley SoftFloat 3e and
-<code>tenex/csrc/trajectory/elementary</code> ports Arm Optimized Routines (both notices
-are retained). The exact Monocle 3 path follows the control flow of Monocle 3
+<code>tenex/csrc/trajectory/elementary</code> ports Arm Optimized Routines and Sun fdlibm
+(<code>log1p</code>; all notices are retained). The exact Monocle 3 path follows the control flow of Monocle 3
 (MIT). It compiles the Annoy headers (two comments shortened; on Windows the
 memory-mapped index paths are compiled out, other code unchanged)
 and uses modified adaptations of the Annoy index build and query code

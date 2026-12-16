@@ -1170,6 +1170,11 @@ TENEX does include, with its license, is listed in <code>THIRD_PARTY_NOTICES</co
   <code>paga_labels.h</code> and <code>paga_labels_cuda.cu</code> follows these three packages.</p>
 <h2 id="numerical-methods">Numerical methods<a class="headerlink" href="#numerical-methods" title="Permanent link">&para;</a></h2>
 <ul>
+<li>Baglama J, Reichel L. Augmented implicitly restarted Lanczos bidiagonalization
+  methods. <em>SIAM Journal on Scientific Computing</em> 27(1), 19-42 (2005).
+  doi:10.1137/04060593X. The truncated SVD of <code>preprocess_cds</code> of the Monocle 3
+  pathway (<code>tenex/csrc/trajectory/monocle3_preprocess/partial_svd.h</code> and the
+  variant for a dense matrix in <code>preprocess.cpp</code>).</li>
 <li>Borges CF. Algorithm 1014: an improved algorithm for hypot(x,y). <em>ACM
   Transactions on Mathematical Software</em> 47(1), 1-12 (2021).
   doi:10.1145/3428446. The corrected method of section 4.2 is used in
