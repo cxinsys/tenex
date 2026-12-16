@@ -5,9 +5,9 @@ and CPU pseudotime operators. CUDA wheels additionally include GPU kernels.
 If a matching wheel is unavailable, build from source explicitly. Missing or
 incompatible AOT modules raise an error and never trigger an automatic JIT build.
 
-The wheel commands below install 0.2.0. For the new Monocle 3 pathway
-from raw counts and the native multivariate p-value calculation, build
-from the current source using the instructions below.
+The commands below install TENEX 0.2.1, including support for Monocle 3
+from raw counts. CUDA wheels also include the native p-value calculation
+for multivariate Gaussian TE.
 
 Check [Releases](https://github.com/cxinsys/tenex/releases)
 for a matching wheel. If it is unavailable, use the [CUDA source build](#2-build-from-source)
@@ -48,14 +48,14 @@ normally) and the TENEX wheel index added as an extra source.
 # Step 1: Install PyTorch (Python 3.11–3.13; on Python 3.10 use torch==2.12.1)
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
 # Step 2: Install TENEX from the matching CUDA sub-index
-# For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1
-pip install "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
+# For Python 3.10 use tnx==0.2.1+pt212cu132 with torch==2.12.1
+pip install "tnx==0.2.1+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
 
 # CUDA 12.8 (cu128), Linux or Windows, for drivers older than CUDA 13
 # Step 1: Install PyTorch (Python 3.10–3.13)
 pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 # Step 2: Install TENEX from the matching CUDA sub-index
-pip install "tnx==0.2.0+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu128/
+pip install "tnx==0.2.1+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
 ```
 
 Use the same CUDA line in both URLs. The release workflow targets
@@ -88,12 +88,12 @@ native numerical settings do not need those reference packages.
 
 | Platform | CUDA line | PyTorch | Python | Sub-index |
 |----------|-----------|---------|--------|-----------|
-| Linux x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/v0.2.0/cu132/` |
-| Linux x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/v0.2.0/cu132/` |
-| Linux x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/v0.2.0/cu128/` |
-| Windows x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/v0.2.0/cu132/` |
-| Windows x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/v0.2.0/cu132/` |
-| Windows x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/v0.2.0/cu128/` |
+| Linux x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/v0.2.1/cu132/` |
+| Linux x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/v0.2.1/cu132/` |
+| Linux x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/v0.2.1/cu128/` |
+| Windows x86_64 | `cu132` | 2.15.0 | 3.11–3.13 | `.../whl/v0.2.1/cu132/` |
+| Windows x86_64 | `cu132` | 2.12.1 | 3.10 | `.../whl/v0.2.1/cu132/` |
+| Windows x86_64 | `cu128` | 2.11.0 | 3.10–3.13 | `.../whl/v0.2.1/cu128/` |
 
 PyTorch 2.15.0 has no wheel for Python 3.10, so the `cu132` line uses PyTorch
 2.12.1 there. CUDA builds need PyTorch 2.11 or later. The `cu132` wheels contain
@@ -109,7 +109,7 @@ and TENEX so both frameworks load the matching CUDA userspace libraries.
 
 Wheel naming convention:
 ```
-tnx-0.2.0+pt215cu132-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+tnx-0.2.1+pt215cu132-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
        │     │   │      │            │
        │     │   │      │            └─ platform tags written by the wheel repair step
        │     │   │      └─ Python 3.12
@@ -119,7 +119,7 @@ tnx-0.2.0+pt215cu132-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
 
 A wheel built from source (section 2) takes its version from `TENEX_VERSION`
-(the `__version__` of `tenex/__init__.py`, `0.2.0`, when unset, without a
+(the `__version__` of `tenex/__init__.py`, `0.2.1`, when unset, without a
 PyTorch or CUDA label) and has the platform tag `linux_x86_64` until it is
 repaired with `auditwheel`.
 
@@ -128,7 +128,7 @@ repaired with `auditwheel`.
 ```python
 import tenex as tnx
 
-print(tnx.__version__)  # 0.2.0
+print(tnx.__version__)  # 0.2.1
 print([k.name for k in tnx.kernels.registered_kernels()])
 # ['GEMM-B2', 'Full-SMEM', 'Adaptive-SMEM', 'CPU-Kernel', 'Scatter-Add']
 ```
@@ -183,7 +183,7 @@ pip install . --no-build-isolation
 | `TORCH_CUDA_ARCH_LIST` | Target GPU architectures (default `7.5;8.6;8.9;12.0`) | `"7.5;8.6;8.9;12.0"` |
 | `TENEX_CPU_ONLY` | Build native CPU TE and pseudotime without CUDA | `1` |
 | `TENEX_CPU_PORTABLE` | Build the pseudotime modules with the software binary80 and scalar CPU implementation on x86 (as used on other CPUs), and the CPU TE module with its scalar form only (the same bits as its AVX2 and AVX-512 forms, which a default build selects at run time) | `1` |
-| `TENEX_VERSION` | Version of the distribution (the wheel), for example with a local label. `tenex.__version__` and the build tag of the extensions keep the version of `tenex/__init__.py` | `0.2.0+pt212cu132` |
+| `TENEX_VERSION` | Version of the distribution (the wheel), for example with a local label. `tenex.__version__` and the build tag of the extensions keep the version of `tenex/__init__.py` | `0.2.1+pt212cu132` |
 
 These three `TENEX_*` variables are read by `setup.py` while the extensions are
 built. The installed package reads no `TENEX_*` variable. At run time it reads
@@ -214,7 +214,7 @@ A wheel builds without any binary build dependency besides PyTorch:
 
 ```bash
 python setup.py bdist_wheel
-# Output with Python 3.12: dist/tnx-0.2.0-cp312-cp312-linux_x86_64.whl
+# Output with Python 3.12: dist/tnx-0.2.1-cp312-cp312-linux_x86_64.whl
 ```
 
 A CUDA wheel for the TENEX wheel index carries the label
@@ -227,7 +227,7 @@ TORCH_LINE=$(python -c "import torch; print(''.join(torch.__version__.split('+')
 CUDA_LINE=$(python -c "import torch; print('cu' + torch.version.cuda.replace('.', ''))")
 TENEX_VERSION="$(python setup.py --version)+pt${TORCH_LINE}${CUDA_LINE}" python setup.py bdist_wheel
 # Output with PyTorch 2.12 for CUDA 13.2 and Python 3.13:
-# dist/tnx-0.2.0+pt212cu132-cp313-cp313-linux_x86_64.whl
+# dist/tnx-0.2.1+pt212cu132-cp313-cp313-linux_x86_64.whl
 ```
 
 The label is part of the version recorded in the wheel metadata. Renaming a
@@ -329,7 +329,7 @@ pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
 #   pip install torch==2.12.1
 # macOS x86_64: the last PyTorch line for Intel macOS, with NumPy 1.x
 #   pip install torch==2.2.2 "numpy<2"
-pip install "tnx==0.2.0" --only-binary=tnx
+pip install "tnx==0.2.1" --only-binary=tnx
 ```
 
 These commands require a published CPU wheel matching your platform. There is
@@ -466,7 +466,7 @@ PyTorch, select a matching build from the [wheel matrix](#available-wheel-matrix
 For example, for PyTorch 2.15.0 on CUDA 13.2 and Python 3.11–3.13, run
 
 ```bash
-pip install --force-reinstall "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
+pip install --force-reinstall "tnx==0.2.1+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
 ```
 
 ### `RuntimeError` when a compiled module is loaded

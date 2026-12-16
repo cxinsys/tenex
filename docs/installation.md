@@ -1,6 +1,6 @@
 # Installation
 
-These instructions target the 0.2.0 API. Check [Releases](https://github.com/cxinsys/tenex/releases)
+These instructions target the 0.2.1 API. Check [Releases](https://github.com/cxinsys/tenex/releases)
 for a wheel that matches your platform and Python version. If none is available,
 [build the checkout from source](#build-from-source-and-troubleshooting).
 The 0.1.0 package has a different API.
@@ -27,14 +27,14 @@ added as an extra source.
 # Step 1: install PyTorch (Python 3.11–3.13; on Python 3.10 use torch==2.12.1)
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
 # Step 2: install TENEX from the matching CUDA sub-index
-# For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1
-pip install "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
+# For Python 3.10 use tnx==0.2.1+pt212cu132 with torch==2.12.1
+pip install "tnx==0.2.1+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
 
 # CUDA 12.8 (cu128), Linux or Windows, for drivers older than CUDA 13
 # Step 1: install PyTorch (Python 3.10–3.13)
 pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 # Step 2: install TENEX from the matching CUDA sub-index
-pip install "tnx==0.2.0+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu128/
+pip install "tnx==0.2.1+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
 ```
 
 Use the same CUDA line in both URLs. The release workflow targets
@@ -59,12 +59,12 @@ places. The Linux and Windows CUDA wheels and the platform-specific CPU wheels
 are attached to the GitHub Release as
 downloadable `.whl` files. The CPU AOT
 wheel and the source distribution are also uploaded to PyPI, so
-`pip install "tnx==0.2.0" --only-binary=tnx` works with no extra index after the CPU PyTorch of the wheel
+`pip install "tnx==0.2.1" --only-binary=tnx` works with no extra index after the CPU PyTorch of the wheel
 line is installed (`torch==2.12.1` from the PyTorch CPU index, see the CPU-only
 section of `INSTALL.md`). The CUDA wheels carry local
-version labels (for example `0.2.0+pt212cu132`) that PyPI does not accept, so
+version labels (for example `0.2.1+pt212cu132`) that PyPI does not accept, so
 they are served from a self-hosted index on GitHub Pages
-(`https://cxinsys.github.io/tenex/whl/v0.2.0/<cuda-line>/`) whose entries link back to
+(`https://cxinsys.github.io/tenex/whl/v0.2.1/<cuda-line>/`) whose entries link back to
 the files on the GitHub Release. Selecting the sub-index for your CUDA line is
 what makes pip fetch the matching wheel.
 
@@ -73,7 +73,7 @@ what makes pip fetch the matching wheel.
 ```python
 import tenex as tnx
 
-print(tnx.__version__)  # 0.2.0
+print(tnx.__version__)  # 0.2.1
 print([k.name for k in tnx.kernels.registered_kernels()])
 # ['GEMM-B2', 'Full-SMEM', 'Adaptive-SMEM', 'CPU-Kernel', 'Scatter-Add']
 ```

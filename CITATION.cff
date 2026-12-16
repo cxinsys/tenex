@@ -12,8 +12,8 @@ authors:
   - family-names: "Lee"
     given-names: "Daewon"
     email: "dwlee@cau.ac.kr"
-version: "0.2.0"
-date-released: 2026-12-15
+version: "0.2.1"
+date-released: 2026-12-16
 license-url: "https://github.com/cxinsys/tenex/blob/main/LICENSE"
 repository-code: "https://github.com/cxinsys/tenex"
 url: "https://github.com/cxinsys/tenex"

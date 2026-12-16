@@ -5,7 +5,7 @@ The timing excludes cell ordering and network selection.
 
 ## Install
 
-Use the [0.2.0 installation instructions](../INSTALL.md) for the chosen
+Use the [installation instructions](../INSTALL.md) for the chosen
 PyTorch and CUDA versions. Build from this checkout if a matching wheel is
 unavailable. Verify the version before benchmarking.
 

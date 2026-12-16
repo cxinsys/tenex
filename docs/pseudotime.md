@@ -834,10 +834,8 @@ without room for the least unit of a stage raises an error before it.
 
 ### From raw counts: the size factors and `preprocess_cds`
 
-**Available in the development source.** The published 0.2.0 wheels accept
-embeddings and principal components. To start from raw counts,
-[build the current source](https://github.com/cxinsys/tenex/blob/main/INSTALL.md#2-build-from-source)
-and reinstall the wheel.
+**Added in 0.2.1.** You can start from raw counts on CPU or CUDA.
+Version 0.2.0 accepts embeddings and principal components.
 
 `tnx.pseudotime.monocle3(counts=X, root_cells=...)` runs the whole Monocle 3
 pathway from raw counts: the size factors of `new_cell_data_set`,

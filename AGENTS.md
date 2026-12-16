@@ -101,12 +101,12 @@ docs/         mkdocs site         .github/    CI (wheels, docs, index)
 # Install PyTorch first, then TENEX (PyPI stays primary, TENEX wheels are extra)
 # CUDA 13.2 line, Linux or Windows: Python 3.11-3.13 (on Python 3.10 use torch==2.12.1)
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
-# For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1
-pip install "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
+# For Python 3.10 use tnx==0.2.1+pt212cu132 with torch==2.12.1
+pip install "tnx==0.2.1+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
 
 # CUDA 12.8 line, Linux or Windows: Python 3.10-3.13
 pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-pip install "tnx==0.2.0+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu128/
+pip install "tnx==0.2.1+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
 ```
 
 Pick the line that the user's NVIDIA driver supports (`cu132` or `cu128`) and

@@ -41,7 +41,7 @@ Please make sure the CPU test selection passes before opening a pull request.
 ## Building release wheels
 
 In **Actions → Build Wheels**, select the branch with the intended source and
-enter its exact `tenex.__version__` (for example `0.2.0`). Select `linux-cpu` for
+enter its exact `tenex.__version__` (for example `0.2.1`). Select `linux-cpu` for
 a Python 3.12 wheel, an installation test and a source archive. Select
 `desktop-cpu` for macOS and Windows CPU wheels or `full` for the complete
 CPU and CUDA matrix. Manual builds upload test artifacts without publishing.

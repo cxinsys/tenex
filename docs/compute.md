@@ -348,9 +348,9 @@ For a single slowly varying trajectory, up to 4.8% of pairs passed the
 nominal 0.01 threshold and up to 12 of 40 data sets had a false edge.
 Treat single-trajectory p-values as approximate.
 
-In the development build, the CUDA extension fits the regression in
-float64 and uses the same two-sided t tail calculation as `GaussianTE`.
-The published 0.2.0 wheels evaluate the t tail with SciPy on the CPU.
+In 0.2.1, the CUDA extension fits the regression in float64 and evaluates
+the two-sided t tail with the routine used by `GaussianTE`.
+Version 0.2.0 evaluates the t tail with SciPy on the CPU.
 Both versions return float64 p-values on the selected GPU. See
 [analytic selection](inference.md#analytic-p-values) for how to select edges.
 
@@ -371,7 +371,7 @@ rows and splits wide inputs into column tiles. Available memory and
 shapes unchanged on a given GPU model.
 
 With the 0.2.0 wheels, keep `batch_cells` fixed when comparing p-values.
-In the development build, the native test sums rows within each cell and
+In 0.2.1, the native test sums rows within each cell and
 then sums across cells in input order. Changing available memory or
 `batch_cells` changes how much work runs together while preserving this
 order. TENEX checks the memory required for the test before computing the

@@ -38,7 +38,7 @@ tests the requested source rows and excludes self-pairs. It uses
 `source_indices` to identify each multivariate source, even when every gene
 is a source and the rows are reordered.
 
-In the development build, the selector copies only the requested rows of
+In 0.2.1, the selector copies only the requested rows of
 scores and p-values to host memory. It checks for space to hold these rows,
 the tested p-values and at least one row of working memory. If that check
 fails, the selector raises `ValueError` before copying the rows.

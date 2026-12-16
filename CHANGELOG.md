@@ -1,9 +1,6 @@
 # Changelog
 
-## Unreleased
-
-Build from the current source to use these changes. The published 0.2.0
-wheels contain the features listed under 0.2.0 below.
+## 0.2.1 (2026-12-16)
 
 - Start Monocle 3 from a cells-by-genes count matrix with
   `tenex.pseudotime.monocle3(counts=..., root_cells=...)`. The new

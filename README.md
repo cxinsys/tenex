@@ -53,7 +53,7 @@ GPUs relative to single-GPU FastTENET.
 
 ## Quick Start
 
-These examples use the **0.2.0 API**. For a runnable example with synthetic
+These examples use the **0.2.1 API**. For a runnable example with synthetic
 data, see [the basic tutorial](https://github.com/cxinsys/tenex/blob/main/tutorials/tutorial_basic.py).
 The example below uses [the bundled mESC files](https://github.com/cxinsys/tenex/tree/main/data/mesc)
 from the repository root. In the expression CSV, rows represent cells and
@@ -127,12 +127,11 @@ res = tnx.infer_network(data, estimator="histogram", selector="fdr", device="cud
 ## Installation
 
 Check [Releases](https://github.com/cxinsys/tenex/releases) for a matching
-0.2.0 wheel. If it is unavailable, [build this checkout from source](https://github.com/cxinsys/tenex/blob/main/INSTALL.md#2-build-from-source).
+0.2.1 wheel. If it is unavailable, [build this checkout from source](https://github.com/cxinsys/tenex/blob/main/INSTALL.md#2-build-from-source).
 The older 0.1.0 package uses a different API.
 
-The [unreleased changes](https://github.com/cxinsys/tenex/blob/main/CHANGELOG.md#unreleased)
-include Monocle 3 from raw counts and native multivariate p-values.
-Build from the current source to use them.
+[TENEX 0.2.1](https://github.com/cxinsys/tenex/releases/tag/v0.2.1) adds
+Monocle 3 from raw counts and native p-values for multivariate Gaussian TE.
 
 For GPU builds, install matching PyTorch first, then install TENEX. Keeping
 PyPI as the primary index lets NumPy, SciPy, and the
@@ -148,18 +147,18 @@ driver supports and use the same line in both URLs.
 # Step 1: install PyTorch (Python 3.11–3.13; on Python 3.10 use torch==2.12.1)
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
 # Step 2: install TENEX from the matching CUDA sub-index
-# For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1
-pip install "tnx==0.2.0+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
+# For Python 3.10 use tnx==0.2.1+pt212cu132 with torch==2.12.1
+pip install "tnx==0.2.1+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
 
 # CUDA 12.8 (cu128), Linux or Windows, for drivers older than CUDA 13
 # Step 1: install PyTorch (Python 3.10–3.13)
 pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 # Step 2: install TENEX from the matching CUDA sub-index
-pip install "tnx==0.2.0+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.0/cu128/
+pip install "tnx==0.2.1+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
 ```
 
 For CPU use, install the matching CPU build of PyTorch first, then
-`pip install "tnx==0.2.0" --only-binary=tnx` for a published CPU wheel (Linux x86_64,
+`pip install "tnx==0.2.1" --only-binary=tnx` for a published CPU wheel (Linux x86_64,
 Windows x86_64, macOS arm64 and macOS x86_64). Both wheel types include native CPU TE and pseudotime.
 CPU wheels declare the PyTorch dependency. CUDA users install the matching
 PyTorch build separately. On Linux the wheels link the system OpenMP runtime (`libgomp.so.1`
