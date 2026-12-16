@@ -1205,25 +1205,22 @@ optimized C++ TE and CPU pseudotime kernels without requiring any system
 BLAS/LAPACK library. There is no universal <code>py3-none-any</code> wheel. On a platform
 without a CPU wheel, follow the CPU source build instructions below.</p>
 <h2 id="how-the-wheels-are-distributed">How the wheels are distributed<a class="headerlink" href="#how-the-wheels-are-distributed" title="Permanent link">&para;</a></h2>
-<p>The wheels are built by GitHub Actions on a version tag and land in three
-places. The Linux and Windows CUDA wheels and the platform-specific CPU wheels
-are attached to the GitHub Release as
-downloadable <code>.whl</code> files. The CPU AOT
-wheel and the source distribution are also uploaded to PyPI, so
-<code>pip install "tnx==0.2.1" --only-binary=tnx</code> works with no extra index after the CPU PyTorch of the wheel
-line is installed (<code>torch==2.12.1</code> from the PyTorch CPU index, see the CPU-only
-section of <code>INSTALL.md</code>). The CUDA wheels carry local
-version labels (for example <code>0.2.1+pt212cu132</code>) that PyPI does not accept, so
-they are served from a self-hosted index on GitHub Pages
-(<code>https://cxinsys.github.io/tenex/whl/v0.2.1/&lt;cuda-line&gt;/</code>) whose entries link back to
-the files on the GitHub Release. Selecting the sub-index for your CUDA line is
-what makes pip fetch the matching wheel.</p>
+<p>GitHub Actions attaches the CPU and CUDA wheels to the
+<a href="https://github.com/cxinsys/tenex/releases/tag/v0.2.1">GitHub Release</a>.
+The versioned indexes on GitHub Pages link directly to these files.
+Choose <code>cpu</code>, <code>cu128</code> or <code>cu132</code> to match your PyTorch build.
+Publishing a CPU wheel and source archive to PyPI requires separate approval.</p>
+<p>For CPU use, first install the <a href="https://github.com/cxinsys/tenex/blob/main/INSTALL.md#4-cpu-only-no-gpu">matching PyTorch build</a>.
+Use PyTorch 2.12.1 on Linux, Windows and Apple silicon. Intel Macs require
+PyTorch 2.2.2 and NumPy 1.x. Then run</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.1"</span><span class="w"> </span>--only-binary<span class="o">=</span>tnx<span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
+</code></pre></div>
 <h2 id="verify-the-installation">Verify the installation<a class="headerlink" href="#verify-the-installation" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">__version__</span><span class="p">)</span>  <span class="c1"># 0.2.1</span>
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="nb">print</span><span class="p">([</span><span class="n">k</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">tnx</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">registered_kernels</span><span class="p">()])</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="c1"># ['GEMM-B2', 'Full-SMEM', 'Adaptive-SMEM', 'CPU-Kernel', 'Scatter-Add']</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">__version__</span><span class="p">)</span>  <span class="c1"># 0.2.1</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="nb">print</span><span class="p">([</span><span class="n">k</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">tnx</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">registered_kernels</span><span class="p">()])</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="c1"># ['GEMM-B2', 'Full-SMEM', 'Adaptive-SMEM', 'CPU-Kernel', 'Scatter-Add']</span>
 </code></pre></div>
 <h2 id="build-from-source-and-troubleshooting">Build from source and troubleshooting<a class="headerlink" href="#build-from-source-and-troubleshooting" title="Permanent link">&para;</a></h2>
 <p>For source builds, explicit development JIT, CPU-only mode, the full wheel matrix,
