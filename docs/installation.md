@@ -54,19 +54,19 @@ without a CPU wheel, follow the CPU source build instructions below.
 
 ## How the wheels are distributed
 
-The wheels are built by GitHub Actions on a version tag and land in three
-places. The Linux and Windows CUDA wheels and the platform-specific CPU wheels
-are attached to the GitHub Release as
-downloadable `.whl` files. The CPU AOT
-wheel and the source distribution are also uploaded to PyPI, so
-`pip install "tnx==0.2.1" --only-binary=tnx` works with no extra index after the CPU PyTorch of the wheel
-line is installed (`torch==2.12.1` from the PyTorch CPU index, see the CPU-only
-section of `INSTALL.md`). The CUDA wheels carry local
-version labels (for example `0.2.1+pt212cu132`) that PyPI does not accept, so
-they are served from a self-hosted index on GitHub Pages
-(`https://cxinsys.github.io/tenex/whl/v0.2.1/<cuda-line>/`) whose entries link back to
-the files on the GitHub Release. Selecting the sub-index for your CUDA line is
-what makes pip fetch the matching wheel.
+GitHub Actions attaches the CPU and CUDA wheels to the
+[GitHub Release](https://github.com/cxinsys/tenex/releases/tag/v0.2.1).
+The versioned indexes on GitHub Pages link directly to these files.
+Choose `cpu`, `cu128` or `cu132` to match your PyTorch build.
+Publishing a CPU wheel and source archive to PyPI requires separate approval.
+
+For CPU use, first install the [matching PyTorch build](https://github.com/cxinsys/tenex/blob/main/INSTALL.md#4-cpu-only-no-gpu).
+Use PyTorch 2.12.1 on Linux, Windows and Apple silicon. Intel Macs require
+PyTorch 2.2.2 and NumPy 1.x. Then run
+
+```bash
+pip install "tnx==0.2.1" --only-binary=tnx --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
+```
 
 ## Verify the installation
 

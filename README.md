@@ -157,9 +157,15 @@ pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
 pip install "tnx==0.2.1+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
 ```
 
-For CPU use, install the matching CPU build of PyTorch first, then
-`pip install "tnx==0.2.1" --only-binary=tnx` for a published CPU wheel (Linux x86_64,
-Windows x86_64, macOS arm64 and macOS x86_64). Both wheel types include native CPU TE and pseudotime.
+For CPU use on Linux x86_64, Windows x86_64 or macOS (arm64 and x86_64),
+install the [matching CPU build of PyTorch](https://github.com/cxinsys/tenex/blob/main/INSTALL.md#4-cpu-only-no-gpu)
+first. Then install TENEX from the CPU wheel index.
+
+```bash
+pip install "tnx==0.2.1" --only-binary=tnx --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
+```
+
+Both wheel types include native CPU TE and pseudotime.
 CPU wheels declare the PyTorch dependency. CUDA users install the matching
 PyTorch build separately. On Linux the wheels link the system OpenMP runtime (`libgomp.so.1`
 of GCC), which they do not bundle. See [INSTALL.md](https://github.com/cxinsys/tenex/blob/main/INSTALL.md) for source builds, CPU-only mode, and troubleshooting.

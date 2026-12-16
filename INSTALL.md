@@ -329,7 +329,8 @@ pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
 #   pip install torch==2.12.1
 # macOS x86_64: the last PyTorch line for Intel macOS, with NumPy 1.x
 #   pip install torch==2.2.2 "numpy<2"
-pip install "tnx==0.2.1" --only-binary=tnx
+# All platforms use the CPU wheel index for this release.
+pip install "tnx==0.2.1" --only-binary=tnx --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
 ```
 
 These commands require a published CPU wheel matching your platform. There is
