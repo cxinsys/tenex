@@ -2341,10 +2341,8 @@ without room for the least unit of a stage raises an error before it.</p>
   (<code>neighbor_search</code>). The communities and the partitions run on the host.</li>
 </ul>
 <h3 id="from-raw-counts-the-size-factors-and-preprocess_cds">From raw counts: the size factors and <code>preprocess_cds</code><a class="headerlink" href="#from-raw-counts-the-size-factors-and-preprocess_cds" title="Permanent link">&para;</a></h3>
-<p><strong>Available in the development source.</strong> The published 0.2.0 wheels accept
-embeddings and principal components. To start from raw counts,
-<a href="https://github.com/cxinsys/tenex/blob/main/INSTALL.md#2-build-from-source">build the current source</a>
-and reinstall the wheel.</p>
+<p><strong>Added in 0.2.1.</strong> You can start from raw counts on CPU or CUDA.
+Version 0.2.0 accepts embeddings and principal components.</p>
 <p><code>tnx.pseudotime.monocle3(counts=X, root_cells=...)</code> runs the whole Monocle 3
 pathway from raw counts: the size factors of <code>new_cell_data_set</code>,
 <code>preprocess_cds</code> (method <code>"PCA"</code>), <code>reduce_dimension</code>, <code>cluster_cells</code>,

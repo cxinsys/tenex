@@ -1372,12 +1372,12 @@ deliberately approximate step and is the only intended partition difference.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Install PyTorch first, then TENEX (PyPI stays primary, TENEX wheels are extra)</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="c1"># CUDA 13.2 line, Linux or Windows: Python 3.11-3.13 (on Python 3.10 use torch==2.12.1)</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.15.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="c1"># For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1</span>
-<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.0+pt215cu132"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="c1"># For Python 3.10 use tnx==0.2.1+pt212cu132 with torch==2.12.1</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.1+pt215cu132"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>
 <a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="c1"># CUDA 12.8 line, Linux or Windows: Python 3.10-3.13</span>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.11.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu128
-<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.0+pt211cu128"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.0/cu128/
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.1+pt211cu128"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
 </code></pre></div>
 <p>Pick the line that the user's NVIDIA driver supports (<code>cu132</code> or <code>cu128</code>) and
 use it in both URLs. See <code>INSTALL.md</code> for the wheel matrix, source builds, and

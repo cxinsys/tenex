@@ -1117,7 +1117,7 @@
 
 
 <h1 id="installation">Installation<a class="headerlink" href="#installation" title="Permanent link">&para;</a></h1>
-<p>These instructions target the 0.2.0 API. Check <a href="https://github.com/cxinsys/tenex/releases">Releases</a>
+<p>These instructions target the 0.2.1 API. Check <a href="https://github.com/cxinsys/tenex/releases">Releases</a>
 for a wheel that matches your platform and Python version. If none is available,
 <a href="#build-from-source-and-troubleshooting">build the checkout from source</a>.
 The 0.1.0 package has a different API.</p>
@@ -1158,14 +1158,14 @@ added as an extra source.</p>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># Step 1: install PyTorch (Python 3.11–3.13; on Python 3.10 use torch==2.12.1)</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.15.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="c1"># Step 2: install TENEX from the matching CUDA sub-index</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># For Python 3.10 use tnx==0.2.0+pt212cu132 with torch==2.12.1</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.0+pt215cu132"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.0/cu132/
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># For Python 3.10 use tnx==0.2.1+pt212cu132 with torch==2.12.1</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.1+pt215cu132"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="c1"># CUDA 12.8 (cu128), Linux or Windows, for drivers older than CUDA 13</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="c1"># Step 1: install PyTorch (Python 3.10–3.13)</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.11.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu128
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="c1"># Step 2: install TENEX from the matching CUDA sub-index</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.0+pt211cu128"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.0/cu128/
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"tnx==0.2.1+pt211cu128"</span><span class="w"> </span>--extra-index-url<span class="w"> </span>https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
 </code></pre></div>
 <p>Use the same CUDA line in both URLs. The release workflow targets
 Linux x86_64 and Windows x86_64, for the CUDA lines <code>cu132</code> and <code>cu128</code>, each
@@ -1210,18 +1210,18 @@ places. The Linux and Windows CUDA wheels and the platform-specific CPU wheels
 are attached to the GitHub Release as
 downloadable <code>.whl</code> files. The CPU AOT
 wheel and the source distribution are also uploaded to PyPI, so
-<code>pip install "tnx==0.2.0" --only-binary=tnx</code> works with no extra index after the CPU PyTorch of the wheel
+<code>pip install "tnx==0.2.1" --only-binary=tnx</code> works with no extra index after the CPU PyTorch of the wheel
 line is installed (<code>torch==2.12.1</code> from the PyTorch CPU index, see the CPU-only
 section of <code>INSTALL.md</code>). The CUDA wheels carry local
-version labels (for example <code>0.2.0+pt212cu132</code>) that PyPI does not accept, so
+version labels (for example <code>0.2.1+pt212cu132</code>) that PyPI does not accept, so
 they are served from a self-hosted index on GitHub Pages
-(<code>https://cxinsys.github.io/tenex/whl/v0.2.0/&lt;cuda-line&gt;/</code>) whose entries link back to
+(<code>https://cxinsys.github.io/tenex/whl/v0.2.1/&lt;cuda-line&gt;/</code>) whose entries link back to
 the files on the GitHub Release. Selecting the sub-index for your CUDA line is
 what makes pip fetch the matching wheel.</p>
 <h2 id="verify-the-installation">Verify the installation<a class="headerlink" href="#verify-the-installation" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
-<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">__version__</span><span class="p">)</span>  <span class="c1"># 0.2.0</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">__version__</span><span class="p">)</span>  <span class="c1"># 0.2.1</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="nb">print</span><span class="p">([</span><span class="n">k</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">tnx</span><span class="o">.</span><span class="n">kernels</span><span class="o">.</span><span class="n">registered_kernels</span><span class="p">()])</span>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="c1"># ['GEMM-B2', 'Full-SMEM', 'Adaptive-SMEM', 'CPU-Kernel', 'Scatter-Add']</span>
 </code></pre></div>

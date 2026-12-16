@@ -1988,7 +1988,7 @@ including the evaluation and selection of analytic p-values. Use <code>.to_numpy
 <tr>
 <td><code>tenex.__version__</code></td>
 <td><code>str</code></td>
-<td>Installed TENEX package version string (e.g. <code>"0.2.0"</code>).</td>
+<td>Installed TENEX package version string (e.g. <code>"0.2.1"</code>).</td>
 </tr>
 </tbody>
 </table>
@@ -2427,7 +2427,7 @@ sources, and optional top principal components.</p>
 <tr>
 <td><code>batch_cells</code></td>
 <td><code>None</code></td>
-<td>Maximum cells per launch. The <a href="../compute/#precision-and-memory">native p-value calculation</a> in the development build preserves the summation order across batch sizes.</td>
+<td>Maximum cells per launch. The <a href="../compute/#precision-and-memory">native p-value calculation</a> preserves the summation order across batch sizes.</td>
 </tr>
 <tr>
 <td><code>gemm_precision</code></td>
@@ -3313,7 +3313,7 @@ numerical parity tables, and <code>AnnData</code> integration.</p>
 <li><code>tenex.pseudotime.dpt(data, root, *, n_neighbors=15, n_comps=15, n_dcs=10, device=None, random_state=0, n_threads=None, eigensolver="native", subspace_dim=None, output="torch", return_details=False, **knn_kwargs)</code></li>
 <li><code>tenex.pseudotime.paga(data, clusters, root, *, n_neighbors=15, n_comps=15, n_dcs=10, device=None, random_state=0, n_threads=None, eigensolver="native", subspace_dim=None, output="torch", return_details=False, **knn_kwargs)</code></li>
 <li><code>tenex.pseudotime.slingshot(data, clusters, *, start_cluster=None, end_cluster=None, cluster_names=None, approx_points=None, shrink=True, extend="y", reweight=True, reassign=True, max_iterations=15, threshold=1e-3, stretch=2.0, smoother="smoothing_spline", df=5.0, tol=1e-4, shrink_method="cosine", shrinkage_profile=None, allow_breaks=True, dist_method="slingshot", use_median=False, omega=False, omega_scale=1.5, singular_policy="reference", device=None, output="torch", return_details=False, return_result=False)</code></li>
-<li>The <code>counts</code> and <code>preprocess_options</code> arguments and the two preprocessing operations below require the <a href="../pseudotime/#from-raw-counts-the-size-factors-and-preprocess_cds">development build</a>.</li>
+<li>TENEX 0.2.1 adds <code>counts</code>, <code>preprocess_options</code> and the two preprocessing operations below. See <a href="../pseudotime/#from-raw-counts-the-size-factors-and-preprocess_cds">Monocle 3 from raw counts</a>.</li>
 <li><code>tenex.pseudotime.monocle3(embedding=None, root_cells=None, *, counts=None, preprocess_options=None, clusters=None, partitions=None, reduce_dimension=None, umap_options=None, cluster_options=None, cell_names=None, random_seed=None, rng_state=None, use_partition=True, close_loop=True, prune_graph=True, ncenter=None, minimal_branch_len=10, euclidean_distance_ratio=1.0, geodesic_distance_ratio=1/3, maxiter=10, eps=1e-5, gamma=0.5, sigma=0.01, partition_qval=0.05, device="cpu", return_details=False, neighbor_search=None, louvain_draws=True)</code>. <code>embedding</code> is the UMAP coordinates or, with other than two columns (or <code>reduce_dimension=True</code>), the principal components, from which <code>ops.umap_embedding</code> runs first; without <code>clusters</code> and <code>partitions</code>, <code>ops.cluster_cells</code> runs first. <code>counts</code> (raw counts, cells x genes, mutually exclusive with <code>embedding</code>) runs the pathway from <code>ops.estimate_size_factors</code> and <code>ops.preprocess_cds</code> (with <code>preprocess_options</code>; with <code>{"method": "LSI"}</code> the UMAP step runs from the LSI matrix); <code>root_cells</code> is required.</li>
 <li><code>tenex.pseudotime.monocle3_simpleppt_approximate(embedding, root, *, clusters=None, n_nodes=None, kmeans_iterations=100, max_iterations=10, tolerance=1e-5, gamma=0.5, sigma=0.01, device=None, output="torch", return_details=False, path="auto", tile_cells=None)</code></li>
 </ul>
