@@ -80,14 +80,19 @@ jobs:
         if: runner.os == 'Linux'
         run: uv run --no-project pytest tests/ -v -k "not cuda" --tb=short
 
-      # Windows and macOS run the tests of the desktop CPU wheel jobs of build-wheels.yml: the whole suite also
-      # compiles check programs of tests/native with GCC-style options and forks the process (tests/conftest.py
-      # _POSIX_TOOLCHAIN_TESTS, skipped on Windows).
+      # Include the Monocle 3 reference cases and FDR row selection on both desktop platforms.
+      # The full Linux suite also uses a POSIX toolchain and forks processes.
       - name: Run the CPU tests of the desktop wheels
         if: runner.os != 'Linux'
         run: >-
           uv run --no-project pytest tests/test_cpu_fallback.py tests/test_cpu_kernel_te.py
           tests/test_pseudotime_native_defaults.py tests/test_monocle3_release.py tests/test_slingshot_semantics.py
+          tests/test_monocle3_preprocess.py::test_size_factors_equal_the_reference
+          tests/test_monocle3_preprocess.py::test_preprocess_equals_the_reference
+          tests/test_monocle3_preprocess.py::test_extra_runs_equal_the_reference
+          tests/test_monocle3_preprocess.py::test_coo_duplicates_are_added_in_float64
+          tests/test_monocle3_preprocess.py::test_large_coo_integers_are_checked_before_conversion
+          tests/test_fdr_p_value_rows.py
           -v -k "not cuda" --tb=short
 
   build-sdist:

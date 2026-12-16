@@ -130,6 +130,10 @@ Check [Releases](https://github.com/cxinsys/tenex/releases) for a matching
 0.2.0 wheel. If it is unavailable, [build this checkout from source](https://github.com/cxinsys/tenex/blob/main/INSTALL.md#2-build-from-source).
 The older 0.1.0 package uses a different API.
 
+The [unreleased changes](https://github.com/cxinsys/tenex/blob/main/CHANGELOG.md#unreleased)
+include Monocle 3 from raw counts and native multivariate p-values.
+Build from the current source to use them.
+
 For GPU builds, install matching PyTorch first, then install TENEX. Keeping
 PyPI as the primary index lets NumPy, SciPy, and the
 other runtime dependencies resolve normally, while the TENEX wheel index is

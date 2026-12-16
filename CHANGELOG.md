@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+Build from the current source to use these changes. The published 0.2.0
+wheels contain the features listed under 0.2.0 below.
+
+- Start Monocle 3 from a cells-by-genes count matrix with
+  `tenex.pseudotime.monocle3(counts=..., root_cells=...)`. The new
+  `estimate_size_factors` and `preprocess_cds` operations support PCA and
+  LSI on the CPU and CUDA. Duplicate COO entries are summed in float64.
+- Compute analytic p-values for multivariate Gaussian TE in native code.
+  The order of summation stays fixed across memory plans and batch sizes.
+- Copy only the requested source rows for `FDR(use_p_values=True)` and
+  check available host memory before allocating the row buffers.
+- Support PyTorch versions without wide unsigned label types in the
+  pseudotime and result APIs.
+
 ## 0.2.0 (2026-12-15)
 
 This version introduces the modular 0.2.0

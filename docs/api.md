@@ -318,7 +318,7 @@ sources, and optional top principal components.
 | `pca_sample_indices` | `None` | Optional sample indices used to fit the PCA covariance. |
 | `deconvolve` | `False` | If `True`, also compute deconvolved TF-by-gene scores (`.deconvolved`). |
 | `nd_scale` | `0.99` | Deconvolution scaling factor strictly in `(0, 1)` when `deconvolve=True`. |
-| `batch_cells` | `None` | Host-to-device cell batch size. |
+| `batch_cells` | `None` | Maximum cells per launch. The [native p-value calculation](compute.md#precision-and-memory) in the development build preserves the summation order across batch sizes. |
 | `gemm_precision` | `"float64"` | Regression cross-product precision (`"float64"` or `"float32"`). |
 | `output_dtype` | `"float32"` | Storage dtype for `.matrix` and `.partial_correlation` (`"float32"` or `"float64"`). |
 | `exact_form` | `False` | With the default `gemm_precision="float64"`, set this to `True` for reproducible scores across GPU models. Explicit float32 regression products remain float32. |
@@ -842,7 +842,8 @@ tenex.pseudotime.run(
 - `tenex.pseudotime.dpt(data, root, *, n_neighbors=15, n_comps=15, n_dcs=10, device=None, random_state=0, n_threads=None, eigensolver="native", subspace_dim=None, output="torch", return_details=False, **knn_kwargs)`
 - `tenex.pseudotime.paga(data, clusters, root, *, n_neighbors=15, n_comps=15, n_dcs=10, device=None, random_state=0, n_threads=None, eigensolver="native", subspace_dim=None, output="torch", return_details=False, **knn_kwargs)`
 - `tenex.pseudotime.slingshot(data, clusters, *, start_cluster=None, end_cluster=None, cluster_names=None, approx_points=None, shrink=True, extend="y", reweight=True, reassign=True, max_iterations=15, threshold=1e-3, stretch=2.0, smoother="smoothing_spline", df=5.0, tol=1e-4, shrink_method="cosine", shrinkage_profile=None, allow_breaks=True, dist_method="slingshot", use_median=False, omega=False, omega_scale=1.5, singular_policy="reference", device=None, output="torch", return_details=False, return_result=False)`
-- `tenex.pseudotime.monocle3(embedding, root_cells, *, clusters=None, partitions=None, reduce_dimension=None, umap_options=None, cluster_options=None, cell_names=None, random_seed=None, rng_state=None, use_partition=True, close_loop=True, prune_graph=True, ncenter=None, minimal_branch_len=10, euclidean_distance_ratio=1.0, geodesic_distance_ratio=1/3, maxiter=10, eps=1e-5, gamma=0.5, sigma=0.01, partition_qval=0.05, device="cpu", return_details=False, neighbor_search=None, louvain_draws=True)`. `embedding` is the UMAP coordinates or, with other than two columns (or `reduce_dimension=True`), the principal components, from which `ops.umap_embedding` runs first; without `clusters` and `partitions`, `ops.cluster_cells` runs first.
+- The `counts` and `preprocess_options` arguments and the two preprocessing operations below require the [development build](pseudotime.md#from-raw-counts-the-size-factors-and-preprocess_cds).
+- `tenex.pseudotime.monocle3(embedding=None, root_cells=None, *, counts=None, preprocess_options=None, clusters=None, partitions=None, reduce_dimension=None, umap_options=None, cluster_options=None, cell_names=None, random_seed=None, rng_state=None, use_partition=True, close_loop=True, prune_graph=True, ncenter=None, minimal_branch_len=10, euclidean_distance_ratio=1.0, geodesic_distance_ratio=1/3, maxiter=10, eps=1e-5, gamma=0.5, sigma=0.01, partition_qval=0.05, device="cpu", return_details=False, neighbor_search=None, louvain_draws=True)`. `embedding` is the UMAP coordinates or, with other than two columns (or `reduce_dimension=True`), the principal components, from which `ops.umap_embedding` runs first; without `clusters` and `partitions`, `ops.cluster_cells` runs first. `counts` (raw counts, cells x genes, mutually exclusive with `embedding`) runs the pathway from `ops.estimate_size_factors` and `ops.preprocess_cds` (with `preprocess_options`; with `{"method": "LSI"}` the UMAP step runs from the LSI matrix); `root_cells` is required.
 - `tenex.pseudotime.monocle3_simpleppt_approximate(embedding, root, *, clusters=None, n_nodes=None, kmeans_iterations=100, max_iterations=10, tolerance=1e-5, gamma=0.5, sigma=0.01, device=None, output="torch", return_details=False, path="auto", tile_cells=None)`
 
 ### `PseudotimeResult`
@@ -860,8 +861,13 @@ tenex.pseudotime.run(
 
 `knn`, `scanpy_neighbors`, `scanpy_n_neighbors`, `smooth_knn_dist`,
 `umap_connectivities`, `transitions_sym`, `diffusion_map`,
-`connected_components`, `dpt_from_diffmap`, `umap_embedding`, `cluster_cells`,
-`UMAPEmbedding`, `CellClusters`, `to_cupy`.
+`connected_components`, `dpt_from_diffmap`, `estimate_size_factors`,
+`preprocess_cds`, `umap_embedding`, `cluster_cells`, `SizeFactors`,
+`PrincipalComponents`, `LatentSemanticIndexing`, `UMAPEmbedding`,
+`CellClusters`, `to_cupy`.
+
+- `tenex.pseudotime.ops.estimate_size_factors(counts, *, round_exprs=True, method="mean-geometric-mean-total", device="cpu") -> SizeFactors`: Monocle 3 1.4.27 `estimate_size_factors()` of cells x genes raw counts (exact on the CPU and on a CUDA device). `SizeFactors` holds `size_factors`, `device` and `details` (`cell_totals`).
+- `tenex.pseudotime.ops.preprocess_cds(counts, *, size_factors=None, method="PCA", num_dim=50, norm_method="log", use_genes=None, pseudo_count=None, scaling=True, gene_names=None, device="cpu", return_details=False) -> PrincipalComponents | LatentSemanticIndexing`: Monocle 3 1.4.27 `preprocess_cds(method = "PCA")` or `preprocess_cds(method = "LSI")` of cells x genes raw counts (exact on the CPU and on a CUDA device). `PrincipalComponents` holds `pca`, `svd_v`, `svd_sdev`, `svd_center`, `svd_scale`, `prop_var_expl`, `genes_kept`, `rng_state`, `converged`, `device` and `details`. `LatentSemanticIndexing` (`method="LSI"`) holds `lsi`, `svd_v`, `svd_sdev`, `col_sums`, `row_sums`, `num_cols`, `scale_factor`, `genes_kept`, `rng_state`, `converged`, `device` and `details`. See [Pseudotime](pseudotime.md#from-raw-counts-the-size-factors-and-preprocess_cds).
 
 - `tenex.pseudotime.ops.umap_embedding(pcs, *, n_neighbors=15, n_trees=50, search_k=None, seed=2016, n_epochs=None, dtype="float64", device="cpu", neighbor_search=None, layout=None, return_details=False) -> UMAPEmbedding`: Monocle 3 1.4.27 `reduce_dimension(reduction_method = "UMAP")` with its defaults (exact on the CPU). `UMAPEmbedding` holds `embedding`, `rng_state`, `start`, `device` and `details`.
 - `tenex.pseudotime.ops.cluster_cells(embedding, *, k=20, resolution=1e-4, num_iter=2, random_seed=42, partition_qval=0.05, device="cpu", neighbor_search=None, return_details=False) -> CellClusters`: Monocle 3 1.4.27 `cluster_cells()` with its defaults (exact on the CPU). `CellClusters` holds one-based `clusters` and `partitions`, `n_clusters`, `n_partitions`, `modularity`, `device` and `details`.

@@ -5,7 +5,11 @@ and CPU pseudotime operators. CUDA wheels additionally include GPU kernels.
 If a matching wheel is unavailable, build from source explicitly. Missing or
 incompatible AOT modules raise an error and never trigger an automatic JIT build.
 
-This guide targets the 0.2.0 API. Check [Releases](https://github.com/cxinsys/tenex/releases)
+The wheel commands below install 0.2.0. For the new Monocle 3 pathway
+from raw counts and the native multivariate p-value calculation, build
+from the current source using the instructions below.
+
+Check [Releases](https://github.com/cxinsys/tenex/releases)
 for a matching wheel. If it is unavailable, use the [CUDA source build](#2-build-from-source)
 or the [CPU build](#4-cpu-only-no-gpu) from this checkout.
 
@@ -420,6 +424,13 @@ pytest                    # all tests (a test that needs a GPU is skipped when n
 pytest -m cuda            # only the tests marked cuda
 pytest -k "not cuda"      # the tests that the CI runs on the CPU: none marked cuda or with cuda in the name
 ```
+
+The tests run against the `tenex` that Python imports: the editable build of
+this section, or an installed wheel when the checkout has no built
+extensions. The pytest configuration uses `--import-mode=importlib`, so the
+root of the checkout is not put first on the import path, and the child
+Python processes of the tests import the same `tenex` as the test session
+(on Python 3.10 they start in the `tests` folder for that).
 
 ---
 

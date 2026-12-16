@@ -79,6 +79,11 @@ TENEX does include, with its license, is listed in `THIRD_PARTY_NOTICES`
 
 ## Numerical methods
 
+- Baglama J, Reichel L. Augmented implicitly restarted Lanczos bidiagonalization
+  methods. *SIAM Journal on Scientific Computing* 27(1), 19-42 (2005).
+  doi:10.1137/04060593X. The truncated SVD of `preprocess_cds` of the Monocle 3
+  pathway (`tenex/csrc/trajectory/monocle3_preprocess/partial_svd.h` and the
+  variant for a dense matrix in `preprocess.cpp`).
 - Borges CF. Algorithm 1014: an improved algorithm for hypot(x,y). *ACM
   Transactions on Mathematical Software* 47(1), 1-12 (2021).
   doi:10.1145/3428446. The corrected method of section 4.2 is used in

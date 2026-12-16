@@ -348,10 +348,11 @@ For a single slowly varying trajectory, up to 4.8% of pairs passed the
 nominal 0.01 threshold and up to 12 of 40 data sets had a false edge.
 Treat single-trajectory p-values as approximate.
 
-TENEX performs the regression in float64 for this test. SciPy evaluates
-the t distribution on the CPU and TENEX returns the two-sided float64
-p-values on the selected GPU. See [analytic selection](inference.md#analytic-p-values)
-for how to select edges.
+In the development build, the CUDA extension fits the regression in
+float64 and uses the same two-sided t tail calculation as `GaussianTE`.
+The published 0.2.0 wheels evaluate the t tail with SciPy on the CPU.
+Both versions return float64 p-values on the selected GPU. See
+[analytic selection](inference.md#analytic-p-values) for how to select edges.
 
 #### Precision and memory
 
@@ -367,11 +368,17 @@ storage separately.
 The default regression partitions the input into segments of 16,384 lagged
 rows and splits wide inputs into column tiles. Available memory and
 `batch_cells` affect how many segments run together. They leave product
-shapes unchanged on a given GPU model. The p-value calculation uses fixed
-blocks determined by the input shape **and** `batch_cells`. Free memory
-affects caching between passes. Keep `batch_cells` fixed when comparing
-p-values on the same GPU model. If a required block or the PCA workspace
-cannot fit on the GPU, TENEX raises `ValueError`.
+shapes unchanged on a given GPU model.
+
+With the 0.2.0 wheels, keep `batch_cells` fixed when comparing p-values.
+In the development build, the native test sums rows within each cell and
+then sums across cells in input order. Changing available memory or
+`batch_cells` changes how much work runs together while preserving this
+order. TENEX checks the memory required for the test before computing the
+scores. It raises `ValueError` if the GPU cannot hold one cell and one
+target, the PCA covariance and eigensolver workspace, or a single target fit.
+`memory_plan["p_value_planned_bytes"]` records the planned peak device memory
+of the p-values.
 
 #### Preprocessing and outputs
 

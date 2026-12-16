@@ -34,9 +34,14 @@ res.pre_trim_grn    # GRN prior to DPI trimming
 
 Use `FDR(use_p_values=True)` with `GaussianTE` that includes `"p_values"` in
 `outputs`, or with `MultivariateGaussianTE(p_values=True)`. The selector
-copies scores and p-values to host memory and tests the requested source rows,
-excluding self-pairs. It uses `source_indices` to identify each multivariate
-source, even if every gene is a source in a different order.
+tests the requested source rows and excludes self-pairs. It uses
+`source_indices` to identify each multivariate source, even when every gene
+is a source and the rows are reordered.
+
+In the development build, the selector copies only the requested rows of
+scores and p-values to host memory. It checks for space to hold these rows,
+the tested p-values and at least one row of working memory. If that check
+fails, the selector raises `ValueError` before copying the rows.
 
 - With `top_k=0`, apply Benjamini-Hochberg to the tested p-values at `alpha`.
 - With `top_k > 0`, keep the smallest p-values without a multiple-testing

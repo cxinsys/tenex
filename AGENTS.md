@@ -129,7 +129,7 @@ import tenex as tnx
 
 # 1. Load + align scRNA-seq data -> ExpressionData (sources & total_counts auto-propagated)
 data = tnx.io.load_scrna(
-    expression, pseudotime, branch,
+    expression, pseudotime, branch,  # positional; every argument after branch is keyword-only
     gene_names=None, branch_id=1, sources=None, make_binary=False, total_counts=None,
 )
 
