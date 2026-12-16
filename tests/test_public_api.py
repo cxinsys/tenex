@@ -85,7 +85,8 @@ def test_clean_namespace_structure():
     # Low-level pseudotime building blocks live in tenex.pseudotime.ops
     assert hasattr(tnx.pseudotime, "ops")
     for op in ("knn", "scanpy_neighbors", "umap_connectivities", "diffusion_map", "to_cupy",
-               "umap_embedding", "cluster_cells", "UMAPEmbedding", "CellClusters"):
+               "umap_embedding", "cluster_cells", "UMAPEmbedding", "CellClusters", "estimate_size_factors",
+               "preprocess_cds", "SizeFactors", "PrincipalComponents", "LatentSemanticIndexing"):
         assert hasattr(tnx.pseudotime.ops, op)
         assert op in tnx.pseudotime.ops.__all__
         assert op not in tnx.pseudotime.__all__

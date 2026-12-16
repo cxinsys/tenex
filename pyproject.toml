@@ -84,3 +84,6 @@ testpaths = ["tests"]
 # python_files match module files of the package (for example *.py or *_testing.py) lets pytest rewrite the
 # modules it imports.
 python_files = ["test_*.py"]
+# The tests import the tenex that Python resolves (an editable or in-place build, or an installed wheel): importlib
+# mode puts no folder of the checkout first on sys.path (tests/__init__.py would otherwise put its root there).
+addopts = ["--import-mode=importlib"]

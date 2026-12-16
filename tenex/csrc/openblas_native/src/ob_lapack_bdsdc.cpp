@@ -1207,7 +1207,8 @@ void dlasd2(blasint nl, blasint nr, blasint sqre, blasint* k_out, double* d_, do
     }
     const double eps = dlamch('E');
     double tol = max_of_two(std::fabs(alpha), std::fabs(beta));
-    tol = 8.0 * 8.0 * eps * max_of_two(std::fabs(D(n)), tol);
+    // (the deflation tolerance: 8 EPS in the LAPACK copy of OpenBLAS 0.3.33, 64 EPS in that of 0.3.34)
+    tol = (detail::cfg().version == 33 ? 8.0 : 8.0 * 8.0) * eps * max_of_two(std::fabs(D(n)), tol);
     blasint k = 1;
     blasint k2 = n + 1;
     blasint jprev = 0, j;
@@ -1833,7 +1834,8 @@ label60:
     goto label60;
 label160:
     for (blasint i = 1; i <= n; ++i) {
-        if (D(i) == 0.0) D(i) = 0.0;
+        // (0.3.34 turns a negative zero into +0 here; the LAPACK copy of 0.3.33 keeps it)
+        if (D(i) == 0.0 && detail::cfg().version != 33) D(i) = 0.0;
         if (D(i) < 0.0) {
             D(i) = -D(i);
             if (ncvt > 0) detail::dscal_f(ncvt, -1.0, &VT(i, 1), ldvt);

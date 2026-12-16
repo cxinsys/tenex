@@ -13,7 +13,7 @@ Files in this directory:
 
 TENEX files that port code from, or reproduce the numerical behavior of, this project:
 
-- `tenex/csrc/pseudotime.cpp`: pearsonr_scipy (scipy.stats.pearsonr)
+- `tenex/csrc/pseudotime.cpp`: pearson_normalized_dot (the scaled norms of scipy.stats.pearsonr; the dot product of the normalized vectors is a BLAS DDOT, not the vecdot of SciPy 1.18.1)
 - `tenex/csrc/pseudotime_cuda.cu, tenex/csrc/pseudotime_trajectory.cpp`: PAGA spanning forest: union-by-rank tie rule of _min_spanning_tree.pyx
 - `tenex/csrc/dpt_arnaud/`: csr_matvec operation order of SciPy sparsetools
 - `tenex/csrc/fdr_select.h`: upper_tail_pvalue (ndtr, erf, erfc, polevl and p1evl of `subprojects/xsf/include/xsf/cephes/ndtr.h` and `polevl.h`, the arithmetic of scipy.stats.norm.cdf)

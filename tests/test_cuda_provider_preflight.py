@@ -82,6 +82,10 @@ def test_dispatch_hasattr_uses_real_bindings_without_loading_cuda(loader, monkey
     assert facade.revision == 5
     assert set(selected) == {"cpu"}
     assert facade.available(3) == ("cpu", 3)
+    import torch
+    if not torch.cuda.is_available():
+        # (the dispatch of a CUDA call takes the pending GPUs of the call, which needs a visible GPU)
+        pytest.skip("the CUDA dispatch needs a visible GPU")
     monkeypatch.setattr(loader, "_contains_cuda", lambda value: True)
     assert facade.available(4) == ("cuda", 4)
 
@@ -89,5 +93,7 @@ def test_dispatch_hasattr_uses_real_bindings_without_loading_cuda(loader, monkey
 def test_monocle_missing_binding_keeps_actionable_error(monkeypatch):
     module = importlib.import_module("tenex.pseudotime._monocle3")
     monkeypatch.setattr(module, "ext", lambda device: SimpleNamespace())
+    # (a placeholder embedding: the binding check comes before the embedding is read)
+    import numpy as np
     with pytest.raises(RuntimeError, match="lacks the exact Monocle 3 binding"):
-        module.monocle3(None, 0, clusters=[1])
+        module.monocle3(np.zeros((3, 2)), 0, clusters=[1])

@@ -486,7 +486,7 @@ def test_holm_order_matches_the_stable_sort(tmp_path):
                csrc / "trajectory" / "principal_graph" / "normal_tail.cpp"]
     target = tmp_path / "holm_order_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    build = subprocess.run([compiler, "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
+    build = subprocess.run([compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
                             "-I", str(csrc), *map(str, sources), "-o", str(target)],
                            env=env, capture_output=True, text=True, timeout=900)
     assert build.returncode == 0, build.stderr
@@ -512,7 +512,7 @@ def test_normal_tail_nan_results_match_the_reference(tmp_path):
                csrc / "trajectory" / "principal_graph" / "normal_tail.cpp"]
     target = tmp_path / "normal_tail_nan_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    build = subprocess.run([compiler, "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
+    build = subprocess.run([compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
                             "-I", str(csrc), *map(str, sources), "-o", str(target)],
                            env=env, capture_output=True, text=True, timeout=900)
     assert build.returncode == 0, build.stderr
@@ -554,7 +554,7 @@ def _native_test(tmp_path, name, sources, variants, arguments):
     csrc = root / "tenex" / "csrc"
     files = [root / "tests" / "native" / f"{name}.cpp", *(csrc / source for source in sources)]
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    flags = ["-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
+    flags = ["-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
     if sys.platform.startswith("linux"):
         flags.append("-fopenmp")
     outputs = []
@@ -631,7 +631,7 @@ def test_annoy_self_search_matches_get_nns_by_vector(tmp_path):
                csrc / "trajectory" / "monocle3_graph" / "annoy_knn.cpp"]
     target = tmp_path / "annoy_query_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    flags = ["-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
+    flags = ["-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
     if sys.platform.startswith("linux"):
         flags.append("-fopenmp")
     build = subprocess.run([compiler, *flags, "-I", str(csrc), *map(str, sources),

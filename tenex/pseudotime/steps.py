@@ -13,6 +13,9 @@ module run one step each, with the same native code, so that a pipeline can be a
   diffusion_map         the diffusion components (eigenvalues and eigenvectors)
   connected_components  the connected components of a graph
   dpt_from_diffmap      DPT from a diffusion map
+  estimate_size_factors the size factors of Monocle 3 estimate_size_factors from raw counts (exact on the CPU and GPU)
+  preprocess_cds        the principal components or the LSI matrix of Monocle 3 preprocess_cds (method "PCA" or
+                        "LSI") from raw counts (exact on the CPU and on a CUDA device)
   umap_embedding        the UMAP coordinates of Monocle 3 reduce_dimension from principal components (exact on the CPU)
   cluster_cells         the clusters and partitions of Monocle 3 cluster_cells from UMAP coordinates (exact on the CPU)
   to_cupy               a tensor (or the dict of details of a call) as CuPy arrays, sharing the GPU memory
@@ -47,10 +50,16 @@ from tenex.pseudotime._monocle3_cells import CellClusters
 from tenex.pseudotime._monocle3_cells import UMAPEmbedding
 from tenex.pseudotime._monocle3_cells import cluster_cells
 from tenex.pseudotime._monocle3_cells import umap_embedding
+from tenex.pseudotime._monocle3_preprocess import LatentSemanticIndexing
+from tenex.pseudotime._monocle3_preprocess import PrincipalComponents
+from tenex.pseudotime._monocle3_preprocess import SizeFactors
+from tenex.pseudotime._monocle3_preprocess import estimate_size_factors
+from tenex.pseudotime._monocle3_preprocess import preprocess_cds
 
 __all__ = ["knn", "scanpy_neighbors", "scanpy_n_neighbors", "smooth_knn_dist", "umap_connectivities",
-           "transitions_sym", "diffusion_map", "connected_components", "dpt_from_diffmap", "umap_embedding",
-           "cluster_cells", "UMAPEmbedding", "CellClusters", "to_cupy"]
+           "transitions_sym", "diffusion_map", "connected_components", "dpt_from_diffmap", "estimate_size_factors",
+           "preprocess_cds", "umap_embedding", "cluster_cells", "SizeFactors", "PrincipalComponents",
+           "LatentSemanticIndexing", "UMAPEmbedding", "CellClusters", "to_cupy"]
 
 
 def to_cupy(x):
@@ -81,5 +90,6 @@ def _to_cupy(x):
 
 # (the result types are documented as members of this module)
 UMAPEmbedding.__module__ = CellClusters.__module__ = __name__
+SizeFactors.__module__ = PrincipalComponents.__module__ = LatentSemanticIndexing.__module__ = __name__
 
 wrap_module(globals(), __all__)

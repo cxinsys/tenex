@@ -152,9 +152,11 @@ def _generator_state(rng_state, random_seed):
 
 
 def monocle3(
-    embedding,
-    root_cells,
+    embedding=None,
+    root_cells=None,
     *,
+    counts=None,
+    preprocess_options: dict | None = None,
     clusters=None,
     partitions=None,
     reduce_dimension: bool | None = None,
@@ -181,7 +183,16 @@ def monocle3(
     louvain_draws: bool = True,
 ):
     """Monocle 3 1.4.27 ``learn_graph`` + ``order_cells`` (exact on the CPU; on a GPU, the main results), from the
-    UMAP coordinates or from the principal components.
+    UMAP coordinates, from the principal components or from raw counts.
+
+    Three starting points, in the order of the Monocle 3 pathway:
+
+    - ``counts`` (raw counts, cells x genes): the whole pathway runs here: the size factors and
+      ``preprocess_cds`` (:func:`tenex.pseudotime.steps.preprocess_cds`), ``reduce_dimension``,
+      ``cluster_cells``, ``learn_graph`` and ``order_cells``.
+    - ``embedding`` with principal components: from ``reduce_dimension`` on.
+    - ``embedding`` with the UMAP coordinates: ``learn_graph`` and ``order_cells`` (and ``cluster_cells`` when no
+      clusters are given).
 
     Parameters
     ----------
@@ -193,8 +204,24 @@ def monocle3(
         are accepted. Or the principal components (``reduce_dimension``): the
         UMAP step then runs first (:func:`tenex.pseudotime.steps.umap_embedding`,
         on the device of the call), and float32 components are accepted.
+        Mutually exclusive with ``counts`` (one of them is required).
     root_cells : int or sequence of int
-        Zero-based indices of the root cells passed to ``order_cells``.
+        Zero-based indices of the root cells passed to ``order_cells`` (required).
+    counts : cells x genes matrix, optional
+        Raw counts (a SciPy sparse matrix, a torch tensor, a NumPy array; see
+        :func:`tenex.pseudotime.steps.estimate_size_factors`), one row for each cell and one column for each gene
+        (the transpose of the genes x cells matrix of Monocle 3). The pathway then starts with
+        ``new_cell_data_set`` (the size factors) and ``preprocess_cds`` with their defaults, on the device of the
+        call, and continues with the UMAP step from the principal components (or from the LSI matrix with
+        ``preprocess_options={"method": "LSI"}``, as ``reduce_dimension(preprocess_method = "LSI")``;
+        ``reduce_dimension=False`` raises ``ValueError``). On the CPU the pseudotime of the whole pathway is that of
+        Monocle 3 bit for bit; on a CUDA device ``preprocess_cds`` gives the same bits as on the CPU (see
+        :func:`tenex.pseudotime.steps.preprocess_cds`), and the later steps those of their CUDA paths. Mutually
+        exclusive with ``embedding``.
+    preprocess_options : dict, optional
+        Keyword arguments of :func:`tenex.pseudotime.steps.preprocess_cds` for the step that runs here with
+        ``counts`` (for example ``num_dim``, ``norm_method``, ``use_genes`` with ``gene_names``, ``size_factors``;
+        ``device`` and ``return_details`` are those of this call).
     clusters, partitions : array-like or pandas Categorical
         ``clusters(cds)`` and ``partitions(cds)`` from ``cluster_cells``: one-based
         integer codes in the order of the factor levels (from 1 to ``2**31 - 1``) or
@@ -383,6 +410,11 @@ def monocle3(
     RuntimeError
         Where Monocle 3 itself stops with an error, for example a partition with a
         single principal point.
+    MemoryError
+        With ``counts``: before any work of ``preprocess_cds`` when the host memory does
+        not hold its plan (see :func:`tenex.pseudotime.steps.preprocess_cds`). The
+        memory refusals of the device (MemoryRefusalError, a ValueError) come before
+        the work of the step that they refuse.
 
     Returns
     -------
@@ -395,14 +427,26 @@ def monocle3(
         ``projection`` (n_cells x 2), ``projected_graph_vertices``,
         ``projected_graph_edges`` (zero-based) and ``..._edge_weights``,
         ``root_pr_nodes``, ``rng_state_after`` (the generator state after
-        ``learn_graph``) and ``partitions``; and ``reduce_dimension``
+        ``learn_graph``) and ``partitions``; and ``preprocess_cds``
+        (:class:`~tenex.pseudotime.steps.PrincipalComponents` or
+        :class:`~tenex.pseudotime.steps.LatentSemanticIndexing`), ``reduce_dimension``
         (:class:`~tenex.pseudotime.steps.UMAPEmbedding`) and ``cluster_cells``
         (:class:`~tenex.pseudotime.steps.CellClusters`) for the steps that ran here.
     """
+    if counts is not None and embedding is not None:
+        raise ValueError("counts and embedding are mutually exclusive: give the raw counts (the pathway from "
+                         "preprocess_cds) or the UMAP coordinates or principal components")
+    if counts is None and embedding is None:
+        raise TypeError("monocle3 needs embedding (the UMAP coordinates or the principal components) or counts")
+    if root_cells is None:
+        raise TypeError("monocle3 needs root_cells (zero-based indices of the root cells)")
+    if counts is None and preprocess_options is not None:
+        raise ValueError("preprocess_options apply to the pathway from counts; give counts or leave them out")
+    cell_input, cell_name = (embedding, "embedding") if counts is None else (counts, "counts")
     if device is None or is_auto(device):
         # (the device rule of every pseudotime function: None the device of the inputs, "auto" their GPU or the
         # current GPU when CUDA is available)
-        device = input_device(embedding, device, "embedding",
+        device = input_device(cell_input, device, cell_name,
                               ((clusters, "clusters"), (partitions, "partitions"), (rng_state, "rng_state"),
                                (root_cells, "root_cells")))
     device = device_argument(device, available=False)
@@ -427,7 +471,8 @@ def monocle3(
     sigma = _positive(sigma, "sigma")
     if reduce_dimension is not None:
         reduce_dimension = flag(reduce_dimension, "reduce_dimension")
-    for name, options in (("umap_options", umap_options), ("cluster_options", cluster_options)):
+    for name, options in (("umap_options", umap_options), ("cluster_options", cluster_options),
+                          ("preprocess_options", preprocess_options)):
         if options is not None and not isinstance(options, dict):
             raise TypeError(f"{name} must be a dict of keyword arguments, got {type_name(options)}")
         for key in ("device", "return_details"):
@@ -443,9 +488,21 @@ def monocle3(
     # The arguments that the input alone decides are checked here too, before the UMAP and cluster_cells steps
     # (which keep the cells and their order): the root cells, the labels given, the generator state, the cell names
     # and the counts.
-    n_cells = int(coordinates(embedding, None, "embedding").shape[0])
-    if n_cells < 3:
-        raise ValueError("embedding must contain at least three cells")
+    counts_data = None
+    if counts is not None:
+        from tenex.pseudotime._monocle3_preprocess import counts_of
+
+        if reduce_dimension is False:
+            raise ValueError("the pathway from counts runs the UMAP step from the principal components: "
+                             "reduce_dimension=False does not apply")
+        counts_data = counts_of(counts)
+        n_cells = counts_data.n_cells
+        if n_cells < 3:
+            raise ValueError("counts must contain at least three cells")
+    else:
+        n_cells = int(coordinates(embedding, None, "embedding").shape[0])
+        if n_cells < 3:
+            raise ValueError("embedding must contain at least three cells")
     if clusters is None and partitions is not None:
         raise ValueError("partitions were given without clusters: give both, or neither to run cluster_cells")
     if clusters is not None and partitions is None and use_partition:
@@ -467,8 +524,19 @@ def monocle3(
     else:
         ncenter_value = _count(ncenter, "ncenter", 2)
     maxiter_value = _count(maxiter, "maxiter", 1)
+    principal = None
+    if counts_data is not None:
+        from tenex.pseudotime._monocle3_preprocess import preprocess_cds
+
+        principal = preprocess_cds(counts_data, device=device, return_details=return_details,
+                                   **(preprocess_options or {}))
+        # (reduce_dimension with the preprocess_method of the step: the PCA or the LSI matrix)
+        embedding = principal.lsi if hasattr(principal, "lsi") else principal.pca
+        reduce_dimension = True
     upstream = _upstream_steps(embedding, clusters, partitions, reduce_dimension, umap_options, cluster_options,
                                device, return_details)
+    if principal is not None:
+        upstream["preprocess_cds"] = principal
     if upstream is not None:
         embedding = upstream["embedding"]
         if upstream["clusters"] is not None:
@@ -544,6 +612,8 @@ def _upstream_steps(embedding, clusters, partitions, reduce_dimension, umap_opti
 def _with_upstream(details, upstream):
     """The details of learn_graph + order_cells with the results of the upstream steps that ran in the call."""
     if upstream is not None:
+        if upstream.get("preprocess_cds") is not None:
+            details["preprocess_cds"] = upstream["preprocess_cds"]
         if upstream["reduce_dimension"] is not None:
             details["reduce_dimension"] = upstream["reduce_dimension"]
         if upstream["cluster_cells"] is not None:

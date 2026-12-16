@@ -5,7 +5,8 @@
 //   DGER   interface/ger.c + kernel/generic/ger.c (one AXPY per column with
 //          alpha*y[j] rounded first)
 //   DROT   interface/rot.c + kernel/x86_64/drot.c (generic SIMD path for
-//          COOPERLAKE: x' = fma(c, x, s*y), y' = fma(c, y, -(s*x)))
+//          COOPERLAKE: x' = fma(c, x, s*y), y' = fma(c, y, -(s*x)); the 0.3.34
+//          build takes another form for some elements, see drot_k)
 //   DSWAP  swap_sse2.S
 //   DTRMM  interface/trsm.c (TRMM) + driver/level3/trmm_L.c / trmm_R.c with
 //          the TRMM kernels of dgemm_kernel_16x2_skylakex.c. Reproduced for a
@@ -130,6 +131,12 @@ inline void rot_vector(double* x, double* y, double c, double s) {
 
 void drot_k(blaslong n, double* x, blaslong incx, double* y, blaslong incy, double c, double s) {
     if (n <= 0) return;
+    if (cfg().version == 33) {
+        // The GCC 14 build of 0.3.33 computes every element, for every increment and alignment, in the
+        // scalar form.
+        for (blaslong i = 0; i < n; ++i) rot_scalar(x + i * incx, y + i * incy, c, s);
+        return;
+    }
     if (incx == 1 && incy == 1) {
         const blaslong i0 = static_cast<blaslong>(static_cast<int>(n) & -8);
         blaslong i = 0;

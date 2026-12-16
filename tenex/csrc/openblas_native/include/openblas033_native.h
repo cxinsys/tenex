@@ -1,4 +1,4 @@
-// Native reproduction of five BLAS/LAPACK routines exactly as the OpenBLAS
+// Native reproduction of BLAS/LAPACK routines exactly as the OpenBLAS
 // 0.3.33 DYNAMIC_ARCH library of the Monocle 3 reference computes them on the reference
 // machine (libopenblasp-r0.3.33.so, core "Cooperlake" = SKYLAKEX kernels,
 // one thread), so that the TENEX Monocle 3 exact path can run without
@@ -129,6 +129,27 @@ void dgesv_threads(const int* n, const int* nrhs, double* a, const int* lda, int
 // run on up to `threads` workers (the same result).
 bool dgesv_zero_skipping(const int* n, const int* nrhs, double* a, const int* lda, int* ipiv, double* b,
                          const int* ldb, int* info, std::int64_t limit, std::int64_t threads);
+
+// ---- the DGESDD and level-1 routines of the 0.3.33 library ---------------------
+// DGESDD of the 0.3.33 library (LAPACK 3.12.0 Fortran of its lapack-netlib copy over
+// the 0.3.33 kernels), JOBZ = 'S' only, as tnx_ob034::dgesdd for 0.3.34. The LAPACK
+// copies of the two releases differ in the recursive DLARFT (0.3.33 recurses down to
+// one reflector), the T workspace of DORMQR and DORMLQ (a fixed 65 x 64 block in
+// 0.3.33), the deflation tolerance of DLASD2 (8 EPS instead of 64 EPS) and the sign
+// of a zero singular value after DBDSQR (0.3.33 keeps a negative zero), and the GCC 14
+// build of 0.3.33 forms every DROT element as x' = fma(c, x, s*y), y' = fma(c, y,
+// -(s*x)). Another JOBZ throws std::runtime_error (check dgesdd_supported()).
+void dgesdd(const char* jobz, const int* m, const int* n, double* a, const int* lda, double* s,
+            double* u, const int* ldu, double* vt, const int* ldvt, double* work,
+            const int* lwork, int* iwork, int* info, std::size_t jobz_len);
+bool dgesdd_supported(char jobz, int m, int n);
+// DNRM2 (x87: four extended-precision partial sums, the root in extended precision,
+// one rounding to double), DDOT, DAXPY (y = fma(alpha, x, y)) and DSCAL (x = x * alpha)
+// as the 0.3.33 library computes them at one thread (Fortran interfaces).
+double dnrm2(const int* n, const double* x, const int* incx);
+double ddot(const int* n, const double* x, const int* incx, const double* y, const int* incy);
+void daxpy(const int* n, const double* alpha, const double* x, const int* incx, double* y, const int* incy);
+void dscal(const int* n, const double* alpha, double* x, const int* incx);
 
 // ---- kernel selection (results are identical for every choice) -------------
 enum class Isa { scalar = 0, avx2 = 1, avx512 = 2 };

@@ -22,7 +22,8 @@ namespace tnx_traj::mcells {
 
 // X: n x p row-major. The start vector draws p normals from `rng` (and the replacement vectors of an invariant
 // subspace draw further normals). out: n x 2 row-major. p < 6 -> unsupported (the dense SVD of those widths is not
-// part of this path); a start vector or first vector near the null space (constant data) -> reference_error.
+// part of this path); a start vector that the input or the centered input maps to numerically zero (constant data)
+// -> reference_error.
 struct PcaStart {
     std::vector<double> coords;   // n x 2 row-major, the scaled scores
     std::vector<double> singular_values;

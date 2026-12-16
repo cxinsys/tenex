@@ -22,8 +22,8 @@ environment. Entry 22 covers the OpenMP runtime library of the system, which
 the Linux extension modules link dynamically and which no wheel bundles.
 
 Where a file under tenex/csrc/trajectory/ follows a permissively licensed
-source, its header says so and this file lists it (entries 1, 3, 14, 15, 16,
-20, 21 and 24). Entry 23 covers the Eigen and Spectra headers of the
+source, its header says so and this file lists it (entries 1, 3, 4, 14, 15,
+16, 20, 21 and 24). Entry 23 covers the Eigen and Spectra headers of the
 spectral initial coordinates of the Monocle 3 UMAP step, which are
 distributed under the Mozilla Public License 2.0 (file-level copyleft: the
 files keep that license; the TENEX files that include them stay under the
@@ -66,7 +66,7 @@ Contents
   17. pybind11
   18. PyTorch (ATen, c10 and torch headers)
   19. NVIDIA CCCL (libcu++, CUB, Thrust)
-  20. Sun fdlibm (FreeBSD msun e_log10.c)
+  20. Sun fdlibm (FreeBSD msun e_log10.c, s_log1p.c)
   21. CPython statistics module (AS 241 coefficients)
   22. GNU OpenMP runtime library (libgomp), linked dynamically, not bundled
   23. Eigen 3.4.0 and Spectra 0.9.0 (headers, MPL-2.0 and permissive notices)
@@ -98,6 +98,14 @@ Used in:
       lambda; the notice is reproduced in both file headers
   tenex/csrc/trajectory/smoothing_spline/spline_pow16.h
       selects pow16_ref above for the smoothing-spline lambda
+  tenex/csrc/trajectory/elementary/log2.h
+      port of math/log2.c and its table math/log2_data.c (log2_ref, the
+      normalization of preprocess_cds of the Monocle 3 pathway, host and CUDA
+      device code); the notice is reproduced in the file header
+  tenex/csrc/trajectory/monocle3_preprocess/preprocess.cpp,
+    tenex/csrc/monocle3_preprocess_cuda.cu
+      callers (log, exp and log2 of the size factors and the normalization,
+      log of the inverse document frequencies of LSI)
   tenex/csrc/fdr_select.h
       caller (exp_f64 in the CUDA p-values of the FDR thresholding)
 
@@ -510,7 +518,11 @@ Version:  3.12.0 (as distributed in OpenBLAS 0.3.34 lapack-netlib; for
           tenex/csrc/openblas_native: 3.12.0 as distributed in OpenBLAS
           0.3.33 lapack-netlib for ob033_lapack.cpp, and 3.12.0 with the
           3.12.1 DLARF1F and DLARFT as distributed in OpenBLAS 0.3.34
-          lapack-netlib for the DGESDD files)
+          lapack-netlib for the DGESDD files; the 0.3.33 variant of DGESDD
+          (tnx_ob033::dgesdd) follows the copy distributed in OpenBLAS 0.3.33
+          lapack-netlib: its recursive DLARFT, the T workspace of DORMQR and
+          DORMLQ, the deflation tolerance of DLASD2 and the sign of a zero
+          singular value in DBDSQR)
 License:  BSD-3-Clause-style modified BSD license (The University of Tennessee,
           The University of California Berkeley, The University of Colorado
           Denver)
@@ -647,7 +659,8 @@ Used in:
       and CUDA device code
   tenex/csrc/openblas_native/src/ob_blas_extra.cpp
       DNRM2 (nrm2.S), DGER, DROT, DSWAP, DTRMM (trmm_L and trmm_R drivers,
-      TRMM kernels), DTRMV orders
+      TRMM kernels), DTRMV orders (DROT also in the form of the GCC 14 build
+      of 0.3.33)
       These files are the BLAS/LAPACK of the exact Monocle 3 path
       (tenex/csrc/monocle3_blas_provider.cpp; OpenBLAS 0.3.33 at one thread on
       the Cooperlake/SkylakeX dispatch, namespace tnx_ob033) and of the
@@ -658,6 +671,18 @@ Used in:
       tenex/csrc/slingshot_pc1/). They are
       compiled into the extension. These paths load no BLAS or LAPACK library
       at run time.
+  tenex/csrc/trajectory/monocle3_preprocess/preprocess.cpp
+      the 0.3.33 order of DSYRK ("U", "T", one column: its K panels of 384
+      and the split of a remainder, self_product), ported from the files
+      above; caller of DNRM2, DDOT, DAXPY, DSCAL, DGEMV, DGEMM (and its
+      pieces dgemm_nn_part) and DGESDD of 0.3.33 in the truncated SVD of
+      preprocess_cds of the Monocle 3 pathway
+  tenex/csrc/monocle3_preprocess_cuda.cu
+      the 0.3.33 orders of DGEMV (dgemv_t_4: its row blocks, lanes and
+      tails; dgemv_n_4: its column groups and tail rows), DSCAL, DAXPY and of
+      the fused chains of the DGEMM level-3 driver, ported from the files
+      above as CUDA device code (the truncated SVD of preprocess_cds on a
+      GPU)
 
 In-tree license files:
   tenex/csrc/third_party/openblas/LICENSE
@@ -1103,7 +1128,7 @@ License:  BSD-3-Clause (Enthought, Inc., SciPy Developers)
 
 Used in:
   tenex/csrc/pseudotime.cpp
-      pearsonr_scipy (scipy.stats.pearsonr)
+      pearson_normalized_dot (the scaled norms of scipy.stats.pearsonr)
   tenex/csrc/pseudotime_cuda.cu, tenex/csrc/pseudotime_trajectory.cpp
       PAGA spanning forest: union-by-rank tie rule of _min_spanning_tree.pyx
   tenex/csrc/dpt_arnaud/
@@ -1859,13 +1884,22 @@ Used in:
       principal graph and order_cells (R/learn_graph.R, R/order_cells.R), and
       the nearest-neighbor steps (R/nearest_neighbors.R, R/cluster_cells.R,
       src/clustering.cpp)
-  tenex/csrc/trajectory/monocle3_graph/monocle3_device_pipeline.cpp, monocle3_cuda.cu
+  tenex/csrc/trajectory/monocle3_graph/monocle3_device_pipeline.cpp,
+    tenex/csrc/monocle3_cuda.cu
       the same steps for the CUDA path of tenex.pseudotime.monocle3
       (learn_graph, SimplePPT of calc_principal_graph, connect_tips, the
       projection onto the principal graph and order_cells), with the steps
       over the cells on the GPU
-      These files follow the control flow of Monocle 3 and carry its MIT
-      notice in their headers. tenex.pseudotime.monocle3 calls them.
+  tenex/csrc/trajectory/monocle3_preprocess/preprocess.h, preprocess.cpp,
+    tenex/csrc/monocle3_preprocess_cuda.cu, tenex/pseudotime/_monocle3_preprocess.py
+      estimate_size_factors and estimate_sf_sparse (R/utils.R), and
+      preprocess_cds, normalize_expr_data and tfidf (R/preprocess_cds.R) with
+      the names of their model (num_cols, col_sums, row_sums, scale_factor).
+
+  The files of this item other than tenex/csrc/pseudotime_trajectory.cpp
+  and tenex/pseudotime/_monocle3.py (which only take the name of the stage
+  for the approximation) follow the control flow of Monocle 3 and carry its
+  MIT notice in their headers. tenex.pseudotime.monocle3 calls them.
 
 --- (MIT + file LICENSE) ---
 
@@ -2493,11 +2527,13 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 -------------------------------------------------------------------------------
-20. Sun fdlibm (FreeBSD msun e_log10.c)
+20. Sun fdlibm (FreeBSD msun e_log10.c, s_log1p.c)
 -------------------------------------------------------------------------------
 
 Upstream: FreeBSD, lib/msun/src/e_log10.c, revision
-          5aa554c7e5b6fd9042986df07f12ac5687e41392
+          5aa554c7e5b6fd9042986df07f12ac5687e41392, and lib/msun/src/s_log1p.c
+          (file SHA-256
+          90ff756e157351116a423e1820ecfad0a78c5d8ad0cfefebf858e8c28268b7c3)
           (https://github.com/freebsd/freebsd-src)
 License:  Sun Microsystems notice (use, copying, modification and distribution
           freely granted provided that the notice is preserved)
@@ -2506,8 +2542,12 @@ Used in:
   tenex/csrc/trajectory/elementary/elementary.h
       log10_ref: the algorithm and constants of e_log10.c; called by
       tenex/csrc/trajectory/labels/real_label_text.cpp
+  tenex/csrc/trajectory/elementary/log1p.h
+      log1p_ref: the algorithm and constants of s_log1p.c (host and CUDA
+      device); called by tenex/csrc/trajectory/monocle3_preprocess/preprocess.cpp
+      and tenex/csrc/monocle3_preprocess_cuda.cu (the TF-IDF values of LSI)
 
---- notice (as reproduced in the header of elementary.h) ---
+--- notice of e_log10.c (as reproduced in the header of elementary.h) ---
 
 ====================================================
 Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
@@ -2515,6 +2555,17 @@ Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
 Developed at SunSoft, a Sun Microsystems, Inc. business.
 Permission to use, copy, modify, and distribute this
 software is freely granted, provided that this notice 
+is preserved.
+====================================================
+
+--- notice of s_log1p.c (as reproduced in the header of log1p.h) ---
+
+====================================================
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunPro, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
 is preserved.
 ====================================================
 

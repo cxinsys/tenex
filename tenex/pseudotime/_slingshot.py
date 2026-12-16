@@ -494,9 +494,11 @@ def _cluster_codes(clusters, device: torch.device):
         # Labels on a device. Unsigned labels wider than 8 bits are coded through the signed view of
         # the same width, which the device kernels support: the same equal values. An unsigned label
         # is never -1 (every value, the largest of the type too, is a label, as for NumPy arrays).
-        unsigned = clusters.dtype in (torch.uint8, torch.uint16, torch.uint32, torch.uint64)
-        signed = {torch.uint16: torch.int16, torch.uint32: torch.int32,
-                  torch.uint64: torch.int64}.get(clusters.dtype)
+        # (torch.uint16, uint32 and uint64 exist from PyTorch 2.3)
+        signed_of = {getattr(torch, name): getattr(torch, "int" + name[4:])
+                     for name in ("uint16", "uint32", "uint64") if hasattr(torch, name)}
+        unsigned = clusters.dtype == torch.uint8 or clusters.dtype in signed_of
+        signed = signed_of.get(clusters.dtype)
         values = clusters if signed is None else clusters.view(signed)
         if torch.is_floating_point(values):
             nan = torch.isnan(values)

@@ -42,9 +42,9 @@ def _run(tmp_path, forced: bool) -> str:
     # (the system linker first, as the other compiled checks: a linker of another toolchain on PATH can miss the
     # private symbols of the system C library)
     environment = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    build = subprocess.run([_compiler(), "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math", *flags,
-                            "-I", str(CSRC), str(SOURCE), "-o", str(target)], env=environment, capture_output=True,
-                           text=True, timeout=900)
+    build = subprocess.run([_compiler(), "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
+                            *flags, "-I", str(CSRC), str(SOURCE), "-o", str(target)], env=environment,
+                           capture_output=True, text=True, timeout=900)
     if build.returncode != 0:
         if "__int128" in build.stderr or "SIZEOF_INT128" in build.stderr:
             pytest.skip("the compiler has no 128-bit integer type to compare with")

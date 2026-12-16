@@ -34,7 +34,7 @@ def test_dgemm_pieces_and_threaded_dgesv_match_full_calls(tmp_path):
         "ob_lapack_bdsdc.cpp", "ob_lapack_gesdd.cpp")]
     target = tmp_path / "dgemm_parts_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    flags = ["-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
+    flags = ["-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
     build = subprocess.run([compiler, *flags, "-fopenmp", "-I", str(csrc), *map(str, sources),
                             "-o", str(target)], env=env, capture_output=True, text=True, timeout=900)
     if build.returncode != 0:
@@ -66,7 +66,7 @@ def test_zero_skipping_dgesv_matches_dgesv(tmp_path):
         "ob_lapack_bdsdc.cpp", "ob_lapack_gesdd.cpp")]
     target = tmp_path / "dgesv_zero_skipping_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    flags = ["-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
+    flags = ["-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
     build = subprocess.run([compiler, *flags, "-fopenmp", "-I", str(csrc), *map(str, sources),
                             "-o", str(target)], env=env, capture_output=True, text=True, timeout=900)
     if build.returncode != 0:
@@ -112,8 +112,8 @@ def test_native_dgesdd_matches_the_reference_openblas(tmp_path, request, instruc
         "ob_lapack_bdsdc.cpp", "ob_lapack_gesdd.cpp")]
     target = tmp_path / "dgesdd_native_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
-    build = subprocess.run([compiler, "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math", "-I", str(csrc),
-                            *map(str, sources), "-o", str(target), "-ldl"],
+    build = subprocess.run([compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
+                            "-I", str(csrc), *map(str, sources), "-o", str(target), "-ldl"],
                            env=env, capture_output=True, text=True, timeout=900)
     assert build.returncode == 0, build.stderr
     shapes = [str(value) for shape in _DGESDD_SHAPES for value in shape]

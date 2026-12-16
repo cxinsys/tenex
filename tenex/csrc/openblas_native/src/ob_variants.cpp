@@ -102,7 +102,38 @@ bool dgesv_zero_skipping(const int* n, const int* nrhs, double* a, const int* ld
 }
 }  // namespace tnx_ob033
 
-// DGESDD (0.3.34 only; LAPACK 3.12.0 Fortran over the 0.3.34 kernels).
+// DGESDD of 0.3.33 (the LAPACK copy of that release over its kernels) and the level-1 routines of the truncated
+// SVD of the Monocle 3 preprocessing.
+namespace tnx_ob033 {
+void dgesdd(const char* jobz, const int* m, const int* n, double* a, const int* lda, double* s,
+            double* u, const int* ldu, double* vt, const int* ldvt, double* work,
+            const int* lwork, int* iwork, int* info, std::size_t) {
+    tnx_ob033::detail::ConfigScope scope(tnx_ob033::detail::kConfig033);
+    tnx_ob033::lapack::dgesdd(*jobz, *m, *n, a, *lda, s, u, *ldu, vt, *ldvt, work, *lwork, iwork,
+                              info);
+}
+bool dgesdd_supported(char jobz, int m, int n) {
+    return (jobz == 'S' || jobz == 's') && m >= 0 && n >= 0;
+}
+double dnrm2(const int* n, const double* x, const int* incx) {
+    tnx_ob033::detail::ConfigScope scope(tnx_ob033::detail::kConfig033);
+    return tnx_ob033::detail::dnrm2_f(*n, x, *incx);
+}
+double ddot(const int* n, const double* x, const int* incx, const double* y, const int* incy) {
+    tnx_ob033::detail::ConfigScope scope(tnx_ob033::detail::kConfig033);
+    return tnx_ob033::detail::ddot_f(*n, x, *incx, y, *incy);
+}
+void daxpy(const int* n, const double* alpha, const double* x, const int* incx, double* y, const int* incy) {
+    tnx_ob033::detail::ConfigScope scope(tnx_ob033::detail::kConfig033);
+    tnx_ob033::detail::daxpy_f(*n, *alpha, x, *incx, y, *incy);
+}
+void dscal(const int* n, const double* alpha, double* x, const int* incx) {
+    tnx_ob033::detail::ConfigScope scope(tnx_ob033::detail::kConfig033);
+    tnx_ob033::detail::dscal_f(*n, *alpha, x, *incx);
+}
+}  // namespace tnx_ob033
+
+// DGESDD (0.3.34; LAPACK 3.12.0 Fortran over the 0.3.34 kernels).
 namespace tnx_ob034 {
 void dgesdd(const char* jobz, const int* m, const int* n, double* a, const int* lda, double* s,
             double* u, const int* ldu, double* vt, const int* ldvt, double* work,

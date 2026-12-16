@@ -4,7 +4,8 @@
 // native pipeline): MemAvailable of /proc/meminfo, or the room that a cgroup memory limit of the process leaves when
 // that is smaller (the smallest limit minus usage over the cgroup of the process and its parents, the reclaimable
 // file cache counted as room); -1 when unknown. The test hook "native_plan_bytes" (test_hooks.h, tenex._hooks) bounds it
-// as it bounds the device plans, so that the tests reach the split plans on small inputs.
+// as it bounds the device plans, so that the tests reach the split plans on small inputs; the test hook
+// "native_host_bytes" bounds it alone.
 #pragma once
 
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <initializer_list>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -127,8 +129,12 @@ inline int64_t available_host_bytes() {
     }
     const int64_t room = detail::cgroup_room();
     if (room >= 0 && (value < 0 || room < value)) value = room;
-    const int64_t bound = plan_bound();
-    if (bound >= 0) value = value < 0 ? bound : std::min(value, bound);
+    for (const char* hook : {"native_plan_bytes", "native_host_bytes"}) {
+        const char* configured = tenex_hooks::get(hook);
+        if (configured == nullptr || configured[0] == '\0') continue;
+        const int64_t bound = std::max<int64_t>(0, static_cast<int64_t>(std::atoll(configured)));
+        value = value < 0 ? bound : std::min(value, bound);
+    }
     return value;
 }
 

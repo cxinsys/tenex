@@ -25,6 +25,7 @@ import numpy as np
 import pytest
 import torch
 
+import child_hooks
 import tenex as tnx
 from tenex.pseudotime import ops
 from tenex.pseudotime._ext import ext
@@ -119,7 +120,8 @@ def test_thread_counts_and_processes_give_the_same_bits():
     script = ("import sys, numpy as np\nfrom tenex.pseudotime import ops\n"
               "z = np.load(sys.argv[1])\nu = ops.umap_embedding(z['synthetic_tree500__pcs'])\n"
               "sys.stdout.write(u.embedding.numpy().tobytes().hex())\n")
-    child = subprocess.run([sys.executable, "-c", script, str(FIXTURE)], capture_output=True, text=True, check=True)
+    child = subprocess.run([sys.executable, "-c", script, str(FIXTURE)], capture_output=True, text=True, check=True,
+                           env=child_hooks.environment())
     assert bytes.fromhex(child.stdout) == results[0][0]
 
 

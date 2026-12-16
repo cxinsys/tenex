@@ -56,7 +56,9 @@ def test_absolute_directories_are_removed_from_a_linked_object(tmp_path, new_tag
                     "-Wl,-rpath,/build/conda/lib:$ORIGIN/../../torch/lib:/opt/x",
                     "-o", str(so), str(source)], check=True, env=env)
     size = so.stat().st_size
-    assert _readelf_runpath(so) == ["/build/conda/lib:$ORIGIN/../../torch/lib:/opt/x"]
+    # (a compiler of a Conda environment appends the library folder of its environment to the runpath)
+    linked = _readelf_runpath(so)
+    assert len(linked) == 1 and (linked[0] + ":").startswith("/build/conda/lib:$ORIGIN/../../torch/lib:/opt/x:"), linked
     assert module.remove_absolute_runtime_paths(str(so)) is True
     assert _readelf_runpath(so) == ["$ORIGIN/../../torch/lib"]
     assert so.stat().st_size == size

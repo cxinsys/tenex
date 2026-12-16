@@ -783,7 +783,7 @@ def test_blas_and_sqrt_ports(ext):
         assert ext.npy_sum(torch.from_numpy(v)) == np.add.reduce(v)
 
 
-def test_pearsonr_port(ext):
+def test_pearson_normalized_dot(ext):
     stats = pytest.importorskip("scipy.stats")
     from tenex.pseudotime._blas import blas_profile
 
@@ -803,7 +803,7 @@ def test_pearsonr_port(ext):
     for n in (10, 1000, 20000):
         x = np.cumsum(rng.standard_normal(n))
         y = x + rng.standard_normal(n)
-        got = ext.pearsonr(torch.from_numpy(x), torch.from_numpy(y), code, threads, table)
-        # Match the BLAS reduction exactly. SciPy 1.15 sums products in a different order.
+        got = ext.pearson_normalized_dot(torch.from_numpy(x), torch.from_numpy(y), code, threads, table)
+        # Match the BLAS reduction exactly. SciPy 1.18.1 sums the products with vecdot, in a different order.
         assert got == np.dot(normalized(x), normalized(y))
         np.testing.assert_allclose(got, stats.pearsonr(x, y)[0], rtol=0, atol=4 * np.finfo(float).eps)

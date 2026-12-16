@@ -1,0 +1,2161 @@
+{
+ "cases": {
+  "syn_basic": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "cell_totals_rounded": "2fbebac585fa29bb14644f022062ee689fef47ddadce0eccfe69dc435000c4a9",
+     "clusters": "a0e84ffed32364ae4c3b7a7a2121ba59405934915ebb6d8db2dbf080b85b01be",
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "0ac747ff5668d4fb966fcea5b685c9ccccfcbde290c3443c5d98081461de2e55",
+     "normalized_data": "8364a27aebf46647c8ce333d26791b1511b953377212ddcab1e7d48f6aa32396",
+     "partitions": "a0e84ffed32364ae4c3b7a7a2121ba59405934915ebb6d8db2dbf080b85b01be",
+     "pca": "4d3586fafbd33e535558b1a392b10aa07473b6c53c3cf5f2d11e328521682f69",
+     "principal_points": "6539a9024c973b244666c3d4cb567014c4ff282d64db3e327ab50c57e0207c30",
+     "prop_var_expl": "cbae559cf69257c12dc1bb5a740f76931d9e182be41ec5b7970134c5fcef26d6",
+     "pseudotime": "41f8b4fd8fd6ef7437677cc7aabc0a164e1977c7936c81d5d72de3133e2b6929",
+     "rng_after_cluster_cells": "aa5cc963b18767d181c4c942f4db64f43db6b5e289448cc332c9375656fb784c",
+     "rng_after_learn_graph": "a87198b5b1e5978748b62c557e6057362d738b73ff9b52f8720c636da9e0fdfd",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "rng_after_reduce_dimension": "aa5cc963b18767d181c4c942f4db64f43db6b5e289448cc332c9375656fb784c",
+     "root_cells": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119",
+     "singular_values": "899a752f1f170a2ee919d3ce15fcd12f9aa86aa00354286e30ef88a1a143b879",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "size_factors_log_total": "a443d1e245b75fd6d79c50c5769e14db39213308d49a44c1689b98d3600f45cc",
+     "size_factors_no_round": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_center": "726c93d2d7547805873d45b578462cbd2dabe424c7af2b0da0adf22aa9c1a590",
+     "svd_scale": "8535a6c46d5cdfa67296b8b56bb723ba603ccc08047135fc3efdfb8691635165",
+     "svd_sdev": "2d5437291790b521bc33ef5e7a47c9ac179cbf02225ea1c46de286a19b848132",
+     "svd_v": "b8b812d2306b2498479ebfc1d1db7dc8d2ab6989eb3a0101bf63c9983d57778b",
+     "umap": "8d214d58eabc8a362a642dbe836d2073c1583320ad0ead4ced9602e368daf4a1"
+    },
+    "products": 362,
+    "restarts": 41,
+    "shapes": {
+     "cell_totals_rounded": [
+      400
+     ],
+     "clusters": [
+      400
+     ],
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "partitions": [
+      400
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "principal_points": [
+      20,
+      2
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "pseudotime": [
+      400
+     ],
+     "rng_after_cluster_cells": [
+      626
+     ],
+     "rng_after_learn_graph": [
+      626
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "rng_after_reduce_dimension": [
+      626
+     ],
+     "root_cells": [
+      1
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "size_factors_log_total": [
+      400
+     ],
+     "size_factors_no_round": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_center": [
+      295
+     ],
+     "svd_scale": [
+      295
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      295,
+      50
+     ],
+     "umap": [
+      400,
+      2
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "dense_log_pc0": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "ee488da8883bfaccd660ed42cf2f9d48a22fc7a130dd2ee18af8bdce14cbf7d3",
+     "left_vectors": "472fc1e33beb07a54b3f05fc6fb9980f95b165a49cba93a5382a0ab6b6515fc6",
+     "normalized_dense": "e5c8cd8f4dc3158830e3f3b3fe3e1a6e034071bb8e11b2e7cd36088392140951",
+     "pca": "942e981166865cd6a0766c8a66ae1c2f2159353a2256d0fb09c9fa53a0533f76",
+     "prop_var_expl": "102d03cd3707348068aa3af7cb73e8946f991d6830b325affb7e8e7df79ffb70",
+     "rng_after_preprocess": "6dea3270c7baf429dc7574a2869de3a8540c7cc67b0bef60d6095dfd2d58ce44",
+     "singular_values": "71a214081784c3ec6e2635a8d1a1bcc4196c10134727c3376482b266a7e033c0",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "c9d3c417ba937dd3b5690a2d782cb41eaeb2de8c8824dfda6604d5b7d99927ed",
+     "svd_center": "cbfd66f58f6b195a17e0c4e195ded03693cc85dc2f8c8e5774d95d6487b67585",
+     "svd_scale": "4c5ce3e42d06b909d16b0b9f7c5300d2adb905c475db05f28c2c6744faa92a7f",
+     "svd_sdev": "8b62f170a8dcfe8194a36527dc213512828d1b5caa4e8a01cfe1cb039fff4342",
+     "svd_v": "9446a332717b005109483599955e32e468d319146425d1388e3870715952d4ca"
+    },
+    "products": 0,
+    "restarts": 0,
+    "shapes": {
+     "genes_kept": [
+      4
+     ],
+     "left_vectors": [
+      400,
+      3
+     ],
+     "normalized_dense": [
+      300,
+      400
+     ],
+     "pca": [
+      400,
+      3
+     ],
+     "prop_var_expl": [
+      3
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      3
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      4
+     ],
+     "svd_center": [
+      4
+     ],
+     "svd_scale": [
+      4
+     ],
+     "svd_sdev": [
+      3
+     ],
+     "svd_v": [
+      4,
+      3
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": "large_share"
+   },
+   "dense_log_pc2": {
+    "errors": "zero_start",
+    "hashes": {
+     "normalized_dense": "a3f9fa434831d2ebdcd825e46fd91db9fd9bd00e9c64938b2f3a5ddb3270e96c",
+     "rng_after_preprocess": "8a872b65be3908a8ae1592ea7ee1f8b72dcc41a883119a51eb075eb6540dc624",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce"
+    },
+    "products": null,
+    "restarts": null,
+    "shapes": {
+     "normalized_dense": [
+      300,
+      400
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "size_factors": [
+      400
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "dense_log_pc2_noscale": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "31c4d357f4440759108dcb4b14645a7d75bc02cf3597e7c6e20d8173e33e0fc3",
+     "left_vectors": "68c78d1b726cce2696f09ebe0bb9c5b5929dae34f66d134f243f9c5988eada48",
+     "normalized_dense": "a3f9fa434831d2ebdcd825e46fd91db9fd9bd00e9c64938b2f3a5ddb3270e96c",
+     "pca": "a17b15a892c1eb51e0af3e8f3587dcd62940a7a0712af9252303398f1484929f",
+     "prop_var_expl": "02b6b6fe416339c888facc0400fd0ec1672013415648c4b48286a0bdc622dc84",
+     "rng_after_preprocess": "8a872b65be3908a8ae1592ea7ee1f8b72dcc41a883119a51eb075eb6540dc624",
+     "singular_values": "0cabb6cf402cb9367d8ec30472b512ac2816b01f10060276c6100a9ca2eeeb7c",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "d826f4e00403e6ca328c946751352d0194ea96ef64969770e86ddb9d05b0578b",
+     "svd_sdev": "e05f8c29ac25be9e563ab7e5008e8759f473230ce8405f0afa2c3a498108e5c6",
+     "svd_v": "e28514c049c55eb8ab0095590007365f6d79590aab6c593da45911219161a11c"
+    },
+    "products": 298,
+    "restarts": 24,
+    "shapes": {
+     "genes_kept": [
+      300
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_dense": [
+      300,
+      400
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      300
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      300,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "dense_size_only_pc1": {
+    "errors": "zero_start",
+    "hashes": {
+     "normalized_dense": "777c9b9c25710acba52233a7183b07309c7af563ee8994013d5bf2e4a40593d9",
+     "rng_after_preprocess": "8a872b65be3908a8ae1592ea7ee1f8b72dcc41a883119a51eb075eb6540dc624",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce"
+    },
+    "products": null,
+    "restarts": null,
+    "shapes": {
+     "normalized_dense": [
+      300,
+      400
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "size_factors": [
+      400
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "dim10": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "3defc2dd36395c707b50699195525d32127349c67f1fe738e726f2f28df8e5d4",
+     "normalized_data": "8364a27aebf46647c8ce333d26791b1511b953377212ddcab1e7d48f6aa32396",
+     "pca": "49ffed02960c65007aba361d24dc6363fd3427a1aecebb7ebf351548a25e0fab",
+     "prop_var_expl": "05d2e15e86457c0aaffc5f7127c65a473ee0ac3b3b646dacdd7bad6d635b1208",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "singular_values": "af9c38c245a0c849b3284db0be8719ca46ddb0b1b5bded92181dcfc458ed59be",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_center": "726c93d2d7547805873d45b578462cbd2dabe424c7af2b0da0adf22aa9c1a590",
+     "svd_scale": "8535a6c46d5cdfa67296b8b56bb723ba603ccc08047135fc3efdfb8691635165",
+     "svd_sdev": "f94d1563cedbe0fb7340cac0a725eefe002965d0975c1f73ddf5e0e9560dcae4",
+     "svd_v": "d4af2540b914ebb40c3a12fcf9972ec27398b424eeca55cd3d00a948749c92bf"
+    },
+    "products": 142,
+    "restarts": 14,
+    "shapes": {
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      10
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "pca": [
+      400,
+      10
+     ],
+     "prop_var_expl": [
+      10
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      10
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_center": [
+      295
+     ],
+     "svd_scale": [
+      295
+     ],
+     "svd_sdev": [
+      10
+     ],
+     "svd_v": [
+      295,
+      10
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "none": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "a021dda03eb5d8d75fcab5b79a4bb290f3bd86ef5329357ad46d8df5a987fbab",
+     "normalized_data": "7ff6cc0259c83deccf428dd603e1e024b3a10ade6c66e6a5dea9e2a6d3a5fa0c",
+     "pca": "4e3065a564e072a8e2dbf1d75944f873750bc0a5a6e655386a0d1807eda138b3",
+     "prop_var_expl": "a46dfe3ccb43a446585995dfae8ce2b65c91820f29ae0366a8852ad4e0b3850c",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "singular_values": "97adf6ae32224b2b5e4e0e03e37f03247c52cb091a292b6ec1bdec147f53f7c3",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_center": "8a804a700c4abeb053be1e6b21e38d8baffcf464477a44c2de7fee69245c2015",
+     "svd_scale": "01b4332ebb7fa28eb195b9b67866c800cb592932c9d7c684340dd6488f22654a",
+     "svd_sdev": "ece097334eb716fd3e6b67d7dbcad09cb516ce4ca12afcb00894921f4115e18b",
+     "svd_v": "51f470ac5316a209e0392d635550e209b17d1c3b014a75320e4fca9398533705"
+    },
+    "products": 338,
+    "restarts": 37,
+    "shapes": {
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_center": [
+      295
+     ],
+     "svd_scale": [
+      295
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      295,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "noscale": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "f4f38240efcc92c2537b3b10b813dfb5767937572aaa2c319fff50fe9c78b7b5",
+     "normalized_data": "8364a27aebf46647c8ce333d26791b1511b953377212ddcab1e7d48f6aa32396",
+     "pca": "aaa34a8fca449a18e23dc6027c32d7bf43ebe63682b89fc3e2df316c2b516789",
+     "prop_var_expl": "9eceb34d14c5facf3a091358f75f059259aa9b586afdfd5e91af7f5a6279be8e",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "singular_values": "1a5589c3dfaa6bd57ed88bb38ebe894329ef645c299dc14e8c602bbda2247e94",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_sdev": "02a4ae7af579dff777d99ad4cfdcd44f5d2773caddefcd3b78cf51ddfbee9530",
+     "svd_v": "9a28e07fb5b850f75ea7b0f6d235ca6b8d4576f5d10a1c38f5f435cdadf4c5b2"
+    },
+    "products": 332,
+    "restarts": 36,
+    "shapes": {
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      295,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "pc1": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "0ac747ff5668d4fb966fcea5b685c9ccccfcbde290c3443c5d98081461de2e55",
+     "normalized_data": "8364a27aebf46647c8ce333d26791b1511b953377212ddcab1e7d48f6aa32396",
+     "pca": "4d3586fafbd33e535558b1a392b10aa07473b6c53c3cf5f2d11e328521682f69",
+     "prop_var_expl": "cbae559cf69257c12dc1bb5a740f76931d9e182be41ec5b7970134c5fcef26d6",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "singular_values": "899a752f1f170a2ee919d3ce15fcd12f9aa86aa00354286e30ef88a1a143b879",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_center": "726c93d2d7547805873d45b578462cbd2dabe424c7af2b0da0adf22aa9c1a590",
+     "svd_scale": "8535a6c46d5cdfa67296b8b56bb723ba603ccc08047135fc3efdfb8691635165",
+     "svd_sdev": "2d5437291790b521bc33ef5e7a47c9ac179cbf02225ea1c46de286a19b848132",
+     "svd_v": "b8b812d2306b2498479ebfc1d1db7dc8d2ab6989eb3a0101bf63c9983d57778b"
+    },
+    "products": 362,
+    "restarts": 41,
+    "shapes": {
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_center": [
+      295
+     ],
+     "svd_scale": [
+      295
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      295,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "size_only": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "ac607b4a0229f56ce0b76a8cff0dc2b2059e4a109703ace319631878847325e6",
+     "normalized_data": "255842f4cd5ee3b6c2fc3d51a9b15339e4ad02aa44bc402ce9dc78785b859268",
+     "pca": "59b7c283558167d036eab826bc31a8b4378604241ea1cd07943a638d6a93fc3e",
+     "prop_var_expl": "77e8a19947364f5724e160ea31f850a8377918fd342e46eed695353c95d0c2fb",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "singular_values": "8a9ff039b6a9703a36c6fb4dfe7f49de957431b9c2110c8d7f03e5bcd584358e",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_center": "857098486a0541aa048871e501e6eef662f615a7ccae9cb92b330e2161f79716",
+     "svd_scale": "f969d43867c07d85f0cdccde2b75bbf4c25ba44948738d67e544e68078d8f2f8",
+     "svd_sdev": "0cb9543e43a4a901519dc5c0393e7536dc1602ca5a13e6ac934fc4bc5bf71e14",
+     "svd_v": "849256f6337f8af6d7e1584830231dba123de12c45dea56c2542fe3509165fa1"
+    },
+    "products": 344,
+    "restarts": 38,
+    "shapes": {
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_center": [
+      295
+     ],
+     "svd_scale": [
+      295
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      295,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "size_only_noscale": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "4c347079c41b6683114c2320ceffd5759077feff11caa6cab98774c10c717843",
+     "normalized_data": "255842f4cd5ee3b6c2fc3d51a9b15339e4ad02aa44bc402ce9dc78785b859268",
+     "pca": "75f373cbde396486b0c073c7a08c52319a0ba1df6054d4e0d390970ad2c634b4",
+     "prop_var_expl": "c4765d9c468ec301132de4b8e52678d99470cdc48ac228af1cc0ff9c0dc7c0b2",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "singular_values": "d8ae1b3499922f4f3eed4a7a09f057c89062cd3950872adda94995832ccac000",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_sdev": "d3f7ed4191667dccee3b2815cadb928fcebe0a1c35aa5c6723af15f3ba5abeb7",
+     "svd_v": "0bae3f8a46c8d66666c7b85e6e7dfc39d3e39e2f92dbab242b93b8fddf098883"
+    },
+    "products": 206,
+    "restarts": 15,
+    "shapes": {
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      295,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   },
+   "usegenes": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "68a1895784dbecaca0962f8c4edf877a4a133977ca82f9047dd3d8f08b183049",
+     "left_vectors": "9fe39485c4cd1d64b13b67cbbbc6e0e160ab295db73e40f52173b54c7bcacede",
+     "normalized_data": "8364a27aebf46647c8ce333d26791b1511b953377212ddcab1e7d48f6aa32396",
+     "pca": "86a619aa13771a445b1d13756cf42b31d5c2e70359825a6cbf1b563f758d92f3",
+     "prop_var_expl": "a10da0c70772f4da606cbb5405803c3ddb2afb0c29257d1dfc494eabe8a6ee81",
+     "rng_after_preprocess": "0cf9d983f987445912e0a16a1ed09ac8cedc9bb0281e3dc628ed181e1ce278b0",
+     "singular_values": "287d271f4733b867c570e39765fd6fac64448874c3a959d156fdfdcf16c73c3f",
+     "size_factors": "41372725e70ad73663cace150032f0fc1cd138604606d7301f034390982a4bce",
+     "start_vector": "a84b2df748aad4c4eee4c146eba507ed0bd05f9799b1ea52fbb561b6864a61b3",
+     "svd_center": "089b39cd40bf8942359d8fb8720187b0b3d50612229f71533e822beee3ae4872",
+     "svd_scale": "e3ff75272451f658e21800c9d3d0906b416197262b7253b48a6cf0b10fa60251",
+     "svd_sdev": "282f57a447c833972c425375258064a9a6f72fe03cfaeb3e66814b603b9a62ac",
+     "svd_v": "eadca6d42901d66e86c78946c479e9bd8016b30e3c11e4e7fc48b00de4d6cf1c"
+    },
+    "products": 296,
+    "restarts": 30,
+    "shapes": {
+     "genes_kept": [
+      149
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61128
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      149
+     ],
+     "svd_center": [
+      149
+     ],
+     "svd_scale": [
+      149
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      149,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   }
+  },
+  "syn_constgene": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "73d12d1733bd4b05c024ec5d6b4adbb1c9e8a1cd1afb48d6d904fcb536eadc40",
+     "left_vectors": "ba6b27427cd01e6b8be674b59e50b773bd74cd0ba15263cd5710ecf6fd200a78",
+     "normalized_data": "0da003c6d433a323867e934fbe711682240d54bc489ab32c9e785cd68d3eaec6",
+     "pca": "fa8eae5fa3f80b4936dec1ddcd946f5d5633c38d109b41cdba1a238acf1e22f9",
+     "prop_var_expl": "41b546e151ca3546365ca0792138cbe5eb6ad0b3392376427fbe28d5e459c8d4",
+     "rng_after_preprocess": "56e3cd2b97993258a61343ceb16a71377f41898fdd7e74d0526a57303263a338",
+     "singular_values": "0ccd972a40703de7117b55fe148b666d3cc78d3c33e283409eb8d9b1fa5ea26e",
+     "size_factors": "7aff0575242b526d46920745b29d3c76a2100f3713148d6983a4577525feb9e5",
+     "start_vector": "5c2996a9a8fea08741bccc931605f6a8c5530fb300da94c79ffd743e63b2f404",
+     "svd_center": "487cd62746593be57704c33bacda7a60ea166e77f6939d3e4286e08ec5d77bb4",
+     "svd_scale": "9568a1a63fb24663681e056fdafa1ffb629cec246afaeeccb9700b60c73f39a6",
+     "svd_sdev": "142fe51032ce435dfd92bfefd83600a8fdff0586ab632e684eb64a603bea4f7b",
+     "svd_v": "0f54b965dd68ae815f476b5eec74e9f0534e16d5411155bf232ed29c1de79008"
+    },
+    "products": 134,
+    "restarts": 3,
+    "shapes": {
+     "genes_kept": [
+      60
+     ],
+     "left_vectors": [
+      100,
+      50
+     ],
+     "normalized_data": [
+      4281
+     ],
+     "pca": [
+      100,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      100
+     ],
+     "start_vector": [
+      60
+     ],
+     "svd_center": [
+      60
+     ],
+     "svd_scale": [
+      60
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      60,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": "large_share"
+   },
+   "none": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "73d12d1733bd4b05c024ec5d6b4adbb1c9e8a1cd1afb48d6d904fcb536eadc40",
+     "left_vectors": "07f3ca809c996d5f2c2e7d53ff63447ea3de4875077e122223cad710abbba149",
+     "normalized_data": "f44d92d9edf65165a489f7f4ed604204e32aca7adbb055139c05119875bf9a9c",
+     "pca": "07f3ca809c996d5f2c2e7d53ff63447ea3de4875077e122223cad710abbba149",
+     "prop_var_expl": "b686b95fca87ae22c33626ef5687592406d3d96d3fd12bfbce9a355b6e1c2012",
+     "rng_after_preprocess": "56e3cd2b97993258a61343ceb16a71377f41898fdd7e74d0526a57303263a338",
+     "singular_values": "913a086e98e14db05489a1e066775b56ce4a40f14058f10da3810756c80f09fd",
+     "size_factors": "7aff0575242b526d46920745b29d3c76a2100f3713148d6983a4577525feb9e5",
+     "start_vector": "5c2996a9a8fea08741bccc931605f6a8c5530fb300da94c79ffd743e63b2f404",
+     "svd_center": "6a6ebda912bd5115ed94708f2ef1f3e69d630838f9209519a9f27e95ecd76c3b",
+     "svd_scale": "f379a860eeb2553b98e20197f3bf69a8b7923931d42596f79e61e95e747982b1",
+     "svd_sdev": "de586eca18c14933e7dfc98ea69573a7ad939c3ab477503f34de4737c0f979c5",
+     "svd_v": "25bad0161c115df47d5c7b12682e8f5da73d0b9bfec9a8f4a7c8430061dcc2a8"
+    },
+    "products": 14100,
+    "restarts": 1000,
+    "shapes": {
+     "genes_kept": [
+      60
+     ],
+     "left_vectors": [
+      100,
+      50
+     ],
+     "normalized_data": [
+      4281
+     ],
+     "pca": [
+      100,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      100
+     ],
+     "start_vector": [
+      60
+     ],
+     "svd_center": [
+      60
+     ],
+     "svd_scale": [
+      60
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      60,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": [
+     "large_share",
+     "tol_below_eps",
+     "not_converged"
+    ]
+   }
+  },
+  "syn_dense": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "709ea2f8a2c23ff65a54a16ef1d34b12d2baf9c2092d83fc35262e897242d21f",
+     "left_vectors": "efa5b8ccaec5858e037296c04aed45708b650eeb68a2c14baacacf5775bb2044",
+     "normalized_data": "8c6761c649c6a0d05cc38e9f5331c4d47ab1d23d2f441effa011eaea37ed7461",
+     "pca": "e783d640fa3847386813824d6d5a21d0d47f2e7ee0e16d0187a0d09070d7eb51",
+     "prop_var_expl": "102f832d9df972ae8c185af81600306a6877f254bf30755ebd1c21b9f6e539ab",
+     "rng_after_preprocess": "37c47966c625f1607bc36e3314011ee420f09791f8f76dce734c6b66c8333b4f",
+     "singular_values": "754e5376eaba42da0ff5822656a381e87573d3352e03c6e2236be83700afda4f",
+     "size_factors": "c140dae1e355d010124de742a0fc5308a1ad6f9b6eb72ac3f93807a507998bc5",
+     "start_vector": "68ba41b6d216904a773ab90afd4eddd9e171672805ec7119aecf986fc5d8eb18",
+     "svd_center": "11c5bdac805d5c047f7e78c2f2a8e2ad066ec4a4859c8059e94b69715c25f035",
+     "svd_scale": "3a8ff2baf6f758f9dc87d4a85484db1ab83b4012689fb2f1e79d19d6a9ab7a80",
+     "svd_sdev": "da0d2c85e5512911a7bd06ead10fe928226d53fbf021e6536d6614ce83f980d9",
+     "svd_v": "5a2be7cf9e3c8339fa4e41c5ec9c64922a836251f692dc4cfdea72b72cb43e87"
+    },
+    "products": 212,
+    "restarts": 16,
+    "shapes": {
+     "genes_kept": [
+      90
+     ],
+     "left_vectors": [
+      250,
+      50
+     ],
+     "normalized_data": [
+      22417
+     ],
+     "pca": [
+      250,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      250
+     ],
+     "start_vector": [
+      90
+     ],
+     "svd_center": [
+      90
+     ],
+     "svd_scale": [
+      90
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      90,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": "large_share"
+   },
+   "dense_log_pc2": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "709ea2f8a2c23ff65a54a16ef1d34b12d2baf9c2092d83fc35262e897242d21f",
+     "left_vectors": "69571f0ac8a58af1af2d0177bc01fac3d9f7d4340131a85db79b5c4b8e4d0864",
+     "normalized_dense": "3a2ad00d67070515d2722acf4e7796ab05da450b32a5f484b3fe0e6613e44cfd",
+     "pca": "1af40af791023659b33a761876ebb0ad84daddd2087bfc17ceb02a32ff4cd52a",
+     "prop_var_expl": "5e41c679e0ad3d48b4d7849073aff56b50ca0671f9ca53fac882ebe2c2e3a6a2",
+     "rng_after_preprocess": "37c47966c625f1607bc36e3314011ee420f09791f8f76dce734c6b66c8333b4f",
+     "singular_values": "eb23c65829f5000f3bc05cf865c724fae7358993c81f6590044a5429a6f31c5e",
+     "size_factors": "c140dae1e355d010124de742a0fc5308a1ad6f9b6eb72ac3f93807a507998bc5",
+     "start_vector": "68ba41b6d216904a773ab90afd4eddd9e171672805ec7119aecf986fc5d8eb18",
+     "svd_center": "4c584c6e1ef294c6594a16e1538bb519291ac6578847d3c54db3766c60a3e0d4",
+     "svd_scale": "aaa9fac625c15e5d5fb0f69e405760cad894def33b537fc2a7f4481648abcb30",
+     "svd_sdev": "56f12f45669be4b91fe38585281fa16db85f9f38b4961c72c4135f2999feecf8",
+     "svd_v": "eb4ccaa4caa6a71ec5229ae36d072f0458358b6507a827c1a66aec4ed0603511"
+    },
+    "products": 210,
+    "restarts": 13,
+    "shapes": {
+     "genes_kept": [
+      90
+     ],
+     "left_vectors": [
+      250,
+      50
+     ],
+     "normalized_dense": [
+      90,
+      250
+     ],
+     "pca": [
+      250,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      250
+     ],
+     "start_vector": [
+      90
+     ],
+     "svd_center": [
+      90
+     ],
+     "svd_scale": [
+      90
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      90,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": "large_share"
+   },
+   "dense_size_only_pc1": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "709ea2f8a2c23ff65a54a16ef1d34b12d2baf9c2092d83fc35262e897242d21f",
+     "left_vectors": "02fe6f8833d0d0f1b90633ac622fd5df4e12b4b8d6ae5b8942e8a99b014c81f1",
+     "normalized_dense": "a3b2c1c57f122663c7d7254173b87aa53007f6bd425464eb5f5ea6fab1cb50b6",
+     "pca": "4b6a440c7c46babd4c163a7f32041640f91a6a2fd338a1900175c3ceb2e08657",
+     "prop_var_expl": "09872b586d4255f6e35e0de65d5b29ab2348822929d009419eab22ed9a54671b",
+     "rng_after_preprocess": "37c47966c625f1607bc36e3314011ee420f09791f8f76dce734c6b66c8333b4f",
+     "singular_values": "64ecba2de95d11935e54b26da73d78993ce503f7ffd6c99b9109a3cb8971e0f3",
+     "size_factors": "c140dae1e355d010124de742a0fc5308a1ad6f9b6eb72ac3f93807a507998bc5",
+     "start_vector": "68ba41b6d216904a773ab90afd4eddd9e171672805ec7119aecf986fc5d8eb18",
+     "svd_center": "35c17fcca3a4218580e95b724430d59f69e64e7b7771a8b28a83f4f2972ddf3b",
+     "svd_scale": "3a2367992cdcf42ef439aef781ad36fa72d7621a642b8116de55a1ba5105c63d",
+     "svd_sdev": "872e8934c99954443989cd987987421804291b436ea242d49e142aed6cbc3b68",
+     "svd_v": "a129ae2f79208f998c35facec56dd73fa77bba66f93818d2c8de27c159c32d5e"
+    },
+    "products": 202,
+    "restarts": 12,
+    "shapes": {
+     "genes_kept": [
+      90
+     ],
+     "left_vectors": [
+      250,
+      50
+     ],
+     "normalized_dense": [
+      90,
+      250
+     ],
+     "pca": [
+      250,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      250
+     ],
+     "start_vector": [
+      90
+     ],
+     "svd_center": [
+      90
+     ],
+     "svd_scale": [
+      90
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      90,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": "large_share"
+   }
+  },
+  "syn_explicit0": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "b901d98a297ed28047f3023d02bac6ff9f006718074c3667b06a00d5667cad93",
+     "left_vectors": "5e34a81b51da1db75507902aafdccbd173dd358f97aac1b70f2a3c6d9fbbfd4e",
+     "normalized_data": "b35e2ff885bd73c0b53636719c765ce9b5bd6347a78c35f2f5c8cc2dfd72bff1",
+     "pca": "95e2c6dd7ea783307abd76a3302a343ddfb4ad1897dc110edbfe82a0917d2207",
+     "prop_var_expl": "8357308b4a929a38350a12fbb24603cf559287def652ffb845f291aedddcf871",
+     "rng_after_preprocess": "a1a2ca2852119f906488c81b8a0805804f48f22380e4f68e1053601652695dd5",
+     "singular_values": "60a447a9277480351ea1933b68d68f69504199fa7b271b5d2bcb69b6261a64b9",
+     "size_factors": "44a4ce937bdd08f50489dea5ceb4359b33235bd92da215f73d1f7a7befa63db8",
+     "start_vector": "5e29c10b169c89e4c45f6d42951b4a826f40bbc4b6e759cca30eefd50e562dad",
+     "svd_center": "3c68df9d3e69c83cf925b3d3a9a63df19f7a41376e9a125ef372e37b5d5abe7a",
+     "svd_scale": "7e90a0feeb619692cff500ce4a706847ee166447216a0ef3e895716c229fd1e2",
+     "svd_sdev": "f4f591e0cc41da981cd43bd521afb5abf14ce6a9f413148e88d9bdbcf1fa9d2d",
+     "svd_v": "43d5b2d479a7d108b33f9f542e429b5a7e911e245a5446fa5c36d5baa3ae6414"
+    },
+    "products": 374,
+    "restarts": 43,
+    "shapes": {
+     "genes_kept": [
+      294
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61309
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "start_vector": [
+      294
+     ],
+     "svd_center": [
+      294
+     ],
+     "svd_scale": [
+      294
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      294,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   }
+  },
+  "syn_narrow7": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "e1a613aa4b331588d97b5feef1faabe8e8138d8c488ee9122b8533bfdda3c189",
+     "left_vectors": "4c0fbe78923dbb8f5e12f20055a0049d5cae0ac575dfd06ed829c2e956cbd043",
+     "normalized_data": "a1eddb5867cfb7ff4c4160e0e5b71c2e368b1f59fa772d53c0b73600160f33e1",
+     "pca": "dd2f8da495e9c284312bf21b5ba4abb3c1664deaa4ead74497f6d858a5906f73",
+     "prop_var_expl": "12e40e37725150a635146dd4da4afd20eaf7831821224ffd5d35715d74d12a1d",
+     "rng_after_preprocess": "9215d7f9f9ac50901cfdd91ead50cb7cdfb19baaacc84608be47b013847c2723",
+     "singular_values": "90da2c19a963bbc34aa4c8215d50b4b40b10a482217eba9ba781d42938fda4ef",
+     "size_factors": "d67304f2b3e8afc41968bf954f2167491470d44793e2a55e4c7f5c747cc539e1",
+     "start_vector": "05e950bc7e67ecdbdc064eb35bcd714eaee13c584d9dfaedcb32fcaccc7bb6a5",
+     "svd_center": "41f9cfc7792befe52853397f5b22ed45cfaf021f02ca7a4aa3842ab5bff79749",
+     "svd_scale": "9b6c3961dc0543c3d7af7d591cc638c3f5c406980cb953d0ee944c027ddd951a",
+     "svd_sdev": "c9300280a3d989227f1bb0d40d87b01c25a3c80c5fd1403ff1be182b33e19672",
+     "svd_v": "95e9389c2d77a1589115420a92176b56dbeb945697339ec5be44227bb08dfe55"
+    },
+    "products": 6008,
+    "restarts": 1000,
+    "shapes": {
+     "genes_kept": [
+      7
+     ],
+     "left_vectors": [
+      50,
+      6
+     ],
+     "normalized_data": [
+      318
+     ],
+     "pca": [
+      50,
+      6
+     ],
+     "prop_var_expl": [
+      6
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      6
+     ],
+     "size_factors": [
+      50
+     ],
+     "start_vector": [
+      7
+     ],
+     "svd_center": [
+      7
+     ],
+     "svd_scale": [
+      7
+     ],
+     "svd_sdev": [
+      6
+     ],
+     "svd_v": [
+      7,
+      6
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": [
+     "large_share",
+     "not_converged"
+    ]
+   }
+  },
+  "syn_nonint": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "cell_totals_rounded": "1a2dfb2dbcffe6af36eb29950f9c36b2677213275b593dd8f2207bdd0970dd34",
+     "genes_kept": "efd0f763e3572c171ddb5309a8ec8fd22169a56521dd4cc673cf13e1def4cb74",
+     "left_vectors": "2277dfbdb5a64ab57387f50bf338da60566b83a76deacfc9bde0f0e4f89d5052",
+     "normalized_data": "c5192365da4a5bae86c5cd11f048eb4fa4768ad04bb6802f14a80a9e5aba0406",
+     "pca": "13c4b28d0593f1ae0fb203dc38e5efb31d899a692b7798324e82c51556d43ac8",
+     "prop_var_expl": "9f4dbbad426500b1d76403874c79ecf6d0ae35f94a85fb1276c898f34bf250c8",
+     "rng_after_preprocess": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "singular_values": "f2904c3a838b3a4308888cbb18d4f3c8165de6d47e4a6173adadcfbb91609837",
+     "size_factors": "c933323de07f535ed792efa15b381dd91478697588605d3e1e6b9857db37d6e8",
+     "size_factors_log_total": "a4cba6a569e1b9392a8e1521bc8344b81d413f447d9e0e38e00c3a5b64064732",
+     "size_factors_no_round": "09e6e1d113d876062082b49ac5d166cd56c9ca95c83a6744719aad0fc1c5d77a",
+     "start_vector": "2575de199839d8bf3494843e4ce29120f10e41c75e1c46658e5d98fc6827a81f",
+     "svd_center": "94a3422eef7a3b48827b7e157b65f3966ff5d3303bd9e7ea68b0a1f2c7e0d1b4",
+     "svd_scale": "caa7c55acb1078442c28cf98e2105445750c8d3d8b2a26b6b11695003bdc1b3d",
+     "svd_sdev": "e838540969308b501e23b11b0359fe4c2c987410fa16cc3f5573bbd2534810c3",
+     "svd_v": "e415ff6b049b3288b0010e2bc2cb4187e7d300f9ee9cd4bcf743308d8afcf27a"
+    },
+    "products": 416,
+    "restarts": 50,
+    "shapes": {
+     "cell_totals_rounded": [
+      400
+     ],
+     "genes_kept": [
+      295
+     ],
+     "left_vectors": [
+      400,
+      50
+     ],
+     "normalized_data": [
+      61137
+     ],
+     "pca": [
+      400,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      400
+     ],
+     "size_factors_log_total": [
+      400
+     ],
+     "size_factors_no_round": [
+      400
+     ],
+     "start_vector": [
+      295
+     ],
+     "svd_center": [
+      295
+     ],
+     "svd_scale": [
+      295
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      295,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   }
+  },
+  "syn_tiny5": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "e528f4309e1413e6bc35aea5d8db8519384d2fcc33f9dd5d1126d73f104cf92a",
+     "left_vectors": "06c8fc94dee92c664937246f1d705a77e0ed71504dc7d8453ba87c9b9fb31870",
+     "normalized_data": "dec126b67b942a3257a1254883cd4facdcf7101d6c6f26b622549dfd493b49a4",
+     "pca": "3e06f3e25f09251dd903ccb787f6b04b13651d653d2389dec681bc2ec8c07b98",
+     "prop_var_expl": "4b01c7327b2ad35e6ee80ddc924324d5536c9d9dcbc904c1aaddf9cf4c6b8303",
+     "rng_after_preprocess": "6dea3270c7baf429dc7574a2869de3a8540c7cc67b0bef60d6095dfd2d58ce44",
+     "singular_values": "7a7486f2832cb555ead8f717157dd906efa3100a32136c41025d1e841e80596d",
+     "size_factors": "650d092b24c8e43e7c1fad8fd53a5aa46f2a270a89bf4bd597a2c18f14d640b9",
+     "start_vector": "d9d17b570c7e0ad63e30ebc1b077103f4cc42fdd297ea24c4cc6d3ef0a77e7de",
+     "svd_center": "8188ecec51578747b72951f21c1fa351dcf21d61ade9ecae04ba509b8b382dd1",
+     "svd_scale": "75a9bea7a3622c767863e547688057f2917b065f3c131023abb8cb57ab634c39",
+     "svd_sdev": "9d8eb5281ec194d430dd7289d9d5dea543cb9b8869b189e06e2832fefd01d3b7",
+     "svd_v": "1edf7ef36d7d209464956aac374d76996e15676ee2eb1845a80087e1cbbc3230"
+    },
+    "products": 0,
+    "restarts": 0,
+    "shapes": {
+     "genes_kept": [
+      5
+     ],
+     "left_vectors": [
+      30,
+      4
+     ],
+     "normalized_data": [
+      128
+     ],
+     "pca": [
+      30,
+      4
+     ],
+     "prop_var_expl": [
+      4
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      4
+     ],
+     "size_factors": [
+      30
+     ],
+     "start_vector": [
+      5
+     ],
+     "svd_center": [
+      5
+     ],
+     "svd_scale": [
+      5
+     ],
+     "svd_sdev": [
+      4
+     ],
+     "svd_v": [
+      5,
+      4
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": "large_share"
+   }
+  },
+  "syn_traj": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "clusters": "f780458fce98dcd8b1da35414e5c6f668c86f6b6e3e3552f745e5e0428308f79",
+     "genes_kept": "5a407635c8f17ae9f605424a744ea18fa354a1e178e1543ce5d907282640c50a",
+     "left_vectors": "d9baee0e986da46b71204f0abbc986242f0c978365eafc445c1dc37e43e76cec",
+     "normalized_data": "5e0519aed344f49c8e59bcba51e625507d9db615961e7fb2bc2d1679a0e114c3",
+     "partitions": "f780458fce98dcd8b1da35414e5c6f668c86f6b6e3e3552f745e5e0428308f79",
+     "pca": "e2b971e206d1d119ee180ea8dd8b4395c34dc97a480cbe997def355be6930d61",
+     "principal_points": "97b2fc4dfdf23e04565efacd9d9a336e703e64879fb2fe7a3421b0a9f14e31fd",
+     "prop_var_expl": "cc1acb07a26f833a4afd95611d4bb2be6358ebe664a647827836d2e90151fc09",
+     "pseudotime": "747d6045d840a27c2de311f772ea590c3d56e9a50098ad2923772c300947e264",
+     "rng_after_cluster_cells": "aa5cc963b18767d181c4c942f4db64f43db6b5e289448cc332c9375656fb784c",
+     "rng_after_learn_graph": "be2c614a984f647f00ced5fed9d6196a87cb0925900c56f6e5066eda88a83bce",
+     "rng_after_preprocess": "7d1369645909f4109319365093831a9c9ab7238f046a70c6f6383b6a7b3fad3a",
+     "rng_after_reduce_dimension": "aa5cc963b18767d181c4c942f4db64f43db6b5e289448cc332c9375656fb784c",
+     "root_cells": "1b03ab083d0fb41e44d480f48d5bba181c623c0594bda1aa8ea71a3b67dbf3b1",
+     "singular_values": "862b22adf98dad1c3c5df76fa5d1edbabc19d547ca615f6c8a312b4f6b3bfe5c",
+     "size_factors": "cf2e1ab100977b23267e4616d657207502b6dd267c26147657a677509d3ad4ed",
+     "start_vector": "2c260e8592960817ae90bfefdb0e283bb1636bdfe62ff66cd1161eb45cf245ce",
+     "svd_center": "5d64a7e5958c0096e9f1782dd2c3fa53592cb6e388a56aa2089bf866a4f8395e",
+     "svd_scale": "eb5d4915bd86ac402707e14e8e9270a5fbf3594f2b078c25ebbf66a1ebedb7f7",
+     "svd_sdev": "7a6d61de7ade35595cb493246c3d72fb52413920af11b9371b00e27755b24282",
+     "svd_v": "cab5b2f2d790663e818719d5f3e18199afcb81ad49186b4b39d8da89adf04c19",
+     "umap": "c2c13814dec2ba9b45eac64966976baa823852e1a55e1c2c383629bca967d16e"
+    },
+    "products": 344,
+    "restarts": 38,
+    "shapes": {
+     "clusters": [
+      600
+     ],
+     "genes_kept": [
+      390
+     ],
+     "left_vectors": [
+      600,
+      50
+     ],
+     "normalized_data": [
+      126386
+     ],
+     "partitions": [
+      600
+     ],
+     "pca": [
+      600,
+      50
+     ],
+     "principal_points": [
+      45,
+      2
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "pseudotime": [
+      600
+     ],
+     "rng_after_cluster_cells": [
+      626
+     ],
+     "rng_after_learn_graph": [
+      626
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "rng_after_reduce_dimension": [
+      626
+     ],
+     "root_cells": [
+      2
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      600
+     ],
+     "start_vector": [
+      390
+     ],
+     "svd_center": [
+      390
+     ],
+     "svd_scale": [
+      390
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      390,
+      50
+     ],
+     "umap": [
+      600,
+      2
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": []
+   }
+  },
+  "syn_wide": {
+   "default": {
+    "errors": null,
+    "hashes": {
+     "genes_kept": "e3d4b239d60db9c17e176d3abfccb0c3869f52b08b5aecd042b0143e5c56eb39",
+     "left_vectors": "04bb392f2fd37ebfeee18832dbde268ddd61efc85155be83f8f48777846213ae",
+     "normalized_data": "c6213665aed2373b446ba81dd94297cfa6760404e80895e8401d4142cc2ea4da",
+     "pca": "326efa98577228535792662d798a368cc94719d3a90bb58a90f7638e8ed822e4",
+     "prop_var_expl": "103e6e07d007248d14a240e7b9d92ef3bab003e5feb9cd2659406c18633fd407",
+     "rng_after_preprocess": "c02f981f3d5364f03904e0d70d9fbed9a5a078287ebc44ba997cbd2b7c2c7880",
+     "singular_values": "16e4e4d72d89af0e3ffd0df36e913524f1ee56186e70ab5da0492f5fd0f34f72",
+     "size_factors": "27639499a9349a410c4be560eaf8a4a791a167480b5aa3a8f38c898e480a3b54",
+     "start_vector": "57f2d33307eab2798ba2ead34c7e8802598240e3669c18ab8b70209360cf64a5",
+     "svd_center": "5f4e9ce9e367ab49d1ce8d4f82de38d22a78d31896ecb77023e2c13161190091",
+     "svd_scale": "affcc2cf20a25e1f60c22929b11c69c71eedf7aa5b87158730b04f343db944ff",
+     "svd_sdev": "9440fae948a920bb473199c39beda8d1696fb035200c706ffc22bfa97d81975c",
+     "svd_v": "593537ad0bd78e43a0bac676a8bb1a8f5df3a3678aec9b1e40e6e6dfc2d13009"
+    },
+    "products": 218,
+    "restarts": 17,
+    "shapes": {
+     "genes_kept": [
+      995
+     ],
+     "left_vectors": [
+      80,
+      50
+     ],
+     "normalized_data": [
+      30870
+     ],
+     "pca": [
+      80,
+      50
+     ],
+     "prop_var_expl": [
+      50
+     ],
+     "rng_after_preprocess": [
+      626
+     ],
+     "singular_values": [
+      50
+     ],
+     "size_factors": [
+      80
+     ],
+     "start_vector": [
+      995
+     ],
+     "svd_center": [
+      995
+     ],
+     "svd_scale": [
+      995
+     ],
+     "svd_sdev": [
+      50
+     ],
+     "svd_v": [
+      995,
+      50
+     ]
+    },
+    "size_factors_error": null,
+    "warnings": "large_share"
+   }
+  },
+  "syn_zerocell": {
+   "default": {
+    "errors": "no_size_factors",
+    "hashes": {},
+    "products": null,
+    "restarts": null,
+    "size_factors_error": "no_size_factors",
+    "warnings": []
+   }
+  }
+ },
+ "extra_runs": {
+  "syn_basic": {
+   "dense_pc3_noscale": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "98e038d3a30a991777ce2f66d2e9b9f377e44b6444635d2b5dd70d38ae78f241",
+     "prop_var_expl": "95178c21692898a8023282bde4d54d87c55cd49d554cadd9b426db313817ad74",
+     "rng_after": "8a872b65be3908a8ae1592ea7ee1f8b72dcc41a883119a51eb075eb6540dc624",
+     "scores": "a8192f5fb400c6cb3552baad9c94dceaa7b98153e089f8e072f9b915a6e99462",
+     "svd_sdev": "ed1f714e3a225b5d56f619d9e2608ba70ddbad37b5aa6f4dafd0541667eb6eff",
+     "svd_v": "20bba9a7eef8fa2bca15f291d1d8d97a66729edc05728d69dd044850a5ddaf61"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "pseudo_count": 3,
+     "scaling": false
+    },
+    "r_call": "preprocess_cds(cds, pseudo_count = 3, scaling = FALSE)",
+    "warnings": []
+   },
+   "dim125": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "8922198a7c11fe0e465aa8c4e8cee1d8eb42fa7cb9c589e52949a38498290e9e",
+     "prop_var_expl": "9f39e2422001816d70837af7b5ac8b27f59130bf9a0d0aa5974148ddfb1e5984",
+     "rng_after": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "scores": "647af29c30868b3c342434b89ac1abc3c9b30f106e4441f2ed734504b6f7ed14",
+     "svd_center": "726c93d2d7547805873d45b578462cbd2dabe424c7af2b0da0adf22aa9c1a590",
+     "svd_scale": "8535a6c46d5cdfa67296b8b56bb723ba603ccc08047135fc3efdfb8691635165",
+     "svd_sdev": "5c54cbd1a85caf9fc6e8bf57b90913fb39c9462706ab3ecd3b37747457577d6f",
+     "svd_v": "336cf6f31c52b00fd2b1df8ba64a9bcc46cd1805ce40452aeed1a6db5056d4f6"
+    },
+    "k": 125,
+    "nan_results": false,
+    "options": {
+     "num_dim": 125
+    },
+    "r_call": "preprocess_cds(cds, num_dim=125)",
+    "warnings": []
+   },
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "e3502e81d4a6afecaf2fb0e1257e7d551ac9f3d734793196fc3cea44b866df63",
+     "genes_kept": "8922198a7c11fe0e465aa8c4e8cee1d8eb42fa7cb9c589e52949a38498290e9e",
+     "rng_after": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "row_sums": "e6a878db957a3ca8b525ed0e233a2416627cacd129a9327308438efea742d3d4",
+     "scores": "aeee249587a43897876e382758359068ed6c81e5a43619ec2b03f6379f0bbb70",
+     "svd_sdev": "16c60778dff69534a143c4b689633370181a53677708971b41b17a9349dcefcb",
+     "svd_v": "6303bb12579e5239025953a6cc4ef94555012a1d38f7a7cdec9deda332ed1336"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": []
+   },
+   "lsi_dim1": {
+    "error": "dim_mismatch",
+    "hashes": {},
+    "options": {
+     "method": "LSI",
+     "num_dim": 1
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', num_dim = 1)",
+    "warnings": []
+   },
+   "lsi_none": {
+    "error": null,
+    "hashes": {
+     "col_sums": "2fbebac585fa29bb14644f022062ee689fef47ddadce0eccfe69dc435000c4a9",
+     "genes_kept": "8922198a7c11fe0e465aa8c4e8cee1d8eb42fa7cb9c589e52949a38498290e9e",
+     "rng_after": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "row_sums": "e6a878db957a3ca8b525ed0e233a2416627cacd129a9327308438efea742d3d4",
+     "scores": "b0e75a2b9ea3b9ff25855e411d7a2256d30fbf8ce93e7c35220ec0b6873f3bbc",
+     "svd_sdev": "2086afa4c804ed797b476aa93753295e4b9f4da12772f9b802faf07b1f425505",
+     "svd_v": "961efdfee7da4434dcb58ff1452a92d5a1ee9dd1bfff43c66f27ebe0af249e1e"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI",
+     "norm_method": "none"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', norm_method = 'none')",
+    "warnings": []
+   },
+   "lsi_pc05": {
+    "error": null,
+    "hashes": {},
+    "nan_results": true,
+    "options": {
+     "method": "LSI",
+     "pseudo_count": 0.5
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', pseudo_count = 0.5)",
+    "warnings": [
+     "nan_values",
+     "not_converged"
+    ]
+   },
+   "lsi_size_only": {
+    "error": null,
+    "hashes": {
+     "col_sums": "2b72510e7af933e058845e8889dabf254e97d823f9b0ac5e76b569fa713d7c02",
+     "genes_kept": "8922198a7c11fe0e465aa8c4e8cee1d8eb42fa7cb9c589e52949a38498290e9e",
+     "rng_after": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "row_sums": "e6a878db957a3ca8b525ed0e233a2416627cacd129a9327308438efea742d3d4",
+     "scores": "5d43f49cf6a4aad430df45fc0ed05dd8fbd1e5fe549fc30a720de5c1ec1bffd7",
+     "svd_sdev": "365f193c93140be807445572e88a5e126ff8a0a2867850576b773ab8ad5dcdfa",
+     "svd_v": "e7eab1d9fe7000d86ef059ea697f635cae71c336a071e503beb63ef7c9d98ae7"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI",
+     "norm_method": "size_only"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', norm_method = 'size_only')",
+    "warnings": []
+   },
+   "lsi_size_only_pc1": {
+    "error": null,
+    "hashes": {
+     "col_sums": "663f0ed3730c3efe177a117022e5d4cbe8a52dac4cfea4301d1c87705fedac25",
+     "genes_kept": "98e038d3a30a991777ce2f66d2e9b9f377e44b6444635d2b5dd70d38ae78f241",
+     "rng_after": "8a872b65be3908a8ae1592ea7ee1f8b72dcc41a883119a51eb075eb6540dc624",
+     "row_sums": "dc74385894f0bab47bc900c8e87f3202e6f011ff22623357f6578fdb848fbc02",
+     "scores": "26bae74d0a576e7884b5c5b8ada53119ed5cb2c7120ea7e9f43cd4a235bc3635",
+     "svd_sdev": "989c02012e33fe61b3e43e6f068b734f00901bb84f5df5a8c03686b2079dde62",
+     "svd_v": "008d47e3579a313fce9ac100c0f9ca42558e7b93935708c39648fe3c7f4a34b8"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI",
+     "norm_method": "size_only",
+     "pseudo_count": 1
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', norm_method = 'size_only', pseudo_count = 1)",
+    "warnings": []
+   },
+   "lsi_usegenes": {
+    "error": null,
+    "hashes": {
+     "col_sums": "22eeb60bdabb3ed25ac70325963db4a4d347f87c363748c0115bf67fc338215d",
+     "genes_kept": "4bfaa520f6d44bb74cd51cfb37b92627def7038af69f821f45420cef1fa227f8",
+     "rng_after": "905800d00018a164c2d363aa5ad39d4a381542ebb609e74ed2f138cc85d888f2",
+     "row_sums": "1dd8341fb2adb550909679a6156c4362353f8069d589e7415dfb4c2a9fa51ac5",
+     "scores": "e7b38780de502a9c8d8b14e6cff2746413f6418fc01b2446b7fdca2969118e1a",
+     "svd_sdev": "c832c4a4b020a93fa35c4cb692f4708014817b484e1e0abdc2b5006b4d0af3a2",
+     "svd_v": "0a1eee55311ae4a875baa2a8f3bcc724e12bb32b7a23369026acb8c4d76c7300"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI",
+     "use_genes": [
+      4,
+      2,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99,
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      111,
+      112,
+      113,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      2
+     ]
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', use_genes = rownames(cds)[c(5, 3, 40:120, 3)])",
+    "warnings": [
+     "large_share"
+    ]
+   }
+  },
+  "syn_constgene": {
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "627e49d61fd2d22a41a653982bc787197d31ea88893bbf0a8942cdf340c9a23a",
+     "genes_kept": "0e303f8413645bd88462259afc735c24c8dd828548b1daa7d19af97f06845fb5",
+     "rng_after": "56e3cd2b97993258a61343ceb16a71377f41898fdd7e74d0526a57303263a338",
+     "row_sums": "17b2c0c764b0406e633d495801628f3c78df09e41b4a1af9ed25753fe7e4d64d",
+     "scores": "150d7d664af92c01590ea411ad5a72aa5845eb45d918447748a48a870104c1d7",
+     "svd_sdev": "57a948a06256a95fd87c9a9d4a8a39a2df6223e3c029b17d94cb549c55cf2567",
+     "svd_v": "b87d4ee278c217d4512a1a26eb9eff6eaaf0faed0259da5f7b01e4a542d0598c"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": [
+     "large_share"
+    ]
+   }
+  },
+  "syn_dense": {
+   "dense_pc05": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "3d6724f7c01af075e838298ecbdf764cd0681c6a7dc3ce5174a7d08fa0cfbf2a",
+     "prop_var_expl": "5225654dd3936e4849dffbdfeb63af9d1021c983b5989463276c1cc8c1f230c7",
+     "rng_after": "37c47966c625f1607bc36e3314011ee420f09791f8f76dce734c6b66c8333b4f",
+     "scores": "570d96eca0a818b1b62056d6fd0b2f9929a0183dabc094a8aea719239e28d687",
+     "svd_center": "82ee2f1e59e0fddca860bc573ef1ef545ea295c14b9153bfd9750bc2b6a37bbe",
+     "svd_scale": "87ec2305b8dc1e7fc75a53cae1765af756cf8df08de37b0a65c5268a4ad80732",
+     "svd_sdev": "facf04afd84925a78f6792fdfff1288608cdbcabb4246311e8939dd7ec7b7968",
+     "svd_v": "40073e5d5b1daf24d311381929baa9beff19c1cdd24ca031ee0f40e2111234c2"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "pseudo_count": 0.5
+    },
+    "r_call": "preprocess_cds(cds, pseudo_count = 0.5)",
+    "warnings": [
+     "large_share"
+    ]
+   },
+   "dense_size_only_pc2_noscale": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "3d6724f7c01af075e838298ecbdf764cd0681c6a7dc3ce5174a7d08fa0cfbf2a",
+     "prop_var_expl": "d4fd2727651208fa90b028b34a9427b3b555ce2c73d1360ff55e6d57993cdf5b",
+     "rng_after": "37c47966c625f1607bc36e3314011ee420f09791f8f76dce734c6b66c8333b4f",
+     "scores": "9487d07bab5758bec83fca9f52884537ef00eefd3c221cec80092fb34a57362d",
+     "svd_sdev": "78822393ae7a73274e16434cec7821f9ac020b36e1bc9a74a349e6954c4c8317",
+     "svd_v": "8ffe77239d91488c9369ec9f273bb5ae7990752427b54ed5112f7983f85c0797"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "norm_method": "size_only",
+     "pseudo_count": 2,
+     "scaling": false
+    },
+    "r_call": "preprocess_cds(cds, norm_method = 'size_only', pseudo_count = 2, scaling = FALSE)",
+    "warnings": [
+     "large_share"
+    ]
+   },
+   "lsi_pc2": {
+    "error": null,
+    "hashes": {
+     "col_sums": "1152b1bc58b5dd25f821fae2e5145b83a38399537238cbaec9758e4a9325df44",
+     "genes_kept": "3d6724f7c01af075e838298ecbdf764cd0681c6a7dc3ce5174a7d08fa0cfbf2a",
+     "rng_after": "37c47966c625f1607bc36e3314011ee420f09791f8f76dce734c6b66c8333b4f",
+     "row_sums": "f59ee9feafd3b24dfda6da1aa0fcac428b3338b8db17407f828b76443f72c273",
+     "scores": "0c21f7cded3996cedb2795b6208fb6c8fa1e52f702713eab810afce82528a2ef",
+     "svd_sdev": "3aa0b1134e9e0a4acd407eca89bce6fdcd05adb8dcb0d6aa29915889edc6aca7",
+     "svd_v": "0f39580b635cf848813822797fc8a2b26169cd9fd858aee559a329a4bcfd86e0"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI",
+     "pseudo_count": 2
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', pseudo_count = 2)",
+    "warnings": [
+     "large_share"
+    ]
+   }
+  },
+  "syn_explicit0": {
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "abdfe4a7dd7f7f4deacdfd448a4a5cb226ea312f9a2ed59dad6afe809635b1e8",
+     "genes_kept": "44f9148620b32c11d8995b68a4bf5200365bb88e2648856f8507498ab76c24b6",
+     "rng_after": "a1a2ca2852119f906488c81b8a0805804f48f22380e4f68e1053601652695dd5",
+     "row_sums": "b783d3f2a39961b9f7d4734a986843dc8a802392f2da2ca54d4fbcbaf9a4ce02",
+     "scores": "c394ce875f538530524ba7163ffa9e0e6d17c74d72d1adcb9b7b42388271127d",
+     "svd_sdev": "92ef6cf888d8642e1934a6693aada0759c96e8f905421fed0c215618636c42fe",
+     "svd_v": "fd7d2f874b896f043e2c879e68a5948a61c3a15e340b8b4b350b9ed66261a741"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": []
+   }
+  },
+  "syn_narrow7": {
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "ab91cd5fbe575251874f09ac9748980b786e43af914d76c455522bec6c8bb61e",
+     "genes_kept": "81845a01dafa45c9b26e10a7af52a92e8604d5d8ef690f1e3ccdcfe3b5c6ae98",
+     "rng_after": "9215d7f9f9ac50901cfdd91ead50cb7cdfb19baaacc84608be47b013847c2723",
+     "row_sums": "76c23a53c8ce22b4179bb51b5d6823367b212929a80abf7c2c8468ce808f340c",
+     "scores": "71f03c9a4edc3c9402aa0cd1f42659ce999bfd65e861bb875e5e25a94cf2adc7",
+     "svd_sdev": "d3d116bedac541e2ea5e10d62d5366281ffbc690a9ea4a4edb726e8ad0bdf445",
+     "svd_v": "e56b60314e8e47f8776af7a58c40ba7c89d0fd7c94af82accabcbfea3936886b"
+    },
+    "k": 6,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": [
+     "large_share"
+    ]
+   }
+  },
+  "syn_nonint": {
+   "dense_pc2_noscale": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "98e038d3a30a991777ce2f66d2e9b9f377e44b6444635d2b5dd70d38ae78f241",
+     "prop_var_expl": "ada462fcb7cce6bf86082581b11ace3a39236644d6bf4eeb0a5db637e31e1509",
+     "rng_after": "8a872b65be3908a8ae1592ea7ee1f8b72dcc41a883119a51eb075eb6540dc624",
+     "scores": "d7316acdc327be83726cb41f5f8ea499def2cf09d88b05772c5c2cf8f9a56b42",
+     "svd_sdev": "9cf596e5faee9c266530af88a07e81255c2a4ea14c4c422049de50da60afb6c9",
+     "svd_v": "786befa16bda0fd55f56e509850879ba9db1119916a55b0aec3464a02d0a2836"
+    },
+    "k": 20,
+    "nan_results": false,
+    "options": {
+     "num_dim": 20,
+     "pseudo_count": 2,
+     "scaling": false
+    },
+    "r_call": "preprocess_cds(cds, pseudo_count = 2, scaling = FALSE, num_dim = 20)",
+    "warnings": []
+   },
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "455e7a0ef5d8c6c871d06588044a3a455df2c149f64c29d38586c74133829fb6",
+     "genes_kept": "8922198a7c11fe0e465aa8c4e8cee1d8eb42fa7cb9c589e52949a38498290e9e",
+     "rng_after": "6e18293582e42f849da5da00c16d3ec706dd9dd7c4fc71c6fb597973087a4f05",
+     "row_sums": "34c1e9c8a325f55282a3a434a00cb3bfe26fe2cc08fb1d46fb13fb7a79a8edaf",
+     "scores": "6b83e4994e612f0d4fcd7b34d5df4c7ce6666102281c23342e9d9e007ca0f0c3",
+     "svd_sdev": "5a6a3e3f8fd96667ebfff1b2106381b2a1a6964e18abf793540bbd3947c48ec9",
+     "svd_v": "e4b827a171d88bb25ecef2bb2f5aeb1adf0a0237e45700d6382c16797cb3348a"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": []
+   }
+  },
+  "syn_tiny5": {
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "0255c62eccd4e30a4662df19e8a072b11e0610e09b5a32b8f70c6ecf01b1f19c",
+     "genes_kept": "281b02b10f5f4997e5bf8c93343e6f2aa8bc81ffad6d6813c593181ebceda12a",
+     "rng_after": "6dea3270c7baf429dc7574a2869de3a8540c7cc67b0bef60d6095dfd2d58ce44",
+     "row_sums": "0a08d187158b195b1074e3857eeedb5109525a52b4e3f74a418f894a8d888ba2",
+     "scores": "14c1e26a0269cae31a87af2534d154c7dd84e35e65947f5d4f4b217dd6c8e278",
+     "svd_sdev": "998efe12be76c6e46f3ce09ea89b7012cade1bb33a8ebcd2f279b0e97ef38443",
+     "svd_v": "04907053908a44a9d54e80878400705a01b899858d6487a660917be754be7df2"
+    },
+    "k": 4,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": [
+     "large_share"
+    ]
+   }
+  },
+  "syn_traj": {
+   "dense_pc2_noscale_dim10": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "4d1a187c7ef4e27616b805e78acaf13ef5d14885ae2e3cb572dd1969e7cd6c2d",
+     "prop_var_expl": "5c4e2d84c1f0e95e0f31c9a9765a00b635f550810e1c5341f42ab1efa70a44bc",
+     "rng_after": "156bb4d8ecf96a4deee450c74f0bcd0cc4a26096ee0ffe8517fb4fc5b558becb",
+     "scores": "f583b86c15584e1cd511bf3c5dea5b3da43a45a5dcf27cc5eee5ba11f8340046",
+     "svd_sdev": "f5f6e330216f1c28dc4ed4190a963069472d0890de8fa1954e13909e39b2a44d",
+     "svd_v": "20bfe95ad79142b665a48c0ec176ef68ba0ac03758c27beea23b2785f0b3fcc4"
+    },
+    "k": 10,
+    "nan_results": false,
+    "options": {
+     "num_dim": 10,
+     "pseudo_count": 2,
+     "scaling": false
+    },
+    "r_call": "preprocess_cds(cds, pseudo_count = 2, scaling = FALSE, num_dim = 10)",
+    "warnings": []
+   },
+   "dim200": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "8e67b280d3d2326e7898541ecfb51efd298bc2e1f1a61807c11cb7196d3dddff",
+     "prop_var_expl": "edbf07175c3c7e90c00dcfe41274241b229f226ea976512692a9595ccb50f2b6",
+     "rng_after": "7d1369645909f4109319365093831a9c9ab7238f046a70c6f6383b6a7b3fad3a",
+     "scores": "9d04677e653180a89204ebbcf485cde2022a3366ad99a95063cd18147babb3f2",
+     "svd_center": "5d64a7e5958c0096e9f1782dd2c3fa53592cb6e388a56aa2089bf866a4f8395e",
+     "svd_scale": "eb5d4915bd86ac402707e14e8e9270a5fbf3594f2b078c25ebbf66a1ebedb7f7",
+     "svd_sdev": "d31a3d74df35f1ede1eebb2648f7adbb8ee87f55ba0af22b5ea49a7e6442de44",
+     "svd_v": "c198d0644877f6c8ab5de88ac5576d898c6d1dd8def3e37c433094d2af5c3466"
+    },
+    "k": 200,
+    "nan_results": false,
+    "options": {
+     "num_dim": 200
+    },
+    "r_call": "preprocess_cds(cds, num_dim=200)",
+    "warnings": [
+     "large_share"
+    ]
+   },
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "935e4298091c5041469b62f64ed13e482fdfcdd3570bfa38b1f4c41c4f9555bd",
+     "genes_kept": "8e67b280d3d2326e7898541ecfb51efd298bc2e1f1a61807c11cb7196d3dddff",
+     "rng_after": "7d1369645909f4109319365093831a9c9ab7238f046a70c6f6383b6a7b3fad3a",
+     "row_sums": "429ff33d5a94a80159f3ee2f886001aa86845f734067bb1bb63a9f4260db9471",
+     "scores": "eca4b22e066f91365614167c75a9233d81a2d6a0c0434c21cd57d9e25c72d90c",
+     "svd_sdev": "7f52cdbb26135c0ab107786c3051d467b760e9b1b9f785f7743091b5f5993e0b",
+     "svd_v": "d88ea6dbb55630f23da505464293b93bd7a8d0f5ea57f40be64f40ec4d17568a"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": []
+   },
+   "lsi_dim10": {
+    "error": null,
+    "hashes": {
+     "col_sums": "935e4298091c5041469b62f64ed13e482fdfcdd3570bfa38b1f4c41c4f9555bd",
+     "genes_kept": "8e67b280d3d2326e7898541ecfb51efd298bc2e1f1a61807c11cb7196d3dddff",
+     "rng_after": "7d1369645909f4109319365093831a9c9ab7238f046a70c6f6383b6a7b3fad3a",
+     "row_sums": "429ff33d5a94a80159f3ee2f886001aa86845f734067bb1bb63a9f4260db9471",
+     "scores": "8e2c358d3120fab10176ca897311d9cb5bff9288116be9f5db12682d09fd6da2",
+     "svd_sdev": "48749f9f86c7ca325e0f7379efda1e22e9cce7a142cd880144d6e295a6cf9069",
+     "svd_v": "9bbf0b10029bfb0701e7be0c9a76938c8c04b0b860cb0f46d818c547b7cf6824"
+    },
+    "k": 10,
+    "nan_results": false,
+    "options": {
+     "method": "LSI",
+     "num_dim": 10
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI', num_dim = 10)",
+    "warnings": []
+   }
+  },
+  "syn_wide": {
+   "dim79": {
+    "error": null,
+    "hashes": {
+     "genes_kept": "40c230ade62bf95ef8bc3a7c9f44416ad469b4e48a8673827465338c662ec263",
+     "prop_var_expl": "04fa2f56166335a7025b71fd3ce5f0d6e1f716994ecdf4b27bfdc8bae3efc046",
+     "rng_after": "01f27fe0df9fd378295cc830d5ad7f124beb65eda2e96401ecb376793f590c8d",
+     "scores": "e35ed8491e4c240c8ba12706764745ed35281d9ebbf5d89d7c10cbdd9e33b5df",
+     "svd_center": "5f4e9ce9e367ab49d1ce8d4f82de38d22a78d31896ecb77023e2c13161190091",
+     "svd_scale": "affcc2cf20a25e1f60c22929b11c69c71eedf7aa5b87158730b04f343db944ff",
+     "svd_sdev": "022bc2f5006b86d8df949e888eb8bbbf6dcbcf07424f819eab5578151871be13",
+     "svd_v": "5e9643e0ae9745b79cb61617e46c739da0d8ade38106182929269c71025b563a"
+    },
+    "k": 79,
+    "nan_results": false,
+    "options": {
+     "num_dim": 79
+    },
+    "r_call": "preprocess_cds(cds, num_dim=79)",
+    "warnings": [
+     "large_share"
+    ]
+   },
+   "lsi": {
+    "error": null,
+    "hashes": {
+     "col_sums": "0638f1c917e06093c7b460a103cf1a1ce6f539b78e70803034670aefc5adf8e9",
+     "genes_kept": "40c230ade62bf95ef8bc3a7c9f44416ad469b4e48a8673827465338c662ec263",
+     "rng_after": "c02f981f3d5364f03904e0d70d9fbed9a5a078287ebc44ba997cbd2b7c2c7880",
+     "row_sums": "820f7a7b19e6e1062be274b66cabd8e79ffc4a3597ce736bb156455b5cb932d3",
+     "scores": "8bc4b46994af60e28f023386fb8834d0974275c1be933ab3ec17b0e951d5a18c",
+     "svd_sdev": "a78e033def53e330874abbce79e8b66458f19eaa4eac0e34db822f3bf658ec64",
+     "svd_v": "821808ad6fa7884c7c21ba394c7368b270f9556b77fa72f1a73c0335a2754b7f"
+    },
+    "k": 50,
+    "nan_results": false,
+    "options": {
+     "method": "LSI"
+    },
+    "r_call": "preprocess_cds(cds, method = 'LSI')",
+    "warnings": [
+     "large_share"
+    ]
+   }
+  }
+ },
+ "lsi_pathways": {
+  "syn_basic": {
+   "hashes": {
+    "clusters": "a0e84ffed32364ae4c3b7a7a2121ba59405934915ebb6d8db2dbf080b85b01be",
+    "pseudotime": "23e7ee651f8a6dc22f13232555110956c70aac21af28a43988fe0b8bfb096382",
+    "rng_after": "9182c527d8dacbf914fee1623f6b8643a21e2d3c59f65049ba9096edeeebf1e4",
+    "umap": "d2a700d67c3ae38b39e30efb4afa46e29dd54b51faa7d017a6237593dd1a66f3"
+   },
+   "r_calls": "preprocess_cds(cds, method = 'LSI'); reduce_dimension(cds, preprocess_method = 'LSI'); cluster_cells(cds); learn_graph(cds); order_cells(cds, root_cells = cells[root_cells + 1])",
+   "root_cells": [
+    0
+   ]
+  },
+  "syn_traj": {
+   "hashes": {
+    "clusters": "c8a957338ed8b0c7e19eb4bf5c805a0864d2cbea7ce1f44537e129a4b4fd49cd",
+    "pseudotime": "dbda1104497bcb25ff63193deedc35daba4faa6db0d9fa82d0cd78a4bd716d52",
+    "rng_after": "71e12f7238a378c45603ea53cd7fdd752a81359a9ac300593e842f332cfc8103",
+    "umap": "9bdf838e1e294af105a314dc28b0f06a33555af7bac606374e3f3dd04d4905d1"
+   },
+   "r_calls": "preprocess_cds(cds, method = 'LSI'); reduce_dimension(cds, preprocess_method = 'LSI'); cluster_cells(cds); learn_graph(cds); order_cells(cds, root_cells = cells[root_cells + 1])",
+   "root_cells": [
+    0
+   ]
+  }
+ },
+ "source": "Monocle 3 1.4.27 in R 4.4.3, OpenBLAS 0.3.33 at one thread; synthetic counts (see the R calls in the test module). Warnings and errors of R are stored as codes: large_share (k is a large share of the singular values), tol_below_eps (the tolerance times the largest singular value is below 2^-52), not_converged (the restarts ran out before the tolerance was met), zero_start (the start vector maps to numerically zero), dim_mismatch (a matrix product with dimensions that do not match), nan_values (NaN values were produced), no_size_factors (no size factors were kept)"
+}

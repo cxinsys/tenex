@@ -140,11 +140,61 @@ def pytest_addoption(parser):
     parser.addoption("--monocle3-umap-reference", default=None,
                      help="folder of the R reference runs of the Monocle 3 UMAP step and cluster_cells (inputs/ and "
                           "r_out/; test_monocle3_umap_cells.py)")
+    parser.addoption("--monocle3-preprocess-reference", default=None,
+                     help="folder of the R reference runs of the Monocle 3 size factors and preprocess_cds (the ref/ "
+                          "folder with one folder per case; test_monocle3_preprocess.py)")
     parser.addoption("--reference-openblas", default=None,
                      help="the libopenblasp-r0.3.34.so of the Slingshot reference (test_native_blas_parts.py)")
 
 
+def _children_import_the_session_tenex():
+    """Every child Python process of a test imports the tenex of the test session (an editable or in-place build, or
+    the installed wheel), also when the tests run from a source checkout: the folder of that tenex and the folder of
+    the tests go first on PYTHONPATH, and the child puts no working or script folder on its import path
+    (PYTHONSAFEPATH), so that a checkout without built extensions in the working folder is not imported instead. Only
+    the environment of this test process changes; the package reads neither variable."""
+    import os
+    import tenex
+    root = str(Path(tenex.__file__).resolve().parents[1])
+    rest = [item for item in os.environ.get("PYTHONPATH", "").split(os.pathsep) if item and item not in (root, _TESTS_DIR)]
+    os.environ["PYTHONPATH"] = os.pathsep.join([root, _TESTS_DIR] + rest)
+    os.environ["PYTHONSAFEPATH"] = "1"
+    if sys.version_info < (3, 11):
+        _children_start_in_the_tests_folder()
+
+
+def _runs_this_python(args) -> bool:
+    """Whether a command line starts the interpreter of the test session."""
+    import os
+    if isinstance(args, (str, bytes, os.PathLike)) or not args:
+        return False
+    try:
+        return os.path.realpath(os.fspath(args[0])) == os.path.realpath(sys.executable)
+    except TypeError:
+        return False
+
+
+def _children_start_in_the_tests_folder():
+    """Python 3.10 does not read PYTHONSAFEPATH: a ``python -c`` child puts its working folder first on its import
+    path, so a child started from the root of a checkout would import the tenex of the checkout. A child of a test that
+    starts this interpreter without a working folder of its own (child_hooks or subprocess directly) therefore starts
+    in the folder of the tests, which holds no tenex package."""
+    import subprocess
+    if getattr(subprocess.Popen.__init__, "_starts_in_tests", False):
+        return
+    original = subprocess.Popen.__init__
+
+    def start(self, args, *rest, **kwargs):
+        if not rest and kwargs.get("cwd") is None and _runs_this_python(args):
+            kwargs["cwd"] = _TESTS_DIR
+        original(self, args, *rest, **kwargs)
+
+    start._starts_in_tests = True
+    subprocess.Popen.__init__ = start
+
+
 def pytest_configure(config):
+    _children_import_the_session_tenex()
     config.addinivalue_line("markers", "cuda: requires CUDA GPU")
     config.addinivalue_line("markers", "source_tree: reads or compiles files of the source checkout")
     config.addinivalue_line("markers", "exclusive_gpu: needs the whole GPU: runs alone, after the parallel chunks")

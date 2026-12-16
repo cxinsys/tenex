@@ -1,5 +1,7 @@
 // Householder part of the DGESDD call tree (LAPACK 3.12.0 + the 3.12.1
-// DLARF1F / DLARFT_LVL2 that OpenBLAS 0.3.34 lapack-netlib ships): DLARFG,
+// DLARF1F / DLARFT_LVL2 that OpenBLAS 0.3.34 lapack-netlib ships; under the
+// 0.3.33 variant the recursive DLARFT and the fixed T workspace of DORMQR and
+// DORMLQ of the LAPACK copy of OpenBLAS 0.3.33): DLARFG,
 // DLARF1F, DLARFT (recursive driver and DLARFT_LVL2), DLARFB, DGEQR2,
 // DGELQ2, DGEQRF, DGELQF, DORG2R, DORGL2, DORGQR, DORGLQ, DGEBD2, DLABRD,
 // DGEBRD, DORM2R, DORML2, DORMQR, DORMLQ, DORMBR, with the blocked paths of
@@ -164,8 +166,53 @@ void dlarft_lvl2(char direct, char storev, blasint n, blasint k, const double* v
 }
 }  // namespace
 
+// The recursive DLARFT of the LAPACK copy of OpenBLAS 0.3.33 (lapack-netlib/SRC/dlarft.f of that release): T of
+// the first K/2 reflectors and of the others by recursion down to K = 1, then the coupling block, for DIRECT = 'F'
+// and STOREV = 'C' (QR) or 'R' (LQ).
+namespace {
+void dlarft_recursive(char direct, char storev, blasint n, blasint k, const double* v, blasint ldv,
+                      const double* tau, double* t, blasint ldt) {
+#define V(i, j) AE(v, ldv, i, j)
+#define T(i, j) AE(t, ldt, i, j)
+    if (n == 0 || k == 0) return;
+    if (n == 1 || k == 1) {
+        T(1, 1) = tau[0];
+        return;
+    }
+    const blasint l = k / 2;
+    const bool dirf = lsame(direct, 'F');
+    const bool colv = lsame(storev, 'C');
+    if (dirf && colv) {
+        dlarft_recursive(direct, storev, n, l, v, ldv, tau, t, ldt);
+        dlarft_recursive(direct, storev, n - l, k - l, &V(l + 1, l + 1), ldv, &tau[l], &T(l + 1, l + 1), ldt);
+        for (blasint j = 1; j <= l; ++j)
+            for (blasint i = 1; i <= k - l; ++i) T(j, l + i) = V(l + i, j);
+        detail::dtrmm_f('R', 'L', 'N', 'U', l, k - l, 1.0, &V(l + 1, l + 1), ldv, &T(1, l + 1), ldt);
+        dgemm('T', 'N', l, k - l, n - k, 1.0, &V(k + 1, 1), ldv, &V(k + 1, l + 1), ldv, 1.0, &T(1, l + 1), ldt);
+        detail::dtrmm_f('L', 'U', 'N', 'N', l, k - l, -1.0, t, ldt, &T(1, l + 1), ldt);
+        detail::dtrmm_f('R', 'U', 'N', 'N', l, k - l, 1.0, &T(l + 1, l + 1), ldt, &T(1, l + 1), ldt);
+    } else if (dirf) {
+        dlarft_recursive(direct, storev, n, l, v, ldv, tau, t, ldt);
+        dlarft_recursive(direct, storev, n - l, k - l, &V(l + 1, l + 1), ldv, &tau[l], &T(l + 1, l + 1), ldt);
+        dlacpy('A', l, k - l, &V(1, l + 1), ldv, &T(1, l + 1), ldt);
+        detail::dtrmm_f('R', 'U', 'T', 'U', l, k - l, 1.0, &V(l + 1, l + 1), ldv, &T(1, l + 1), ldt);
+        dgemm('N', 'T', l, k - l, n - k, 1.0, &V(1, k + 1), ldv, &V(l + 1, k + 1), ldv, 1.0, &T(1, l + 1), ldt);
+        detail::dtrmm_f('L', 'U', 'N', 'N', l, k - l, -1.0, t, ldt, &T(1, l + 1), ldt);
+        detail::dtrmm_f('R', 'U', 'N', 'N', l, k - l, 1.0, &T(l + 1, l + 1), ldt, &T(1, l + 1), ldt);
+    } else {
+        not_reproduced("DLARFT with DIRECT = 'B'");
+    }
+#undef V
+#undef T
+}
+}  // namespace
+
 void dlarft(char direct, char storev, blasint n, blasint k, const double* v, blasint ldv,
             const double* tau, double* t, blasint ldt) {
+    if (detail::cfg().version == 33) {
+        dlarft_recursive(direct, storev, n, k, v, ldv, tau, t, ldt);
+        return;
+    }
     if (n == 0 || k == 0) return;
     if (n == 1 || k == 1) {
         t[0] = tau[0];
@@ -889,7 +936,7 @@ void dorml2(char side, char trans, blasint m, blasint n, blasint k, const double
 
 // ------------------------------------------------------- apply Q (blocked)
 namespace {
-constexpr blasint kNbMax = 64, kLdt = kNbMax + 1;
+constexpr blasint kNbMax = 64, kLdt = kNbMax + 1, kTsize = kLdt * kNbMax;
 }  // namespace
 
 void dormqr(char side, char trans, blasint m, blasint n, blasint k, const double* a, blasint lda,
@@ -916,9 +963,11 @@ void dormqr(char side, char trans, blasint m, blasint n, blasint k, const double
     else if (ldc < std::max(1, m)) *info = -10;
     else if (lwork < nw && !lquery) *info = -12;
     blasint nb = 0, lwkopt = 0;
+    // (the T block: a fixed TSIZE = LDT * NBMAX in the LAPACK copy of OpenBLAS 0.3.33, LDT * NB in that of 0.3.34)
+    const bool fixed_t = detail::cfg().version == 33;
     if (*info == 0) {
         nb = std::min(kNbMax, kNb);
-        lwkopt = nw * nb + kLdt * nb;
+        lwkopt = nw * nb + (fixed_t ? kTsize : kLdt * nb);
         work[0] = lwkopt;
     }
     if (*info != 0) {
@@ -935,7 +984,7 @@ void dormqr(char side, char trans, blasint m, blasint n, blasint k, const double
     const blasint ldwork = nw;
     if (nb > 1 && nb < k) {
         if (lwork < lwkopt) {
-            nb = lwork / (ldwork + kLdt);
+            nb = fixed_t ? (lwork - kTsize) / ldwork : lwork / (ldwork + kLdt);
             nbmin = std::max(2, kNbMin);
         }
     }
@@ -1004,9 +1053,11 @@ void dormlq(char side, char trans, blasint m, blasint n, blasint k, const double
     else if (ldc < std::max(1, m)) *info = -10;
     else if (lwork < nw && !lquery) *info = -12;
     blasint nb = 0, lwkopt = 0;
+    // (the T block: a fixed TSIZE = LDT * NBMAX in the LAPACK copy of OpenBLAS 0.3.33, LDT * NB in that of 0.3.34)
+    const bool fixed_t = detail::cfg().version == 33;
     if (*info == 0) {
         nb = std::min(kNbMax, kNb);
-        lwkopt = nw * nb + kLdt * nb;
+        lwkopt = nw * nb + (fixed_t ? kTsize : kLdt * nb);
         work[0] = lwkopt;
     }
     if (*info != 0) {
@@ -1023,7 +1074,7 @@ void dormlq(char side, char trans, blasint m, blasint n, blasint k, const double
     const blasint ldwork = nw;
     if (nb > 1 && nb < k) {
         if (lwork < lwkopt) {
-            nb = lwork / (ldwork + kLdt);
+            nb = fixed_t ? (lwork - kTsize) / ldwork : lwork / (ldwork + kLdt);
             nbmin = std::max(2, kNbMin);
         }
     }

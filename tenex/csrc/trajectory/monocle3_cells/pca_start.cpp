@@ -422,7 +422,9 @@ Status pca_start(const double* X, int64_t n, int64_t p, reference_rng::RngState*
         AugmentedBidiagonalization lanczos(op, m, rng);
         ProjectedSvd svd(m);
         std::vector<double> last_values(static_cast<size_t>(m), 0.0), coupling(static_cast<size_t>(m));
-        if (!lanczos.seed()) return fail("the principal-component start found a start vector near the null space");
+        if (!lanczos.seed())
+            return fail("the principal-component start cannot begin: the input maps its random start vector to "
+                        "numerically zero");
 
         int64_t carried = 0, sweeps = 0;
         bool converged = false;
@@ -431,8 +433,8 @@ Status pca_start(const double* X, int64_t n, int64_t p, reference_rng::RngState*
             const int64_t from = sweeps == 0 ? 0 : carried;
             const double alpha = lanczos.open(from);
             if (from == 0 && alpha < kBreakdown)
-                return fail("the principal-component start found the centered input near the null space (constant "
-                            "data)");
+                return fail("the principal-component start cannot continue: the centered input maps its start "
+                            "vector to numerically zero (constant data)");
             lanczos.normalize_left(from, alpha);
             const double closing_alpha = lanczos.extend(from, alpha);
             svd.factor(lanczos.projected());

@@ -61,9 +61,11 @@ def _uses_cuda(signature, *args, **kwargs) -> bool:
     return device is not None and torch.cuda.is_available()   # "auto" with inputs on the CPU
 
 
-# The arguments that take a sparse graph (read as a CSR matrix whatever its layout).
+# The arguments that take a sparse graph (read as a CSR matrix whatever its layout), and the sparse counts of the
+# Monocle 3 pathway (cells x genes in any sparse layout).
 _GRAPH_ARGUMENTS = {"transitions_sym": ("conn",), "diffusion_map": ("transitions",),
-                    "connected_components": ("conn",), "dpt_from_diffmap": ("conn",)}
+                    "connected_components": ("conn",), "dpt_from_diffmap": ("conn",),
+                    "estimate_size_factors": ("counts",), "preprocess_cds": ("counts",), "monocle3": ("counts",)}
 
 
 def _dense_arguments(name, signature, *args, **kwargs) -> bool:

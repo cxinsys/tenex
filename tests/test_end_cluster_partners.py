@@ -27,7 +27,7 @@ def test_selected_partners_equal_those_of_the_search(tmp_path):
     target = tmp_path / "end_cluster_partners_test"
     environment = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
     build = subprocess.run(
-        [compiler, "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
+        [compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
          "-I", str(CSRC), *map(str, sources), "-o", str(target)],
         env=environment, capture_output=True, text=True, timeout=900,
     )

@@ -70,6 +70,7 @@
 #include "trajectory/labels/labels.h"
 #include "monocle3_learn_graph_torch.h"
 #include "monocle3_cells_torch.h"
+#include "monocle3_preprocess_torch.h"
 #include "one_thread_scope.h"
 #include "paga_labels.h"
 #include "pseudotime_memory.h"
@@ -1387,9 +1388,12 @@ std::vector<double> to_vec(const torch::Tensor& t) {
 
 }  // namespace
 
-// Pearson correlation with scaled norms and a BLAS dot product of the normalized vectors.
-double pearsonr_scipy(const torch::Tensor& x, const torch::Tensor& y, int64_t kernel, int64_t n_threads,
-                      bool quick_divide) {
+// The Pearson correlation of x and y as the BLAS dot product (OpenBLAS DDOT of the BLAS profile) of the centered
+// vectors, each divided by its norm; the norm is taken with the scaling of scipy.stats.pearsonr (the largest absolute
+// deviation times the norm of the deviations divided by it). NaN for a constant vector; clipped to [-1, 1]. SciPy
+// 1.18.1 takes the final dot product with vecdot, so its statistic can differ from this one in the last bits.
+double pearson_normalized_dot(const torch::Tensor& x, const torch::Tensor& y, int64_t kernel, int64_t n_threads,
+                              bool quick_divide) {
     const std::vector<double> a = to_vec(x), b = to_vec(y);
     const int64_t n = static_cast<int64_t>(a.size());
     bool const_a = true, const_b = true;
@@ -1752,6 +1756,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
     tnx_pt::register_dpt_arnaud_bindings(m);
     tnx_pt::register_monocle3_exact_bindings(m);
     tnx_pt::register_monocle3_cells_bindings(m);
+    tnx_pt::register_monocle3_preprocess_bindings(m);
     m.def("with_cuda", []() { return kWithCuda; });
     m.def("thread_join_counts", [] { return tenex_threads::thread_join_counts(); },
           "The threads that the pools of this extension started and joined in this process so far, (started, "
@@ -2219,7 +2224,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
             return TNX_DISPATCH(dist.is_cuda(), scanpy_post_cpu, scanpy_post_cuda, idx, dist, d2, is_f32, zero_self);
         },
         "Scanpy view of the neighbors (self distance zero, float64 distances)");
-    m.def("pearsonr", &pearsonr_scipy, "scipy.stats.pearsonr statistic");
+    m.def("pearson_normalized_dot", &pearson_normalized_dot,
+          "Pearson correlation as the BLAS dot product of the normalized centered vectors (tests)");
     m.def("scanpy_eigpost", tnx_pt::bridge::host_fpu_guarded(&scanpy_eigpost), "eigen post-processing of Scanpy compute_eigen");
     m.def("blas_ddot", &blas_ddot, "cblas_ddot of OpenBLAS (threaded split)");
     m.def(
@@ -2441,6 +2447,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
                                         {"_blocks_need", 1, nullptr}, {"_call_held_bytes", 0, nullptr},
                                         {"monocle3_cuda_native", 20, nullptr}, {"monocle3_cuda_step_check", 3, nullptr},
                                         {"monocle3_reduce_dimension_native", 7, nullptr},
-                                        {"monocle3_cluster_cells_native", 7, nullptr}});
+                                        {"monocle3_cluster_cells_native", 7, nullptr},
+                                        {"monocle3_size_factors_native", 6, nullptr},
+                                        {"monocle3_preprocess_native", 14, nullptr}});
 #endif
 }

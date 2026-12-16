@@ -86,7 +86,7 @@ def test_shared_pc1_code_matches_host_modules(tmp_path):
     target = tmp_path / "pc1_shared_test"
     env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
     build = subprocess.run(
-        [compiler, "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
+        [compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
          "-I", str(csrc), *map(str, sources), "-o", str(target)],
         env=env, capture_output=True, text=True, timeout=900,
     )

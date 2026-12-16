@@ -58,6 +58,8 @@ from tenex.pseudotime._knn import FINITE_MESSAGE
 from tenex.pseudotime._knn import require_cuda_neighbors
 from tenex.pseudotime._knn import scanpy_n_neighbors
 
+# the unsigned label types wider than 8 bits (torch.uint16, uint32 and uint64 exist from PyTorch 2.3)
+_WIDE_UNSIGNED = tuple(getattr(torch, name) for name in ("uint16", "uint32", "uint64") if hasattr(torch, name))
 # label kinds of paga_labels.h
 _CATEGORY_CODES = 0
 _STRINGS = 1
@@ -92,9 +94,9 @@ def _numeric_labels(values: torch.Tensor) -> torch.Tensor:
         elif array.dtype == np.float16:
             array = array.astype(np.float32)
         return torch.from_numpy(np.ascontiguousarray(array))
-    if values.dtype in (torch.uint16, torch.uint32, torch.uint64):
+    if values.dtype in _WIDE_UNSIGNED:
         # A uint64 value above 2**63 - 1 has the sign bit set in its int64 view.
-        if values.dtype == torch.uint64 and bool((values.view(torch.int64) < 0).any()):
+        if values.dtype == getattr(torch, "uint64", None) and bool((values.view(torch.int64) < 0).any()):
             raise ValueError("unsigned cluster labels above 2**63 - 1 are not supported. Pass them "
                              "as strings or a pandas Categorical")
         return values.to(torch.int64)

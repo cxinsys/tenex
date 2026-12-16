@@ -130,8 +130,7 @@ def test_cuda_path_is_deterministic(options):
 _PLAN_SCRIPT = """
 import sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _tree
 from tenex.pseudotime import _monocle3
 X, clusters, partitions, root = _tree(cells=int(sys.argv[3]), seed=3)
@@ -183,8 +182,7 @@ def test_a_device_without_room_for_a_unit_refuses_before_the_unit(search):
     script = """
 import sys
 import torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _tree
 from tenex.pseudotime import _monocle3
 X, clusters, partitions, root = _tree(seed=4)
@@ -370,8 +368,7 @@ def test_device_exact_search_is_that_of_all_pairs(case):
 _ANNOY_SCRIPT = """
 import sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _lattice, _step
 rng = np.random.default_rng(13)
 cells = [rng.normal(size=(2500, 2)), np.repeat(rng.normal(size=(400, 2)), 4, axis=0), _lattice(40),
@@ -525,8 +522,7 @@ def test_the_details_do_not_change_the_pseudotime(options):
 _CAPPED_SCRIPT = """
 import json, os, sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from tenex.pseudotime import _monocle3
 from tenex.pseudotime._ext import ext
 source = sys.argv[2]
@@ -580,8 +576,7 @@ def test_every_capacity_runs_or_refuses_with_the_typed_refusal(search):
     script = """
 import sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _tree
 from tenex.pseudotime import _monocle3
 X, clusters, partitions, root = _tree(seed=4)
@@ -644,8 +639,7 @@ def test_a_partition_beyond_the_device_search_runs_beside_the_others():
 _THREADS_SCRIPT = """
 import hashlib, sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _tree
 from tenex.pseudotime import _monocle3
 parts = [_tree(cells=1500, seed=30 + p) for p in range(4)]
@@ -670,7 +664,8 @@ def test_results_do_not_depend_on_the_host_threads(device):
     digests = set()
     for threads in ("1", "4", "16"):
         result = subprocess.run([sys.executable, "-c", _THREADS_SCRIPT, root, device, threads],
-                                env=dict(os.environ, OMP_NUM_THREADS=threads), capture_output=True, text=True)
+                                env=child_hooks.environment(dict(OMP_NUM_THREADS=threads)), capture_output=True,
+                                text=True)
         assert result.returncode == 0, result.stderr
         count, digest = result.stdout.split()
         assert count == threads
@@ -681,8 +676,7 @@ def test_results_do_not_depend_on_the_host_threads(device):
 _FORK_SCRIPT = """
 import os, signal, sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _tree
 from tenex.pseudotime import _monocle3
 torch.set_num_threads(4)
@@ -707,7 +701,7 @@ print("child", os.WIFEXITED(status), os.WEXITSTATUS(status) if os.WIFEXITED(stat
 def _fork_run(parent, child):
     root = str(Path(__file__).resolve().parents[1])
     result = subprocess.run([sys.executable, "-c", _FORK_SCRIPT, root, parent, child], capture_output=True,
-                            text=True, timeout=300)
+                            text=True, timeout=300, env=child_hooks.environment())
     assert result.returncode == 0, result.stderr
     return result.stdout.split("\n")
 
@@ -802,8 +796,7 @@ def test_largest_tree_edge_is_that_of_the_exact_path(case):
 _PARTITIONS_SCRIPT = """
 import hashlib, json, sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _tree
 from tenex.pseudotime import _monocle3
 from tenex.pseudotime._ext import ext
@@ -854,8 +847,7 @@ def test_several_partitions_keep_their_bits_in_every_plan(switches, search):
 _DECIDES_SCRIPT = """
 import hashlib, sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _edges, _run, _tree
 X, clusters, partitions, root = _tree(seed=50)
 pt, details = _run(X, root, clusters, partitions, sys.argv[2])
@@ -1004,8 +996,7 @@ def test_the_largest_partition_is_searched_alone_after_smaller_ones(order):
 _HELPER_SCRIPT = """
 import hashlib, sys
 import numpy as np, torch
-sys.path.insert(0, sys.argv[1])
-sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file, without a package of the tests)
+sys.path.insert(0, sys.argv[1] + "/tests")      # (the helpers of this file; tenex is that of the test session)
 from test_monocle3_cuda import _tree
 from tenex.pseudotime import _monocle3
 torch.set_num_threads(int(sys.argv[2]))

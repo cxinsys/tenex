@@ -43,7 +43,7 @@ def test_failing_allocation_ends_with_a_status(tmp_path, threads, pool):
     target = tmp_path / "curve_allocation_failure_test"
     environment = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
     build = subprocess.run(
-        [compiler, "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math", "-fopenmp",
+        [compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math", "-fopenmp",
          "-I", str(CSRC / "trajectory"), *map(str, sources), "-o", str(target)],
         env=environment, capture_output=True, text=True, timeout=900,
     )
