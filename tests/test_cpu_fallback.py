@@ -101,3 +101,27 @@ def test_clear_cache():
     w.compute(accelerator="cpu", binning_method='FSBW-L', kp=0.5, tau=1)
     w.clear_cache()
     assert len(w._bin_arrs_cache) == 0
+
+
+def test_unsigned_dtypes_of_every_pytorch_version():
+    """Paths that name the unsigned 16, 32 and 64-bit types (torch.uint16 and wider exist from PyTorch 2.3; the Intel
+    macOS wheel is tested with PyTorch 2.2): a uint16 array becomes a tensor with its values, a uint16 output goes back
+    to the device with its values, numeric cluster labels of a CPU tensor are coded, and a CPU call of
+    multivariate_gaussian_te reaches its device check."""
+    from tenex._result import ensure_tensor
+    from tenex.multivariate import multivariate_gaussian_te
+    from tenex.pseudotime._paga import _numeric_labels
+    from tenex.pseudotime._slingshot import _cluster_codes
+    from tenex.result import _Resident
+
+    values = np.array([0, 7, 65535], dtype=np.uint16)
+    assert ensure_tensor(values).to(torch.int64).tolist() == [0, 7, 65535]
+    held = _Resident(values.copy())
+    held.restore_device(torch.device("cpu"))
+    assert held.device.to(torch.int64).tolist() == [0, 7, 65535]
+    for dtype in (torch.uint8, torch.int16, torch.int32, torch.int64):
+        labels = torch.tensor([2, 0, 1, 2], dtype=dtype)
+        assert _numeric_labels(labels).tolist() == [2, 0, 1, 2]
+        assert _cluster_codes(labels, torch.device("cpu")) is not None
+    with pytest.raises(ValueError, match="requires a CUDA device"):
+        multivariate_gaussian_te(np.ones((2, 6, 3), dtype=np.int32), [0], device="cpu")

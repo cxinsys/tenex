@@ -43,7 +43,10 @@ def ensure_tensor(value, *, device: torch.device | None = None, dtype: torch.dty
     if not arr.flags.writeable:
         arr = arr.copy()
     if arr.dtype == np.uint16:
-        t = torch.from_numpy(arr.view(np.int16)).view(torch.uint16)
+        # torch.uint16 exists from PyTorch 2.3; older versions take the values as int32
+        uint16 = getattr(torch, "uint16", None)
+        t = (torch.from_numpy(arr.view(np.int16)).view(uint16) if uint16 is not None
+             else torch.from_numpy(arr.astype(np.int32)))
     else:
         t = torch.from_numpy(arr)
     if dtype is not None and t.dtype != dtype:

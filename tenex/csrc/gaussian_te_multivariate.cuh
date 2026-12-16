@@ -1320,29 +1320,22 @@ size_t multivariate_reserved_bytes(int device) {
     return size_t(std::max<int64_t>(0, stats.reserved_bytes[static_cast<size_t>(
         c10::CachingAllocator::StatType::AGGREGATE)].current));
 }
-// The setup of a call from its own parts, never from the drop of the free memory of the device over the whole
-// setup alone (which counts what other processes allocate meanwhile, by gigabytes when one fills the device):
-//   `handle`  a handle that the call made in an earlier attempt, as MultivariateBlas measured and bounded it
-//   own       what this attempt took in its setup beyond the segments of the PyTorch cache (a handle it made, the loads
-//             of its modules, those of PyTorch and of cuBLAS at their first launch, the first product): the drop of
-//             the free memory from `free_before` less the change of the PyTorch cache since `reserved_before`, at
-//             most `bound` (multivariate_setup_bound: what these parts take alone at most, so more is the memory of
-//             another process)
+// The setup of a call from its own parts, never from a change of the free memory of the device (which counts what
+// other processes allocate or free meanwhile, so that the value would depend on them):
+//   `handle`  a handle that the call made in an earlier attempt, as MultivariateBlas bounded it
+//   `bound`   what this attempt takes in its setup beyond the segments of the PyTorch cache at most (a handle it
+//             makes, the loads of its modules, those of PyTorch and of cuBLAS at their first launch, the first
+//             product; multivariate_setup_bound, with the code of cuBLAS that a handle under eager loading loads)
 //   `cached`  the segment of the scratch
-// in whole 2 MiB pages, rounded up: the driver moves the free memory by 64 KiB granules for the code of the modules
-// that it loads, within the setup or after it, and the plan reads the free memory in whole pages. A handle under eager
-// loading that loads code of cuBLAS (`image`: those bytes, multivariate_eager_need) counts the bound itself: cuBLAS
-// loads the modules of a kind of products at the first product of that kind, after the setup, and the bound holds what
-// the handle and the products of the call load (tenex_code::blas_eager_need). Only these bounded parts go into the
-// record of the setup, and so into the needs of later calls.
+// in whole 2 MiB pages, rounded up. Each part depends only on the call and on what the process did before on the
+// device (a free handle of the pool, the first allocation, the code loaded), so a call states the same setup in every
+// state of the other processes. Only these parts go into the record of the setup, and so into the needs of later
+// calls. (free_before and reserved_before are not read.)
 size_t multivariate_setup_bytes(int device, int kind, size_t handle, size_t bound, size_t free_before,
                                 size_t reserved_before, size_t cached, bool warm, size_t image) {
-    size_t free_bytes = 0, total_bytes = 0;
-    GTE_CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
-    const int64_t reserved = int64_t(multivariate_reserved_bytes(device));
-    const int64_t own = (int64_t(free_before) - int64_t(free_bytes)) - (reserved - int64_t(reserved_before));
-    const size_t part = image > 0 ? bound : std::min(size_t(std::max<int64_t>(own, 0)), bound);
-    const size_t taken = multivariate_pages(handle + part + cached);
+    (void)free_before;
+    (void)reserved_before;
+    const size_t taken = multivariate_pages(handle + bound + cached);
     const std::lock_guard<std::mutex> lock(g_setup_mutex);
     MultivariateSetupRecord& record = g_setup[std::make_pair(device, kind)];
     record.done = true;
@@ -1653,12 +1646,11 @@ class MultivariateBlas {
             }
             created_ = true;
             handles_made().fetch_add(1, std::memory_order_relaxed);
-            GTE_CUDA_CHECK(cudaMemGetInfo(&after, &total));
-            // the handle measured around cublasCreate alone, at most what a handle takes (multivariate_handle_ceiling;
-            // the code of cuBLAS under eager loading in the first one); a later handle loads no code, so the size known
-            // for later handles leaves the code out
-            made_bytes_ = std::min(multivariate_pages(before > after ? before - after : size_t(0)),
-                                   multivariate_handle_ceiling(device, first, image));
+            (void)after;
+            // the handle as what a handle takes at most (multivariate_handle_ceiling; the code of cuBLAS under eager
+            // loading in the first one), not as the change of the free memory of the device, which other processes
+            // move; a later handle loads no code, so the size known for later handles leaves the code out
+            made_bytes_ = multivariate_handle_ceiling(device, first, image);
             const std::lock_guard<std::mutex> lock(g_setup_mutex);
             g_handle_bytes[device] = std::min(made_bytes_, multivariate_handle_ceiling(device, first));
         }
@@ -1693,6 +1685,20 @@ class MultivariateBlas {
     }
     MultivariateBlas(const MultivariateBlas&) = delete;
     MultivariateBlas& operator=(const MultivariateBlas&) = delete;
+    // destroys one free handle of the pool of `device` (the current device); whether there was one
+    static bool drop_one(int device) {
+        cublasHandle_t handle = nullptr;
+        {
+            const std::lock_guard<std::mutex> lock(mutex());
+            auto& free = pool()[device];
+            if (free.empty()) return false;
+            handle = free.back();
+            free.pop_back();
+        }
+        tenex_code::destroy_blas_handle(handle);
+        (void)cudaGetLastError();
+        return true;
+    }
     // whether the pool of `device` holds a free handle now
     static bool available(int device) {
         const std::lock_guard<std::mutex> lock(mutex());
@@ -2999,7 +3005,8 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
     const int64_t least_group = prod32_call
         ? std::min<int64_t>(cells, (kMultivariateSegmentRows - 1 + usable - 1) / usable + 1) : 1;
     TORCH_CHECK_VALUE(least_group <= launch_cells, "one segment of ", kMultivariateSegmentRows, " lagged rows spans ",
-                      least_group, " cells of ", steps, " time points, more than the rows of a CUDA launch");
+                      least_group, " cells of ", steps, " time points, more than the rows of a CUDA launch; "
+                      "exact_form=True launches whole cells one at a time");
     auto group_bytes = [&](int64_t n, int slots, bool resident) {
         size_t bytes = seg(size_t(n) * usable * q * d) +
                        (int8_products ? 0 : seg(size_t(launch_chunks_of(n)) * columns * q * d)) +
@@ -3123,7 +3130,9 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
                       std::string("one cell of a launch"), ", the cross products of the ", q, " design columns with the ", columns, " design and target columns", int8_products ?
                       " and their exact integer sums" : "", n_pc > 0 ? ", the PCA covariance of all genes and its "
                       "eigenproblem" : "", nd ? ", the deconvolution" : "", ", the cuBLAS handle and the first "
-                      "product", setup_image, "), but ", capacity + setup_bytes, " bytes are available on cuda:", device_index);
+                      "product", setup_image, "), but ", capacity + setup_bytes, " bytes are available on cuda:", device_index,
+                      least_group > 1 ? "; exact_form=True needs one cell of a launch instead of the cells of a segment"
+                                      : "");
     const bool resident = n_pc > 0 && need(true, 1, 1, least_group, 1) <= capacity;
     // the most units from low up to high for which fits(units) holds (fits(low) holds)
     auto most_from = [&](int64_t low, int64_t high, auto fits) {
@@ -3434,7 +3443,8 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
                           stage(least_group, 1), " bytes of device memory for ", least_group > 1 ? "the " +
                           std::to_string(least_group) + " cells of one segment" : std::string("one cell"), ", but ",
                           room, " bytes are free on cuda:", device_index, " (other processes took memory during the "
-                          "call)");
+                          "call)", least_group > 1 ? "; exact_form=True needs one cell of a launch instead of the "
+                          "cells of a segment" : "");
         if (group_slots == 2 && stage(least_group, 2) > room) group_slots = 1;
         segment_rows = planned_rows;
         column_tile = planned_tile;

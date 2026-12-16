@@ -278,6 +278,8 @@ def native_ext_modules(cpu_only=False):
     openmp = ["-fopenmp"] if sys.platform.startswith("linux") else []
     histogram_te_cpu = CppExtension(
         name="tenex._ext.histogram_te_cpu", sources=["tenex/csrc/histogram_te_multivariate_cpu.cpp"],
+        depends=["tenex/csrc/gaussian_te_multivariate_p_values.h", "tenex/csrc/gaussian_te_bartlett.h",
+                 "tenex/csrc/histogram_te_eigen_host.h"],
         include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")],
         extra_compile_args=["/O2", "/fp:strict"] if os.name == "nt" else ["-O3", "-ffp-contract=off"] + openmp,
         extra_link_args=strip_debug + openmp,
@@ -359,7 +361,9 @@ def native_ext_modules(cpu_only=False):
         network_deconvolution_cpu,
         CUDAExtension(
             name="tenex._ext.gaussian_te_cuda", sources=["tenex/csrc/gaussian_te_cuda.cu"],
-            depends=["tenex/csrc/kernel_stack.h", "tenex/csrc/kernel_stack_stage.h", "tenex/csrc/thread_group.h"],
+            depends=["tenex/csrc/kernel_stack.h", "tenex/csrc/kernel_stack_stage.h", "tenex/csrc/thread_group.h",
+                     "tenex/csrc/gaussian_te_multivariate.cuh", "tenex/csrc/gaussian_te_multivariate_p_values.cuh",
+                     "tenex/csrc/gaussian_te_multivariate_p_values.h", "tenex/csrc/gaussian_te_bartlett.h"],
             include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")] + cuda_includes,
             library_dirs=cuda_libraries, libraries=["cublas"],
             # float64 moments without fast math or contraction, the arithmetic of the CPU path, in the device and in the

@@ -2,7 +2,8 @@
 // operations only (+, -, *, / and comparisons, each correctly rounded) in a fixed order, with no fused multiply-add
 // (the CPU extension is compiled with -ffp-contract=off, /fp:strict on Windows) and no C library call, so their bits
 // are the same on every host, whatever its C library, library version or instruction set. The C library functions
-// (TENEX_CPU_MATH=libm) give results whose last bits can differ between hosts.
+// (LibraryMath of gaussian_te_common.h, which the CPU paths take only under the private test hook cpu_math="libm" of
+// tenex._hooks) give results whose last bits can differ between hosts.
 //
 // Errors against mpmath at 200 bits (largest over the measured points, in units in the last place of the result):
 //   log1p  0.76 on 150,000 points of (-1, 0) (|x| from 2^-60), 0.72 on 50,000 points near -1, 0.74 on 100,000

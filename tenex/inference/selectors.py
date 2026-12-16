@@ -74,6 +74,48 @@ def _row_positions(genes, src_idx, variable_names, what: str) -> np.ndarray:
     return rows
 
 
+def _host_rows(value, genes, src_idx, variable_names, what: str, dtype):
+    """The rows of the sources ``src_idx`` of an output of a ScoreMatrix as a host array of ``dtype`` (s, n), copying
+    only those rows from the device, already in ``dtype`` (the conversion runs where the values are): a PairBlock (the
+    computed pairs of a run with sources, 0 on the diagonal), the source rows of a Gaussian run (_SourceRowsOutput), or
+    a tensor whose rows hold the genes ``genes``. Besides the result, a PairBlock takes the copy of its computed pairs
+    of the rows (s (n - 1) values of ``dtype``) while the rows are filled."""
+    from tenex.result import PairBlock
+    from tenex.te.result import _SourceRowsOutput
+
+    torch_dtype = torch.float64 if np.dtype(dtype) == np.float64 else torch.float32
+    if isinstance(value, PairBlock):
+        positions = _row_positions(value.src_idx, src_idx, variable_names, what)
+        values = value.values.detach().view(len(value.src_idx), value.n - 1)
+        picked = values.index_select(0, torch.as_tensor(positions, device=values.device)).to(torch_dtype).cpu().numpy()
+        rows = np.zeros((len(src_idx), value.n), dtype=dtype)
+        for i, own in enumerate(np.asarray(src_idx, dtype=np.int64).tolist()):
+            rows[i, :own] = picked[i, :own]
+            rows[i, own + 1:] = picked[i, own:]
+        return rows
+    if isinstance(value, _SourceRowsOutput):
+        tensor, genes = value.rows, value.src_idx
+    else:
+        tensor = value
+    positions = _row_positions(genes, src_idx, variable_names, what)
+    tensor = tensor.detach()
+    picked = tensor.index_select(0, torch.as_tensor(positions, device=tensor.device)).to(torch_dtype)
+    return picked.cpu().numpy()
+
+
+def _fdr_host_bytes():
+    """The host memory of the selection from p-values: the available host memory (or None when unknown); the hook
+    ``fdr_host_bytes`` (tenex._hooks, tests) gives a smaller amount instead."""
+    from tenex import _hooks
+    from tenex.inference.surrogate_testing import _available_host_bytes
+
+    available = _available_host_bytes()
+    emulated = _hooks.get("fdr_host_bytes")
+    if emulated is None:
+        return available
+    return int(emulated) if available is None else min(int(available), int(emulated))
+
+
 def _requested_sources(scores: ScoreMatrix, sources, context: str):
     """Default to all computed sources and reject any requests outside that set."""
     computed_sources = _computed_sources(scores)
@@ -259,6 +301,7 @@ class FDR(Selector):
         float64 buffer of the tested pairs holds their sorted values (or their partition for ``top_k``)."""
         from tenex.inference import check_sources
         from tenex.inference.fdr import _DPI_BATCH_PAIRS, _trim
+        from tenex.result import PairBlock
         from tenex.te.result import _SourceRowsOutput
 
         if scores.transforms:
@@ -283,31 +326,45 @@ class FDR(Selector):
             else np.asarray(check_sources(names, eff_sources), dtype=np.int64)
         )
 
-        # Host copies of the p-values (float64) and of the TE (float32), with the row of each source in each.
-        if isinstance(raw_p, _SourceRowsOutput):
-            p_host = raw_p.rows.detach().cpu().to(torch.float64).numpy()
-            p_genes = raw_p.src_idx
-        else:
-            p_host = raw_p.detach().cpu().to(torch.float64).numpy()
-            p_genes = _row_genes(scores, p_host.shape[0], n) if p_host.ndim == 2 and p_host.shape[1] == n else None
+        # The rows of the sources of the p-values and of the TE.
+        p_genes = None
+        if not isinstance(raw_p, _SourceRowsOutput):
+            shape = tuple(raw_p.shape)
+            p_genes = _row_genes(scores, shape[0], n) if len(shape) == 2 and shape[1] == n else None
             if p_genes is None:
-                raise ValueError(f"unexpected p_values shape {p_host.shape} for {n} variables")
-        p_row = _row_positions(p_genes, src_idx, names, "p-values")
-        te_host = scores.matrix_numpy(dtype=np.float32)
-        te_genes = _row_genes(scores, te_host.shape[0], n) if te_host.ndim == 2 and te_host.shape[1] == n else None
-        if te_genes is None:
-            raise ValueError(f"unexpected score matrix shape {te_host.shape} for {n} variables")
-        te_row = _row_positions(te_genes, src_idx, names, "scores")
+                raise ValueError(f"unexpected p_values shape {shape} for {n} variables")
+        te_value = scores._matrix
+        te_genes = None
+        if te_value is None:
+            te_value = scores._pair_block if scores._pair_block is not None else scores._te_rows
+        if te_value is None:
+            te_value = scores.matrix
+        if not isinstance(te_value, (_SourceRowsOutput, PairBlock)):
+            shape = tuple(te_value.shape)
+            te_genes = _row_genes(scores, shape[0], n) if len(shape) == 2 and shape[1] == n else None
+            if te_genes is None:
+                raise ValueError(f"unexpected score matrix shape {shape} for {n} variables")
 
         s_count = len(src_idx)
         m = s_count * (n - 1)
-        from tenex.inference.surrogate_testing import _available_host_bytes
+        # The host plan: the float64 rows of the p-values and the float32 rows of the TE of the sources (both converted
+        # on their device before the copy; with the float32 copy of the computed pairs of the rows of a PairBlock), the
+        # float64 buffer of the tested pairs, and for a block of rows the copy of its p-values, its masks and the
+        # indices of its hits (at most 32 bytes for each pair).
+        held = 8 * s_count * n + 4 * s_count * n + (4 * m if isinstance(te_value, PairBlock) else 0) + 8 * m
+        available = _fdr_host_bytes()
+        if available is not None and int(available) - held < 32 * n:
+            from tenex._memory_plan import refusal
 
-        available = _available_host_bytes()
-        # rows of a block: the available host memory beside the float64 buffer of the tested pairs, for the copy of
-        # the p-values of the block, its masks and the indices of its hits (at most 32 bytes for each pair)
+            raise refusal(f"FDR(use_p_values=True): the rows of the p-values and the TE of {s_count} sources and "
+                          f"{n} genes with one block of rows", held + 32 * n, int(available), device="cpu",
+                          memory="host")
         block_rows = (s_count if available is None
-                      else int(max(1, min(s_count, (int(available) - 8 * m) // max(1, 32 * n)))))
+                      else int(max(1, min(s_count, (int(available) - held) // max(1, 32 * n)))))
+        p_host = _host_rows(raw_p, p_genes, src_idx, names, "p-values", np.float64)
+        te_host = _host_rows(te_value, te_genes, src_idx, names, "scores", np.float32)
+        p_row = np.arange(s_count, dtype=np.int64)
+        te_row = p_row
 
         def blocks():
             """(first row, p-values of the rows (a copy), the column of the source in each row) of the blocks."""

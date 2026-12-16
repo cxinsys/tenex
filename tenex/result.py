@@ -123,7 +123,10 @@ class _Resident:
         import torch
         host = self.host
         if host.dtype == np.uint16:
-            self.device = torch.from_numpy(host.view(np.int16)).to(device).view(torch.uint16)
+            # torch.uint16 exists from PyTorch 2.3; older versions take the values as int32
+            uint16 = getattr(torch, "uint16", None)
+            self.device = (torch.from_numpy(host.view(np.int16)).to(device).view(uint16) if uint16 is not None
+                           else torch.from_numpy(host.astype(np.int32)).to(device))
         else:
             self.device = torch.from_numpy(host).to(device)
 

@@ -50,6 +50,7 @@
 #include "histogram_te_multivariate_common.h"
 #include "histogram_te_multivariate_zero.h"
 #include "histogram_te_host_fpu.h"
+#include "gaussian_te_multivariate_p_values.h"
 
 namespace {
 
@@ -1493,6 +1494,55 @@ std::vector<torch::Tensor> multivariate_eigen_host(const torch::Tensor& matrix, 
     return {values, vectors};
 }
 
+// The host backend of the p-values of TNX-mGTE (gaussian_te_multivariate_p_values.h): each element function on the
+// threads of the host pool (histogram_te::parallel_for: each thread computes whole elements, with the IEEE state of
+// the call), the host copy of the eigensolver of the scores.
+struct MgteHostBackend {
+    at::Device device{at::kCPU};
+    template <class Op>
+    void foreach(int64_t n, const Op& op) {
+        if (n <= 0) return;
+        const int64_t grain = std::max<int64_t>(1, n / (int64_t(64) * std::max(1, at::get_num_threads())));
+        hte::parallel_for(0, n, grain, [&](int64_t b0, int64_t b1) {
+            for (int64_t i = b0; i < b1; ++i) op(i);
+        });
+    }
+    void zero(void* data, size_t bytes) {
+        if (bytes > 0) std::memset(data, 0, bytes);
+    }
+    void copy(void* target, const void* source, size_t bytes) {
+        if (bytes > 0) std::memcpy(target, source, bytes);
+    }
+    void eigen(double* a, int n, int count, double* values, double* vectors) {
+        hte::eigen_host::symmetric_eigen(a, n, count, values, vectors);
+    }
+    void checkpoint() {}
+    void release() {}
+};
+
+// The p-values of TNX-mGTE on the host (tenex.multivariate._multivariate_gaussian_p_values with a CPU device): the
+// same element functions in the same order as the CUDA module, so the same bits. Returns the p-values (sources x
+// genes, float64), the tested pairs (uint8) and the report of the plan.
+std::tuple<torch::Tensor, torch::Tensor, std::vector<int64_t>> multivariate_p_values_host(
+    const torch::Tensor& counts, const std::vector<int64_t>& sources, const torch::Tensor& correlation, int64_t tau,
+    int64_t burn_in, double half_life, int64_t pcs, const torch::Tensor& pca_rows, int64_t launch_cells,
+    int64_t target_block, int64_t own_block, bool resident, int64_t gene_block) {
+    TORCH_CHECK_VALUE(counts.dim() == 3 && counts.is_contiguous() && counts.device().is_cpu(),
+                      "counts must be a contiguous (cells, time, genes) CPU tensor");
+    const hte::HostFpuScope fpu;
+    MgteHostBackend backend;
+    auto rows = pca_rows.to(at::kCPU, at::kLong).contiguous();
+    std::vector<int64_t> pca(rows.data_ptr<int64_t>(), rows.data_ptr<int64_t>() + rows.numel());
+    const bool filtered = half_life > 0.0;
+    const double decay = filtered ? std::exp(-std::log(2.0) / half_life) : 0.0;
+    at::Tensor tested;
+    auto result = gaussian_te::mgte_p::run(backend, counts, sources, correlation.to(at::kCPU), tau, burn_in, decay,
+                                           filtered, pcs, pca,
+                                           gaussian_te::mgte_p::Plan{launch_cells, target_block, own_block, resident, gene_block},
+                                           &tested);
+    return {std::get<0>(result), tested, std::get<1>(result)};
+}
+
 // tests: the series for which the exact standardization needed more than 16,384 bits (histogram_te::canonical)
 int64_t canonical_deep_series() { return hcan::deep_series().load(); }
 
@@ -1632,6 +1682,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "tests: the exact standardization of one series (z and change)");
     module.def("canonical_deep_series", &canonical_deep_series,
                "tests: the series for which the exact standardization needed more than 16,384 bits");
+    module.def("multivariate_gaussian_p_values", &multivariate_p_values_host,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "the p-values of TNX-mGTE on the host: (p-values, tested pairs, plan report)");
     module.def("multivariate_eigen_host", &multivariate_eigen_host,
                "tests: the eigensolver of mGTE on the host (the copy of the mHTE CPU path)");
     module.def("install_test_signal_handler", &install_test_signal_handler,

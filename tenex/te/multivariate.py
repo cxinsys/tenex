@@ -56,10 +56,10 @@ class MultivariateGaussianTE(TEEstimator):
 
     Set ``exact_form=True`` with ``gemm_precision="float64"`` for reproducible
     scores across GPU models. With ``p_values=True``, the result includes
-    two-sided p-values for each source and target. The test treats cells
-    as independent and uses a Bartlett adjustment for small samples.
-    SciPy evaluates the t distribution on the CPU. Use
-    ``FDR(use_p_values=True)`` before any score transform to select edges.
+    two-sided p-values for each source and target, computed in the CUDA
+    extension. The test treats cells as independent and uses a Bartlett
+    adjustment for small samples. Use ``FDR(use_p_values=True)`` before any
+    score transform to select edges.
     """
 
     tau: int = 1

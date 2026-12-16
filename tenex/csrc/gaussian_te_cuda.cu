@@ -67,6 +67,7 @@
 #endif
 
 #include "gaussian_te_bartlett.h"
+#include "gaussian_te_multivariate_p_values.h"
 // (the stage state of the launch reserve of this extension: kernel_stack_stage.h)
 #define TENEX_KERNEL_STACK_STAGE_DEFINE
 #include "kernel_stack.h"
@@ -5254,6 +5255,7 @@ std::tuple<int64_t, std::vector<double>> division_check(int64_t n, int64_t seed,
 }
 
 #include "gaussian_te_multivariate.cuh"
+#include "gaussian_te_multivariate_p_values.cuh"
 #include "gaussian_te_degenerate.cuh"
 #include "histogram_te_multivariate.cuh"
 
@@ -5803,6 +5805,19 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                pybind11::arg("deconvolve"), pybind11::arg("output_float64"), pybind11::arg("gemm_float32"),
                pybind11::arg("device_index"), pybind11::arg("batch_cells"), pybind11::arg("deconvolution_scale"),
                pybind11::arg("exact_form") = false);
+    module.def("multivariate_p_values", &multivariate_p_values_cuda,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "the p-values of TNX-mGTE on a CUDA device: (p-values, tested pairs, plan report)");
+    module.def("multivariate_p_values_setup", &multivariate_p_values_setup,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "makes the setup that the scores of a TNX-mGTE call keep (kernels, a cuBLAS handle of the pool) before "
+               "the plan of its p-values; whether a handle was made");
+    module.def("multivariate_p_values_drop_handle", &multivariate_p_values_drop_handle,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "destroys one cuBLAS handle of the pool of the device; whether there was one");
+    module.def("multivariate_p_values_load", &multivariate_p_values_load,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "loads the kernels of the TNX-mGTE p-values: (local bytes of a thread, local bytes of the device)");
     module.def("multivariate_eigen", &multivariate_eigen, pybind11::call_guard<pybind11::gil_scoped_release>(),
                "the largest count eigenvalues (ascending) and unit eigenvectors of a symmetric float64 CUDA matrix by "
                "the eigensolver of mGTE (tests)");

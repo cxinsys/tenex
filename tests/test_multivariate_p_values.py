@@ -1,4 +1,5 @@
-"""Compare TNX-mGTE p-values with direct NumPy regressions and check memory plans on CPU and CUDA."""
+"""Compare TNX-mGTE p-values with direct NumPy regressions, check that the CPU and CUDA modules give the same bits, and
+check memory plans on CPU and CUDA."""
 
 import hashlib
 import math
@@ -9,13 +10,16 @@ import torch
 from scipy.special import stdtr
 
 import tenex.multivariate as mv
+from tenex import _hooks
 from tenex.gaussian_te import SMALLEST_P_VALUE
 
 
 def _standardize(v):
+    """Within-cell standardization; a series whose values are all the same is 0."""
     mean = v.mean(axis=1, keepdims=True)
     sd = v.std(axis=1, keepdims=True)
-    return np.where(sd > 0, (v - mean) / np.where(sd > 0, sd, 1.0), 0.0)
+    varies = (v != v[:, :1]).any(axis=1, keepdims=True)
+    return np.where(varies & (sd > 0), (v - mean) / np.where(sd > 0, sd, 1.0), 0.0)
 
 
 def _design(counts, sources, tau, half_life, n_components, rows):
@@ -103,12 +107,14 @@ def _reference(counts, sources, *, tau=1, half_life=None, n_components=0, rows=N
 
 
 def _p_values(counts, sources, r, *, tau=1, half_life=None, n_components=0, rows=None, batch_cells=None,
-              report=None):
+              report=None, device="cpu"):
     pca_rows = torch.from_numpy(np.asarray(rows, dtype=np.int64)) if n_components else torch.empty(0, dtype=torch.int64)
+    dev = torch.device(device)
     return mv._multivariate_gaussian_p_values(
-        torch.from_numpy(np.ascontiguousarray(counts)), tuple(sources), torch.from_numpy(np.asarray(r, np.float64)),
-        tau=tau, burn_in=0, half_life=half_life, n_components=n_components, pca_rows=pca_rows,
-        batch_cells=batch_cells, dev=torch.device("cpu"), plan_report=report).numpy()
+        torch.from_numpy(np.ascontiguousarray(counts)), tuple(sources),
+        torch.from_numpy(np.asarray(r, np.float64)).to(dev), tau=tau, burn_in=0, half_life=half_life,
+        n_components=n_components, pca_rows=pca_rows, batch_cells=batch_cells, dev=dev,
+        plan_report=report).cpu().numpy()
 
 
 def _ar_counts(rng, cells, steps, genes, phi=0.7, scale=0.5, shift=1.5):
@@ -161,6 +167,24 @@ def test_bartlett_p_values_match_explicit_reference():
     np.testing.assert_allclose(np.log(got), np.log(expected), rtol=0, atol=1e-9)
 
 
+def test_a_constant_series_of_a_cell_is_zero():
+    """A gene whose counts are the same at every time point of a cell (here 2, whose log1p summed over 201 steps does
+    not divide back to itself) has no deviation in that cell: its series there is 0, as in the scores, not the
+    rounding of the mean scaled to unit deviations."""
+    rng = np.random.default_rng(21)
+    lat, to_counts = _ar_counts(rng, 30, 201, 8)
+    lat[:, 1:, 6] += 0.5 * lat[:, :-1, 0]
+    counts = to_counts(lat)
+    counts[:6, :, 6] = 2
+    counts[3:9, :, 1] = 2
+    sources = [0, 1, 2]
+    r, expected = _reference(counts, sources)
+    for k, g in enumerate(sources):
+        expected[k, g] = 1.0
+    got = _p_values(counts, sources, r)
+    np.testing.assert_allclose(np.log(got), np.log(expected), rtol=0, atol=1e-9)
+
+
 def test_near_duplicate_sources_follow_the_pivot_rule_of_the_scores():
     """Two sources that differ by about 1e-5 of their scale are kept (relative pivot near 1e-10, above 1e-12) and get
     moderate p-values, as their small partial correlations; an exact duplicate is dropped and the source it depends
@@ -177,30 +201,20 @@ def test_near_duplicate_sources_follow_the_pivot_rule_of_the_scores():
         x = lat.copy()
         x[:, :, 1] = x[:, :, 0] + eps * rng.normal(size=(cells, steps))
         counts = np.ascontiguousarray(np.expm1(x + 8.0))
-        captured = {}
-        original = mv._target_fits
-
-        def spy(*args, **kwargs):
-            captured.update(original(*args, **kwargs))
-            return captured
-
-        mv._target_fits = spy
-        try:
-            if kept:
-                r, expected = _reference(counts, sources)
-                got = _p_values(counts, sources, r)
-            else:
-                # As a target, gene 1 would have its identical copy as a predictor
-                # alongside its own history. Fit the unique genes and restore both
-                # axes before testing TENEX on the original, singular design.
-                r, _ = _reference(np.delete(counts, 1, axis=2), list(range(n_tf - 1)))
-                r = np.insert(r, 1, r[:, 0], axis=1)
-                r = np.insert(r, 1, 0.0, axis=0)
-                got = _p_values(counts, sources, r)
-        finally:
-            mv._target_fits = original
+        report = {}
+        if kept:
+            r, expected = _reference(counts, sources)
+            got = _p_values(counts, sources, r, report=report)
+        else:
+            # As a target, gene 1 would have its identical copy as a predictor
+            # alongside its own history. Fit the unique genes and restore both
+            # axes before testing TENEX on the original, singular design.
+            r, _ = _reference(np.delete(counts, 1, axis=2), list(range(n_tf - 1)))
+            r = np.insert(r, 1, r[:, 0], axis=1)
+            r = np.insert(r, 1, 0.0, axis=0)
+            got = _p_values(counts, sources, r, report=report)
         driven = slice(n_tf, 2 * n_tf)
-        tested = captured["tested"].T.numpy()
+        tested = report["tested"].numpy().astype(bool)
         if kept:
             assert tested[:2, driven].all()
             assert got[:2, driven].min() > 1e-3
@@ -297,9 +311,10 @@ def _digest(array):
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.cuda)])
 @pytest.mark.parametrize("n_components, half_life, cells", [(2, None, 30), (3, 8.0, 30), (0, None, 6)])
 def test_available_memory_changes_no_bit_and_the_least_unit_is_refused(device, n_components, half_life, cells):
-    """The canonical blocks follow from the shape only: every available memory (all, some or none of the blocks of
-    cells keeping their series) gives the same bits (sha256), and they agree with explicit regressions; a memory below
-    one block refuses before any work. Six cells take the Bartlett spectra in blocks of genes."""
+    """Every sum runs over the cells in their order, so every available memory (the hook multivariate_p_value_bytes,
+    from the plan of all cells in one launch down to launches of one cell) and every batch_cells give the same bits
+    (sha256), and they agree with explicit regressions; a memory below the least unit refuses before any work. Six
+    cells take the Bartlett spectra."""
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("no CUDA device")
     rng = np.random.default_rng(9)
@@ -312,63 +327,266 @@ def test_available_memory_changes_no_bit_and_the_least_unit_is_refused(device, n
                              cluster=cells >= 20)
     for k, g in enumerate(sources):
         expected[k, g] = 1.0
-    pca_rows = torch.from_numpy(np.asarray(rows, dtype=np.int64)) if n_components else torch.empty(0, dtype=torch.int64)
 
-    def run(report=None):
-        return mv._multivariate_gaussian_p_values(
-            torch.from_numpy(np.ascontiguousarray(counts)), tuple(sources), torch.from_numpy(r),
-            tau=1, burn_in=0, half_life=half_life, n_components=n_components, pca_rows=pca_rows, batch_cells=None,
-            dev=torch.device(device), plan_report=report).cpu().numpy()
+    def run(report=None, batch_cells=None):
+        return _p_values(counts, sources, r, half_life=half_life, n_components=n_components, rows=rows,
+                         batch_cells=batch_cells, report=report, device=device)
 
-    saved = mv._BLOCK_ELEMENTS
-    try:
-        # blocks of 3 to 4 cells (500 to 735 values of a cell) and, for six cells, of single genes of the spectra
-        mv._BLOCK_ELEMENTS = 4 * 50 * 10
-        whole = {}
-        reference_bits = run(whole)
-        block = whole["cells_per_block"]
-        assert 1 < block < cells and whole["cell_blocks"] == -(-cells // block) and whole["cached"]
-        if cells < 20:
-            assert whole["genes_per_block"] < 10
-        np.testing.assert_allclose(np.log(reference_bits), np.log(expected), rtol=0, atol=1e-9)
-        digests = {_digest(reference_bits)}
-        cached_seen = {whole["cached_blocks"]}
-        # from the plan of all blocks down to the least unit, in steps smaller than the series of one block
-        for step in range(1, 60):
-            mv._AVAILABLE_BYTES = whole["planned_bytes"] - step * whole["planned_bytes"] // 60
-            report = {}
-            try:
-                got = run(report)
-            except ValueError:
-                break
-            assert report["planned_bytes"] <= mv._AVAILABLE_BYTES
-            assert (report["cells_per_block"], report["genes_per_block"], report["targets_per_block"]) == (
-                whole["cells_per_block"], whole["genes_per_block"], whole["targets_per_block"])
-            cached_seen.add(report["cached_blocks"])
-            digests.add(_digest(got))
-        assert len(digests) == 1
-        assert 0 in cached_seen and len(cached_seen) >= 2
-        mv._AVAILABLE_BYTES = 1000
+    whole = {}
+    reference_bits = run(whole)
+    assert whole["launch_cells"] == cells and whole["launches"] == 1
+    assert (whole["cluster_targets"], whole["bartlett_targets"]) == ((10, 0) if cells >= 20 else (0, 10))
+    np.testing.assert_allclose(np.log(reference_bits), np.log(expected), rtol=0, atol=1e-9)
+    digests = {_digest(reference_bits)}
+    launches = {whole["launch_cells"]}
+    least = whole["least_bytes"]
+    for step in range(0, 41):
+        report = {}
+        with _hooks.override(multivariate_p_value_bytes=least + (whole["planned_bytes"] - least) * step // 40):
+            got = run(report)
+        assert report["planned_bytes"] <= report["available_bytes"]
+        launches.add(report["launch_cells"])
+        digests.add(_digest(got))
+    # (on a CUDA device these small buffers share the segments of the caching allocator, so every plan may hold all
+    # cells; host memory is counted in bytes, so the plans there range down to launches of one cell)
+    assert device == "cuda" or 1 in launches
+    for batch_cells in (1, 2, 5, cells - 1):
+        report = {}
+        digests.add(_digest(run(report, batch_cells=batch_cells)))
+        assert report["launch_cells"] == batch_cells
+        launches.add(report["launch_cells"])
+    assert len(digests) == 1 and len(launches) >= 3
+    with _hooks.override(multivariate_p_value_bytes=least - 1):
         with pytest.raises(ValueError, match="TNX-mGTE p-values"):
             run()
-    finally:
-        mv._AVAILABLE_BYTES = None
-        mv._BLOCK_ELEMENTS = saved
 
 
-def test_batch_cells_sets_the_blocks_of_cells():
-    rng = np.random.default_rng(10)
-    lat, to_counts = _ar_counts(rng, 30, 50, 10)
+_CPU_CUDA_CASES = {
+    "cluster": dict(seed=3, cells=40, steps=60, genes=12, sources=[0, 1, 2, 5], n_components=0, half_life=None),
+    "cluster_pcs_half_life": dict(seed=3, cells=40, steps=60, genes=12, sources=[0, 1, 2, 5], n_components=3,
+                                  half_life=8.0),
+    "bartlett": dict(seed=11, cells=4, steps=90, genes=9, sources=[0, 3, 4], n_components=0, half_life=None, tau=2),
+    "single_cell": dict(seed=11, cells=1, steps=90, genes=9, sources=[0, 3, 4], n_components=2, half_life=None),
+    "duplicate_sources": dict(seed=7, cells=30, steps=50, genes=16, sources=[0, 1, 2, 3], n_components=2,
+                              half_life=None, duplicate=True),
+}
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("case", sorted(_CPU_CUDA_CASES))
+def test_cpu_and_cuda_give_the_same_bits(case):
+    """The CPU module and the CUDA module run the same element functions in the same order: the same bits (sha256) for
+    the cell-cluster test (with PCs and a half-life), the Bartlett adjustment, a single cell, and duplicate sources
+    (the targets of the fallback factorization and of the design without their source)."""
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    spec = dict(_CPU_CUDA_CASES[case])
+    rng = np.random.default_rng(spec["seed"])
+    lat, to_counts = _ar_counts(rng, spec["cells"], spec["steps"], spec["genes"])
+    lat[:, 1:, -1] += 0.5 * lat[:, :-1, 0]
+    if spec.get("duplicate"):
+        lat[:, :, 1] = lat[:, :, 0]
     counts = to_counts(lat)
-    sources = [0, 1, 2]
-    rows = mv._default_pca_rows(30 * 50).numpy()
-    r, expected = _reference(counts, sources, n_components=2, rows=rows)
-    for k, g in enumerate(sources):
-        expected[k, g] = 1.0
-    report = {}
-    got = _p_values(counts, sources, r, n_components=2, rows=rows, batch_cells=7, report=report)
-    assert report["cells_per_block"] == 7 and report["cell_blocks"] == 5
-    np.testing.assert_allclose(np.log(got), np.log(expected), rtol=0, atol=1e-10)
+    sources, pcs, tau = spec["sources"], spec["n_components"], spec.get("tau", 1)
+    rows = mv._default_pca_rows(spec["cells"] * spec["steps"]).numpy() if pcs else None
+    r = np.random.default_rng(1).uniform(-0.5, 0.5, (len(sources), spec["genes"]))
+    results = {}
+    for device in ("cpu", "cuda"):
+        report = {}
+        results[device] = _p_values(counts, sources, r, tau=tau, half_life=spec["half_life"], n_components=pcs,
+                                    rows=rows, report=report, device=device)
+        if spec.get("duplicate"):
+            assert report["own_targets"] > 0
+    assert _digest(results["cpu"]) == _digest(results["cuda"])
+
+
+@pytest.mark.cuda
+def test_a_call_refuses_its_p_values_before_the_scores(monkeypatch):
+    """The plan of the p-values runs before the scores, with the outputs of the scores counted as held: a device without
+    room for one cell of the p-values (the hook multivariate_p_value_bytes) refuses before the native scores run; with
+    room the same call runs both, and the p-values are those of the p-value stage alone."""
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    rng = np.random.default_rng(12)
+    lat, to_counts = _ar_counts(rng, 30, 40, 8)
+    lat[:, 1:, 5] += 0.6 * lat[:, :-1, 0]
+    counts = to_counts(lat)
+    real = mv.selected_aot
+    calls = []
+
+    class Spy:
+        def __init__(self, module):
+            self._module = module
+
+        def __getattr__(self, name):
+            if name == "multivariate":
+                calls.append(name)
+            return getattr(self._module, name)
+
+    monkeypatch.setattr(mv, "selected_aot", lambda *args, **kwargs: Spy(real(*args, **kwargs)))
+    with _hooks.override(multivariate_p_value_bytes=1000):
+        with pytest.raises(ValueError, match="TNX-mGTE p-values"):
+            mv.multivariate_gaussian_te(counts, [0, 1, 2], p_values=True, device=0)
+    assert calls == []
+    result = mv.multivariate_gaussian_te(counts, [0, 1, 2], p_values=True, device=0)
+    assert calls == ["multivariate"] and result.memory_plan["p_value_cells_per_launch"] == 30
+    alone = _p_values(counts, [0, 1, 2], result.partial_correlation.astype(np.float64), device="cuda")
+    assert _digest(result.p_values) == _digest(alone)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.cuda)])
+def test_blocks_of_genes_change_no_bit(device):
+    """Few cells with long series take the Bartlett spectra, whose arrays grow with the genes: plans down to the least
+    unit (one cell with the tests of one gene) split the genes of a launch into blocks, and every plan gives the same
+    bits (sha256) as the plan of all cells and genes at once."""
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    rng = np.random.default_rng(33)
+    lat, to_counts = _ar_counts(rng, 2, 400, 40)
+    lat[:, 1:, 30] += 0.5 * lat[:, :-1, 0]
+    counts = to_counts(lat)
+    sources = [0, 1, 2, 3]
+    r = np.random.default_rng(2).uniform(-0.5, 0.5, (len(sources), 40))
+
+    def run(report):
+        return _p_values(counts, sources, r, n_components=2, rows=mv._default_pca_rows(2 * 400).numpy(),
+                         report=report, device=device)
+
+    whole = {}
+    reference_bits = _digest(run(whole))
+    assert whole["genes_per_block"] == 40 and whole["bartlett_targets"] == 40
+    blocks = set()
+    for step in range(0, 21):
+        report = {}
+        room = whole["least_bytes"] + (whole["planned_bytes"] - whole["least_bytes"]) * step // 20
+        with _hooks.override(multivariate_p_value_bytes=room):
+            assert _digest(run(report)) == reference_bits
+        assert report["planned_bytes"] <= report["available_bytes"]
+        blocks.add(report["genes_per_block"])
+    assert min(blocks) < 40 and len(blocks) >= 2
+
+
+_TWO_GPU_SCRIPT = """
+import hashlib, json, sys
+import numpy as np, torch
+import tenex.multivariate as mv
+
+def digest(a):
+    return hashlib.sha256(np.ascontiguousarray(a).tobytes()).hexdigest()
+
+counts = np.random.default_rng(3).poisson(3.0, (40, 60, 12)).astype(np.int32)
+sources = [0, 1, 2, 5]
+out = {"current": [], "p": []}
+correlation = None
+for device in json.loads(sys.argv[1]):
+    result = mv.multivariate_gaussian_te(counts, sources, p_values=True, n_components=3, device=device)
+    out["current"].append(torch.cuda.current_device())
+    out["p"].append(digest(result.p_values))
+    correlation = result.partial_correlation
+rows = mv._default_pca_rows(40 * 60)
+p = mv._multivariate_gaussian_p_values(torch.from_numpy(counts), tuple(sources),
+                                       torch.from_numpy(correlation.astype(np.float64)), tau=1, burn_in=0,
+                                       half_life=None, n_components=3, pca_rows=rows, batch_cells=None,
+                                       dev=torch.device("cpu"))
+out["cpu"] = digest(p.numpy())
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.cuda
+def test_p_values_on_a_second_gpu_while_the_first_is_current():
+    """A call on cuda:1 while cuda:0 is current runs every kernel on cuda:1 (the calls in a process alternate between
+    the GPUs) and leaves cuda:0 current; a process that sees only the second GPU gives the same bits; every result has
+    the bits of the CPU module. New processes run the calls (a kernel on the wrong device would end the context)."""
+    import json
+    import os
+    import subprocess
+    import sys
+    if not torch.cuda.is_available() or torch.cuda.device_count() < 2:
+        pytest.skip("two CUDA devices required")
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    second = visible.split(",")[1].strip() if visible else "1"
+
+    def run(sequence, devices=None):
+        env = dict(os.environ)
+        if devices is not None:
+            env["CUDA_VISIBLE_DEVICES"] = devices
+        done = subprocess.run([sys.executable, "-c", _TWO_GPU_SCRIPT, json.dumps(sequence)], capture_output=True,
+                              text=True, timeout=600, env=env)
+        assert done.returncode == 0, done.stderr[-2000:]
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    both = run([1, 0, 1, 1])
+    assert both["current"] == [0, 0, 0, 0]
+    assert set(both["p"]) == {both["cpu"]}
+    alone = run([0, 0], devices=second)
+    assert set(alone["p"]) == {both["cpu"]} and alone["cpu"] == both["cpu"]
+
+
+_FILL_SCRIPT = """
+import json, sys
+import numpy as np, torch
+import tenex.multivariate as mv
+
+counts = np.random.default_rng(4).poisson(2.0, (2, 1500, 1500)).astype(np.int32)
+sources = list(range(60))
+if sys.argv[1] == "least":
+    plan = mv._p_value_shape(torch.from_numpy(counts), len(sources), tau=1, burn_in=0, n_components=0,
+                             pca_rows=torch.empty(0, dtype=torch.int64), batch_cells=None, dev=torch.device("cuda", 0),
+                             held=len(sources) * 1500 * 8)
+    print(json.dumps({"least": plan["least_bytes"]}))
+    raise SystemExit
+leave = int(sys.argv[1])
+free = torch.cuda.mem_get_info(0)[0]
+filler = torch.empty(max(0, free - leave), dtype=torch.uint8, device=0)
+calls = []
+real = mv.selected_aot
+
+class Spy:
+    def __init__(self, module):
+        self._module = module
+
+    def __getattr__(self, name):
+        if name == "multivariate":
+            calls.append(name)
+        return getattr(self._module, name)
+
+mv.selected_aot = lambda *args, **kwargs: Spy(real(*args, **kwargs))
+try:
+    mv.multivariate_gaussian_te(counts, sources, p_values=True, device=0)
+    outcome = "ran"
+except ValueError as error:
+    outcome = "p_values refused" if "TNX-mGTE p-values" in str(error) else "scores refused"
+print(json.dumps({"outcome": outcome, "scores": len(calls)}))
+"""
+
+
+@pytest.mark.cuda
+def test_the_p_values_refuse_before_the_scores_on_a_nearly_full_device():
+    """The first call of a process makes the setup that its scores keep (their kernels and a cuBLAS handle with its
+    workspace) before the plan of its p-values reads the free memory: with a device filled to a little more than the
+    least unit of the p-values, a call refuses before its scores (no native scores run) or runs both stages, never
+    the scores and then a refusal of the p-values. New processes run the calls (the first call of each)."""
+    import json
+    import os
+    import subprocess
+    import sys
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+
+    def run(argument):
+        done = subprocess.run([sys.executable, "-c", _FILL_SCRIPT, str(argument)], capture_output=True, text=True,
+                              timeout=600, env=dict(os.environ))
+        assert done.returncode == 0, done.stderr[-2000:]
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    least = run("least")["least"]
+    mib = 1 << 20
+    outcomes = [run(least + extra * mib) for extra in (8, 30, 50, 90, 400)]
+    for outcome in outcomes:
+        assert outcome["outcome"] != "p_values refused" or outcome["scores"] == 0, outcomes
+    assert outcomes[-1]["outcome"] == "ran", outcomes
+    assert any(outcome["outcome"] != "ran" for outcome in outcomes), outcomes
 
 
 def test_flags_accept_numpy_bools():

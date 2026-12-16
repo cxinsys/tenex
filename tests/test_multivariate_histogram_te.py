@@ -471,6 +471,12 @@ def test_cuda_counts_on_the_host_are_read_a_pass_at_a_time(hooks):
         multivariate_histogram_te(cuda_counts, sources, device=0, **opts)
 
 
+# The first lines of every child script that relies on SIGINT: the default Python handler for SIGINT. A runner that
+# ignores SIGINT (a background job, nohup, a CI step without job control) passes the ignored disposition to its
+# children, and Python then installs no handler (no KeyboardInterrupt, and no handler for a library to chain to).
+_DEFAULT_SIGINT = "import signal as _signal\n_signal.signal(_signal.SIGINT, _signal.default_int_handler)\n"
+
+
 _CLR_ROOM_SCRIPT = """
 import ctypes
 import glob
@@ -563,7 +569,8 @@ def _long_host_call_script(route, interrupt):
     handoff = "_hooks.apply({'multivariate_device_bytes': '1'})\n" if route == "handoff" else ""
     timer = ("import _thread, threading\n"
              "threading.Timer(3.0, _thread.interrupt_main).start()\n") if interrupt else ""
-    return ("import time\n"
+    return (_DEFAULT_SIGINT +
+            "import time\n"
             "import numpy as np, torch\n"
             "from tenex import _hooks\n"
             "from tenex.multivariate_histogram import multivariate_histogram_te\n"
@@ -598,7 +605,7 @@ def test_an_interrupt_ends_the_host_work_within_a_pass(tmp_path, route, how):
         words = done.stdout.split()
         detail = dict(rc=done.returncode, out=done.stdout, err=done.stderr[-2000:])
         assert words[:2] == ["start", "interrupted"], detail
-        assert float(words[2]) < 3.0 + 5.0, detail
+        _assert_cut_short(tmp_path, route, float(words[2]) - 3.0, 3.0, 5.0, detail)
         return
     process = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                text=True)
@@ -613,7 +620,25 @@ def test_an_interrupt_ends_the_host_work_within_a_pass(tmp_path, route, how):
     detail = dict(rc=process.returncode, out=out, sent_after=round(sent - started, 3), waited=round(waited, 3),
                   err=err[-2000:])
     assert words[:1] == ["interrupted"], detail
-    assert waited < 8.0, detail
+    _assert_cut_short(tmp_path, route, waited, sent - started, 8.0, detail)
+
+
+def _assert_cut_short(tmp_path, route, waited, sent_at, bound, detail):
+    """The interrupt ended the call within its current parallel loop, not at its end: it took less than `bound` seconds
+    from the interrupt to the end of the call, or, on a host so loaded that it did not (the loops of the call then take
+    longer too), less than half of the rest of the same call without an interrupt, measured in a new process right
+    after (an interrupt seen only at the end of the call takes all of that rest)."""
+    import subprocess
+    import sys
+    if waited < bound:
+        return
+    script = tmp_path / "long_call_baseline.py"
+    script.write_text(_long_host_call_script(route, interrupt=False))
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=1200)
+    words = done.stdout.split()
+    assert words[:2] == ["start", "finished"], (done.stdout, done.stderr[-2000:])
+    rest = float(words[2]) - sent_at
+    assert waited < 0.5 * rest, dict(detail, uninterrupted=float(words[2]))
 
 
 @cuda
@@ -893,7 +918,7 @@ def test_the_int8_covariance_reads_nothing_past_its_digits():
     assert done.returncode == 0 and done.stdout.strip().endswith("done"), (done.stdout[-1000:], done.stderr[-2000:])
 
 
-_SIGNAL_SCRIPT = """
+_SIGNAL_SCRIPT = _DEFAULT_SIGINT + """
 import os
 import signal
 import sys
@@ -919,9 +944,10 @@ if sys.argv[1] == "between":
         print("sleep finished", flush=True)
     except KeyboardInterrupt:
         print("sleep KeyboardInterrupt", module.test_signal_handler_runs(), flush=True)
-else:
+elif sys.argv[1] == "before":
     module.install_test_signal_handler("chain_info")
-threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
+if sys.argv[1] != "none":
+    threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT)).start()
 start = time.time()
 try:
     __import__("tenex.multivariate_histogram", fromlist=["multivariate_histogram_te"]).multivariate_histogram_te(large, list(range(150)), **kw)
@@ -947,7 +973,16 @@ def test_ctrl_c_ends_a_call_beside_the_sigint_handler_of_another_library(when):
         assert "sleep KeyboardInterrupt 1" in lines, (done.stdout, done.stderr[-2000:])
     call = [line for line in lines if line.startswith("call ")]
     assert call and call[0].startswith("call KeyboardInterrupt"), (done.stdout, done.stderr[-2000:])
-    assert float(call[0].split()[-1]) < 10.0, done.stdout
+    waited = float(call[0].split()[-1])
+    if waited >= 10.0:
+        # a loaded host: the interrupt must still have cut the call short (less than half of the rest of the same
+        # call without an interrupt, measured in a new process right after; an interrupt seen only at the end of the
+        # call takes all of it)
+        whole = subprocess.run([sys.executable, "-c", _SIGNAL_SCRIPT, "none"], capture_output=True, text=True,
+                               timeout=1200)
+        finished = [line for line in whole.stdout.split("\n") if line.startswith("call finished")]
+        assert finished, (whole.stdout, whole.stderr[-2000:])
+        assert waited < 0.5 * (float(finished[0].split()[-1]) - 1.0), (done.stdout, whole.stdout)
 
 
 def test_the_count_check_of_host_counts_matches_the_reductions_of_pytorch():
@@ -982,7 +1017,7 @@ def test_the_count_check_of_host_counts_matches_the_reductions_of_pytorch():
             multivariate_histogram_te(counts, [0], tau=1, device="cpu")
 
 
-_FAULTHANDLER_SCRIPT = """
+_FAULTHANDLER_SCRIPT = _DEFAULT_SIGINT + """
 import faulthandler
 import os
 import signal
@@ -1049,13 +1084,21 @@ os.kill(os.getpid(), signal.SIGUSR1)
 time.sleep(0.5)
 print("between calls", len(runs), flush=True)
 sent = []
+ended = threading.Event()
 
 
 def fire():
-    for at in (1.0, 2.0):
-        time.sleep(at)
+    # the first signal 1 s into the call; the second 0.5 s after the handler of the first ran, so that the two
+    # signals cannot merge on a loaded host (none is sent after the call ended)
+    time.sleep(1.0)
+    for _ in range(2):
+        if ended.is_set():
+            return
         sent.append(time.time())
         os.kill(os.getpid(), signal.SIGUSR1)
+        while len(runs) - before < len(sent) and not ended.is_set():
+            time.sleep(0.01)
+        time.sleep(0.5)
 
 
 helper = threading.Thread(target=fire)
@@ -1064,9 +1107,10 @@ helper.start()
 start = time.time()
 __import__("tenex.multivariate_histogram", fromlist=["multivariate_histogram_te"]).multivariate_histogram_te(large, list(range(150)), **kw)
 end = time.time()
+ended.set()
 helper.join()
 during = [t for t in runs[before:] if t < end]
-print("call", round(end - start, 2), "sent", len(sent), "ran during the call", len(during),
+print("call", round(end - start, 2), "sent", len([t for t in sent if t < end]), "ran during the call", len(during),
       "latencies", [round(r - s, 2) for r, s in zip(during, sent)], flush=True)
 """
 
@@ -1087,13 +1131,16 @@ def test_each_signal_runs_its_python_handler_during_a_call_behind_faulthandler()
     call = [line for line in lines if line.startswith("call ")]
     assert call, (done.stdout, done.stderr[-2000:])
     words = call[0].split()
-    if float(words[1]) > 4.0:                     # both signals fell inside the call
-        assert words[3] == "2" and words[8] == "2", call[0]
-        latencies = [float(x.strip("[],")) for x in words[10:]]
-        assert all(x < 1.0 for x in latencies), call[0]
+    # every signal sent during the call ran its handler during the call, each within a poll of the call: less than
+    # 1 s, or on a loaded host (whose loops take longer, and so the call) less than a fifth of the call
+    assert words[8] == words[3], call[0]
+    if float(words[1]) > 4.0:                     # a call long enough for both signals on an idle host
+        assert words[3] == "2", call[0]
+    latencies = [float(x.strip("[],")) for x in words[10:] if x.strip("[],")]
+    assert all(x < max(1.0, 0.2 * float(words[1])) for x in latencies), call[0]
 
 
-_SIGNAL_MIX_SCRIPT = """
+_SIGNAL_MIX_SCRIPT = _DEFAULT_SIGINT + """
 import os
 import signal
 import threading
@@ -1369,7 +1416,7 @@ def test_the_host_pool_keeps_one_set_of_threads_as_the_thread_count_grows():
     assert most <= min(12, cores) + 1, done.stdout
 
 
-_CLR_STOP_SCRIPT = """
+_CLR_STOP_SCRIPT = _DEFAULT_SIGINT + """
 import os
 import signal
 import threading

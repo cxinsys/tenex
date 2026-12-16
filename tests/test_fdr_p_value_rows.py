@@ -145,9 +145,7 @@ def _bh_reference(p_rows, te_rows, src_idx, alpha, top_k):
 
 
 @pytest.mark.parametrize("top_k", [0, 7, 40])
-def test_blocked_selection_matches_the_flat_reference(monkeypatch, top_k):
-    import tenex.inference.surrogate_testing as surrogate_testing
-
+def test_blocked_selection_matches_the_flat_reference(top_k):
     rng = np.random.default_rng(4)
     n = 30
     names = np.array([f"v{i}" for i in range(n)])
@@ -159,6 +157,44 @@ def test_blocked_selection_matches_the_flat_reference(monkeypatch, top_k):
     expected = _bh_reference(p, te, np.arange(n), 0.05, top_k)
     assert expected
     whole = _edges(FDR(alpha=0.05, top_k=top_k, use_p_values=True, dpi_trim=False)(scores, device="cpu"))
-    monkeypatch.setattr(surrogate_testing, "_available_host_bytes", lambda: 0)
-    blocked = _edges(FDR(alpha=0.05, top_k=top_k, use_p_values=True, dpi_trim=False)(scores, device="cpu"))
-    assert whole == expected and blocked == expected
+    assert whole == expected
+    # the host plan: the rows of the p-values (float64) and the TE (float32), the tested pairs (float64), and 32 bytes
+    # for each pair of a block of rows; the hook fdr_host_bytes emulates a host with less memory
+    from tenex import _hooks
+    held = 8 * n * n + 4 * n * n + 8 * n * (n - 1)
+    for rows in (1, 2, 7):
+        with _hooks.override(fdr_host_bytes=held + 32 * n * rows):
+            blocked = _edges(FDR(alpha=0.05, top_k=top_k, use_p_values=True, dpi_trim=False)(scores, device="cpu"))
+        assert blocked == expected, rows
+    with _hooks.override(fdr_host_bytes=held + 32 * n - 1):
+        with pytest.raises(ValueError, match="FDR\\(use_p_values=True\\): the rows of the p-values"):
+            FDR(alpha=0.05, top_k=top_k, use_p_values=True, dpi_trim=False)(scores, device="cpu")
+
+
+def test_selection_reads_the_source_rows_of_a_pair_block():
+    """A run with sources keeps the TE of its computed pairs (PairBlock): the selection from p-values reads the rows of
+    the requested sources from it and selects the same edges as from the dense matrix."""
+    from tenex.result import PairBlock
+
+    rng = np.random.default_rng(8)
+    n = 12
+    names = np.array([f"v{i}" for i in range(n)])
+    src = np.array([5, 0, 9, 3])
+    te = rng.choice([0.1, 0.2, 0.3], size=(n, n)).astype(np.float32)
+    p = rng.choice([1e-6, 1e-4, 0.02, 0.5], size=(n, n))
+    np.fill_diagonal(te, 0.0)
+    np.fill_diagonal(p, 1.0)
+    dense_te = np.zeros_like(te)
+    dense_te[src] = te[src]
+    keep = np.ones((len(src), n), dtype=bool)
+    keep[np.arange(len(src)), src] = False
+    block = PairBlock(torch.from_numpy(te[src][keep]), src, n)
+    options = dict(alpha=0.05, use_p_values=True, dpi_trim=False)
+    from_block = ScoreMatrix(block, names, sources=names[src], estimator="gaussian", p_values=torch.from_numpy(p))
+    from_dense = ScoreMatrix(torch.from_numpy(dense_te), names, sources=names[src], estimator="gaussian",
+                             p_values=torch.from_numpy(p))
+    from_dense64 = ScoreMatrix(torch.from_numpy(dense_te.astype(np.float64)), names, sources=names[src],
+                               estimator="gaussian", p_values=torch.from_numpy(p))
+    edges = _edges(FDR(**options)(from_block, device="cpu"))
+    assert edges and edges == _edges(FDR(**options)(from_dense, device="cpu"))
+    assert edges == _edges(FDR(**options)(from_dense64, device="cpu"))
