@@ -1051,8 +1051,9 @@ struct Launch {
 };
 
 // Backend: device (at::Device), foreach(n, op), zero(data, bytes), copy(target, source, bytes) (within the memory of
-// the backend), eigen(a, n, count, values, vectors), checkpoint(), release() (the unused cached memory back to the
-// device between the parts of the call; nothing on the host). The driver allocates through PyTorch and copies between
+// the backend), pca_scatter(op) (PcaScatterOp over the lower triangle: each element in the order of the op), eigen(a,
+// n, count, values, vectors), checkpoint(), release() (the unused cached memory back to the device between the parts
+// of the call; nothing on the host). The driver allocates through PyTorch and copies between
 // the host and the device, but runs no kernel of PyTorch: every value comes from the element functions above.
 template <class Backend>
 std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& counts_in,
@@ -1064,7 +1065,39 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
     const auto f64 = at::TensorOptions().dtype(at::kDouble).device(be.device);
     const auto i32 = at::TensorOptions().dtype(at::kInt).device(be.device);
     const auto u8 = at::TensorOptions().dtype(at::kByte).device(be.device);
+    // the inputs, checked before any work (the public entry checks them too; these entries are reachable directly)
+    TORCH_CHECK_VALUE(counts_in.dim() == 3 && counts_in.is_contiguous() && counts_in.numel() > 0,
+                      "counts must be a non-empty contiguous (cells, time, genes) tensor");
+    {
+        const at::ScalarType type = counts_in.scalar_type();
+        const bool floating = type == at::kFloat || type == at::kDouble;
+        const bool integral = !counts_in.is_floating_point() && !c10::isComplexType(type) && type != at::kBool &&
+                              !c10::isQIntType(type) && (c10::isSignedType(type) || counts_in.element_size() < 8);
+        TORCH_CHECK_VALUE(floating || integral, "counts must have an integer, float32 or float64 dtype; got ", type);
+    }
     const int64_t C = counts_in.size(0), S = counts_in.size(1), G = counts_in.size(2), k = int64_t(source_list.size());
+    TORCH_CHECK_VALUE(k >= 1, "sources must not be empty");
+    {
+        std::vector<char> seen(size_t(G), 0);
+        for (int64_t j : source_list) {
+            TORCH_CHECK_VALUE(j >= 0 && j < G, "source index ", j, " outside the ", G, " genes");
+            TORCH_CHECK_VALUE(!seen[size_t(j)], "source index ", j, " given twice");
+            seen[size_t(j)] = 1;
+        }
+    }
+    TORCH_CHECK_VALUE(tau >= 1 && burn_in >= 0 && tau + burn_in < S,
+                      "tau and burn_in must leave at least one lagged row in each cell");
+    TORCH_CHECK_VALUE(pcs >= 0 && pcs <= G, "n_components must be between 0 and the number of genes");
+    TORCH_CHECK_VALUE(decay >= 0.0 && decay < 1.0 && (decay > 0.0) == filtered, "the decay of the half-life is invalid");
+    for (size_t r = 0; r < pca_rows.size(); ++r) {
+        TORCH_CHECK_VALUE(pca_rows[r] >= 0 && pca_rows[r] < C * S, "a PCA row lies outside the ", C * S, " rows");
+        TORCH_CHECK_VALUE(r == 0 || pca_rows[r - 1] <= pca_rows[r], "the PCA rows must be sorted");
+    }
+    TORCH_CHECK_VALUE(correlation_in.is_contiguous() && correlation_in.dim() == 2 && correlation_in.size(0) == k &&
+                          correlation_in.size(1) == G &&
+                          (correlation_in.scalar_type() == at::kDouble || correlation_in.scalar_type() == at::kFloat),
+                      "the correlation must be a contiguous float32 or float64 matrix of ", k, " sources x ", G,
+                      " genes");
     const int64_t m = k + pcs, p = m + 1, T = S - tau - burn_in, f0 = burn_in, f1 = burn_in + tau;
     const double n_obs = double(C * T);
     const int64_t launch = std::max<int64_t>(1, std::min<int64_t>(plan.launch_cells, C));
@@ -1133,7 +1166,11 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
             TORCH_CHECK(is_signed, "counts of an unsigned 64-bit type are not supported");
             standardize_as(static_cast<const int64_t*>(nullptr));
         }
+        // the device copy of host counts goes back to the device as a whole before the design and the buffers of the
+        // launch take segments of their own (no small buffer splits its segment and keeps it for the launch)
+        const bool copied = block.data_ptr() != counts_in.data_ptr() && block.device() != counts_in.device();
         block = at::Tensor();
+        if (copied) be.release();
         if (design) {
             out.z = at::empty({n * T, m}, f64);
             be.foreach(n * T * m, DesignOp{out.u.data_ptr<double>(), out.s.data_ptr<double>(),
@@ -1176,9 +1213,9 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
                     be.foreach(G, PcaSumOp{l.u.data_ptr<double>(), start_d.data_ptr<int64_t>(),
                                            step_d.data_ptr<int64_t>(), sums.data_ptr<double>(), c1 - c0, S, G});
                 else
-                    be.foreach(G * (G + 1) / 2, PcaScatterOp{l.u.data_ptr<double>(), start_d.data_ptr<int64_t>(),
-                                                            step_d.data_ptr<int64_t>(), mean.data_ptr<double>(),
-                                                            scatter.data_ptr<double>(), c1 - c0, S, G});
+                    be.pca_scatter(PcaScatterOp{l.u.data_ptr<double>(), start_d.data_ptr<int64_t>(),
+                                                step_d.data_ptr<int64_t>(), mean.data_ptr<double>(),
+                                                scatter.data_ptr<double>(), c1 - c0, S, G});
                 be.checkpoint();
                 l = Launch();
                 be.release();
@@ -1373,11 +1410,15 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
             bartlett::twiddle(j, bits, host.data_ptr<double>()[2 * j], host.data_ptr<double>()[2 * j + 1]);
         twiddle = host.to(be.device);
     }
-    std::vector<at::Tensor> cluster_d, bartlett_d;
-    for (int64_t d = 0; d <= groups; ++d) {
-        cluster_d.push_back(upload(cluster_of[size_t(d)]));
-        bartlett_d.push_back(upload(bartlett_of[size_t(d)]));
-    }
+    // the target lists of every design and test in one upload: list 2 d (cell-cluster) and 2 d + 1 (Bartlett) of
+    // design d start at list_start
+    std::vector<int64_t> all_lists, list_start;
+    for (int64_t d = 0; d <= groups; ++d)
+        for (const auto* list : {&cluster_of[size_t(d)], &bartlett_of[size_t(d)]}) {
+            list_start.push_back(int64_t(all_lists.size()));
+            all_lists.insert(all_lists.end(), list->begin(), list->end());
+        }
+    const at::Tensor lists_d = upload(all_lists);
     // the targets of a list within the genes [g0, g1): a contiguous part of the list (it is in the order of the genes)
     auto within = [](const std::vector<int64_t>& list, int64_t g0, int64_t g1) {
         const auto lo = std::lower_bound(list.begin(), list.end(), g0);
@@ -1429,14 +1470,14 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
                 if (cl.second + ba.second == 0) continue;
                 at::Tensor q = q0, q_re = q0_re, q_im = q0_im;
                 if (d > 0) influence(group_inverse(d - 1), q, q_re, q_im, ba.second > 0);
-                auto pairs_of = [&](const at::Tensor& targets, int64_t offset) {
-                    return PairSet{targets.data_ptr<int64_t>() + offset, mode.data_ptr<int>(),
+                auto pairs_of = [&](int64_t list, int64_t offset) {
+                    return PairSet{lists_d.data_ptr<int64_t>() + list_start[size_t(list)] + offset, mode.data_ptr<int>(),
                                    source_of_gene.data_ptr<int64_t>(), ai.data_ptr<double>(),
                                    coef.data_ptr<double>(), k, m, G, g0, gb};
                 };
                 if (cl.second > 0) {
                     const int64_t n_pairs = cl.second * k, chunk = part_cells(n, 2 * n_pairs);
-                    const PairSet pairs = pairs_of(cluster_d[size_t(d)], cl.first);
+                    const PairSet pairs = pairs_of(2 * d, cl.first);
                     at::Tensor part = at::empty({chunk * 2 * n_pairs}, f64);
                     for (int64_t c = 0; c < n; c += chunk) {
                         const int64_t cn = std::min(chunk, n - c);
@@ -1450,7 +1491,7 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
                 }
                 if (ba.second > 0) {
                     const int64_t n_pairs = ba.second * k, chunk = part_cells(n, 3 * n_pairs);
-                    const PairSet pairs = pairs_of(bartlett_d[size_t(d)], ba.first);
+                    const PairSet pairs = pairs_of(2 * d + 1, ba.first);
                     at::Tensor part = at::empty({chunk * 3 * n_pairs}, f64);
                     for (int64_t c = 0; c < n; c += chunk) {
                         const int64_t cn = std::min(chunk, n - c);
@@ -1479,9 +1520,6 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
     cache = Launch();
 
     // ---- the p-values
-    TORCH_CHECK_VALUE(correlation_in.is_contiguous() && correlation_in.numel() == k * G &&
-                          (correlation_in.scalar_type() == at::kDouble || correlation_in.scalar_type() == at::kFloat),
-                      "the correlation must be a contiguous float32 or float64 matrix of sources x genes");
     at::Tensor correlation = correlation_in.device() == be.device ? correlation_in : correlation_in.to(be.device);
     at::Tensor out = at::empty({k, G}, f64);
     if (k * G > 0) {

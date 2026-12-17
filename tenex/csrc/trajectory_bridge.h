@@ -6,6 +6,7 @@
 #pragma once
 
 #include <torch/extension.h>
+#include <c10/core/DeviceGuard.h>
 
 #include <optional>
 #include <string>
@@ -236,6 +237,19 @@ auto host_fpu_guarded(Result (*function)(Arguments...)) {
 // default state of HostArithmeticScope (pseudotime_trajectory.cpp).
 bool worker_threads_in_default_arithmetic();
 
+// The device of the first argument of an entry point that is a CUDA tensor (none for a call on the host).
+inline void first_cuda_device(std::optional<c10::Device>& device, const torch::Tensor& value) {
+    if (!device && value.defined() && value.is_cuda()) device = value.device();
+}
+template <typename Value>
+void first_cuda_device(std::optional<c10::Device>&, const Value&) {}
+template <typename... Arguments>
+std::optional<c10::Device> argument_device(const Arguments&... arguments) {
+    std::optional<c10::Device> device;
+    (first_cuda_device(device, arguments), ...);
+    return device;
+}
+
 // True when an argument of an entry point is a CUDA tensor: the call computes on the device.
 inline bool computes_on_device(const torch::Tensor& value) { return value.defined() && value.is_cuda(); }
 template <typename Value>
@@ -281,12 +295,15 @@ class HostCallArithmetic {
 public:
     template <typename... Arguments>
     explicit HostCallArithmetic(const Arguments&... arguments)
-        : loops_(!any_argument_on_device(arguments...)),
+        : device_(argument_device(arguments...)), loops_(!any_argument_on_device(arguments...)),
           workers_(!any_argument_on_device(arguments...) && !tnx_traj::forked_child()) {}
     HostCallArithmetic(const HostCallArithmetic&) = delete;
     HostCallArithmetic& operator=(const HostCallArithmetic&) = delete;
 
 private:
+    // The device of the call for all of it (the device of its first CUDA tensor; none on the host), first of all, so
+    // that no step between the guards of its stages works on the current device of the caller.
+    c10::OptionalDeviceGuard device_;
     // (the stage of the entry point, kernel_stack_stage.h)
     tenex_stack::StageEntry stage_;
     // Declared before caller_: the thread count is read before a child sets one ATen thread.
@@ -338,7 +355,8 @@ int64_t total_argument_values(const Arguments&... arguments) {
 class SlingshotArithmetic {
 public:
     template <typename... Arguments>
-    explicit SlingshotArithmetic(const Arguments&... arguments) : loops_(!any_argument_on_device(arguments...)) {
+    explicit SlingshotArithmetic(const Arguments&... arguments)
+        : device_(argument_device(arguments...)), loops_(!any_argument_on_device(arguments...)) {
         if (any_argument_on_device(arguments...) || tnx_traj::forked_child()) return;
 #if AT_PARALLEL_OPENMP
         // (A build of the tensor library with another thread pool cannot change its thread
@@ -359,6 +377,10 @@ public:
     SlingshotArithmetic& operator=(const SlingshotArithmetic&) = delete;
 
 private:
+    // The device of the call for all of it (the device of its first CUDA tensor; none on the host), first of all: its
+    // plans query the workspaces of their device kernels and its streams before the steps set their own guards, and
+    // they must not create a context on the current device of the caller or plan for its architecture.
+    c10::OptionalDeviceGuard device_;
     // (the stage of an entry, kernel_stack_stage.h: the Slingshot call declares the kernels that it launches, the
     // cluster pair distances with more than one cluster and the curve projection on a device, and a diagnostic
     // entry those of the function that it runs)
@@ -411,20 +433,18 @@ inline void emit_warnings(const tnx_traj::Diagnostics& diagnostics) {
 // message of the native module is raised as it is; other statuses name the step and the
 // status.
 inline void check(tnx_traj::Status status, const tnx_traj::Diagnostics& diagnostics,
-                  const char* step) {
+                  const char* step, int device = -1) {
     if (status == tnx_traj::Status::ok) return;
     if (status == tnx_traj::Status::reference_error && !diagnostics.message.empty())
         TORCH_CHECK(false, diagnostics.message);
     std::string text = std::string(step) + ": " + status_name(status);
 #if defined(TENEX_WITH_CUDA) && defined(TNX_TRAJ_WITH_CUDA)
-    // (the GPU of the call, which the out-of-memory retry of the Python stages lowers the plans of: tenex._memory_plan)
+    // (the GPU of the call, which the out-of-memory retry of the Python stages lowers the plans of: tenex._memory_plan;
+    // `device` when the caller names it, else the current device of PyTorch: c10::cuda::current_device, which a guard
+    // that restored a device without a context leaves as PyTorch sees it, unlike the device of the CUDA runtime)
     if (status == tnx_traj::Status::out_of_memory) {
-        int device = -1;
-        if (cudaGetDevice(&device) == cudaSuccess && device >= 0) {
-            text += " on GPU " + std::to_string(device);
-        } else {
-            (void)cudaGetLastError();
-        }
+        if (device < 0) device = int(c10::cuda::current_device());
+        if (device >= 0) text += " on GPU " + std::to_string(device);
     }
 #endif
     if (!diagnostics.message.empty()) text += " (" + diagnostics.message + ")";

@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "gaussian_te_fixed_math.h"
+
 #if defined(__CUDACC__)
 #define GTE_HOST_DEVICE __host__ __device__ __forceinline__
 #else
@@ -117,8 +119,9 @@ struct PairValue {
     double p_value;
 };
 
-// The function of the pair values (log1p of the TE): the C library on the host and the CUDA math library on the
-// device. The CPU path takes FixedMath (gaussian_te_fixed_math.h) instead, whose bits do not depend on the host.
+// The function of the pair values (log1p of the TE) of the C library on the host and of the CUDA math library on the
+// device, whose last bits can differ between hosts and CUDA versions: only under the private test hook cpu_math="libm"
+// of the CPU path. Every path takes FixedMath (gaussian_te_fixed_math.h) by default, on the host and on the device.
 struct LibraryMath {
     GTE_HOST_DEVICE static double log1p(double x) { return ::log1p(x); }
 };
@@ -127,7 +130,7 @@ struct LibraryMath {
 // variances are those of residual_or_zero: 0 marks a variable that holds nothing
 // beyond the conditioning set, and the pair then gets TE 0 and the code 1 (p-value 1);
 // otherwise the code -1 (one degree of freedom). n_samples is not read.
-template <class Math = LibraryMath>
+template <class Math = FixedMath>
 GTE_HOST_DEVICE PairValue pair_value(double residual_covariance, double residual_variance_target,
                                      double residual_variance_source, double n_samples) {
     PairValue out{0.0, 0.0, 1.0};
@@ -151,7 +154,7 @@ GTE_HOST_DEVICE PairValue pair_value(double residual_covariance, double residual
 // the p-value is minus the number of lags that are not degenerate (1 when there is none or the target has no
 // variation). lag_variance holds the variance of each lag (before the conditioning set is removed): the scale of the
 // floor of its pivot.
-template <class Math = LibraryMath>
+template <class Math = FixedMath>
 GTE_HOST_DEVICE PairValue block_value(double* m, const double* v, int l, double residual_variance_target,
                                       double n_samples, const double* lag_variance) {
     PairValue out{0.0, 0.0, 1.0};

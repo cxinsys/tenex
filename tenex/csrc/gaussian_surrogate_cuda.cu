@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "gaussian_te_common.h"
+#include "gaussian_te_bartlett.h"
 // (the stage state of the launch reserve of this extension: kernel_stack_stage.h)
 #define TENEX_KERNEL_STACK_STAGE_DEFINE
 #include "kernel_stack.h"
@@ -1000,48 +1001,9 @@ __global__ void sparse_condition_products_kernel(const int64_t* __restrict__ opt
 }
 
 // ---------------------------------------------------------------- per-pair statistics
-// The continued fraction 1 / (1 + t_1 / (1 + t_2 / (1 + ...))) of the regularized incomplete beta function I_x(a, b),
-// with t_(2m) = m (b - m) x / ((a + 2m - 1)(a + 2m)) and t_(2m+1) = -(a + m)(a + b + m) x / ((a + 2m)(a + 2m + 1)),
-// by the modified Lentz method. It ends when two terms in a row change the value by less than 1e-15 of it (an exact
-// zero term ends the fraction itself). Used for x < (a + 1) / (a + b + 2), where it needs O(sqrt(max(a, b))) terms.
-__device__ double beta_fraction(double a, double b, double x) {
-    constexpr double tiny = 1e-300;
-    double ratio = 1.0, inverse = 0.0, value = 1.0;
-    int settled = 0;
-    for (int n = 1; n < 4000 && settled < 2; ++n) {
-        const double m = double(n / 2);
-        const double term = (n & 1) ? -(a + m) * (a + b + m) * x / ((a + 2.0 * m) * (a + 2.0 * m + 1.0))
-                                    : m * (b - m) * x / ((a + 2.0 * m - 1.0) * (a + 2.0 * m));
-        inverse = 1.0 + term * inverse;
-        if (fabs(inverse) < tiny) inverse = tiny;
-        inverse = 1.0 / inverse;
-        ratio = 1.0 + term / ratio;
-        if (fabs(ratio) < tiny) ratio = tiny;
-        const double step = ratio * inverse;
-        value *= step;
-        settled = fabs(step - 1.0) < 1e-15 ? settled + 1 : 0;
-    }
-    return 1.0 / value;
-}
-
-// Upper tail of the F distribution with (d, d S) degrees of freedom at f: the regularized incomplete beta function
-// I_x(d S / 2, d / 2) at x = S / (S + f). This is the reference of a variable with a scaled chi-square distribution of
-// d degrees of freedom divided by the mean of S independent draws of the same distribution, whatever the scale. The
-// front factor x^a (1 - x)^b / B(a, b) is formed in log space, with 1 - x = f / (S + f) taken directly, and the
-// fraction runs on the side where it converges (I_x(a, b) = 1 - I_(1 - x)(b, a)), all in double precision.
-__device__ double f_upper(double f, double d, double S) {
-    if (!(f > 0.0)) return 1.0;
-    const double a = 0.5 * d * S, b = 0.5 * d;
-    const double x = S / (S + f), y = f / (S + f);
-    if (!(x > 0.0)) return 0.0;
-    const double log_front = -a * log1p(f / S) + b * log(y) + lgamma(a + b) - lgamma(a) - lgamma(b);
-    if (x < (a + 1.0) / (a + b + 2.0)) {
-        const double p = exp(log_front) * beta_fraction(a, b, x) / a;
-        return p > 1.0 ? 1.0 : p;
-    }
-    const double q = exp(log_front) * beta_fraction(b, a, y) / b;
-    return q > 1.0 ? 0.0 : 1.0 - q;
-}
+// The F tail of the pairs is gaussian_te::bartlett::f_ratio_tail (gaussian_te_bartlett.h: the incomplete beta fraction
+// of the analytic p-values with the fixed log1p and exp of gaussian_te_fixed_math.h), and R^2 = -expm1(-2 ln(2) TE) takes
+// the fixed expm1, so the p-values do not depend on the math library of the CUDA version.
 
 // The moments of the S surrogate values of pair p in surrogate order (sum, sum of R^2, the count >= the observed
 // value), then the squared deviations about the mean (a second pass), and every output of the pair.
@@ -1055,28 +1017,28 @@ __device__ __forceinline__ void pair_moments(const float* values, float obs, int
     for (int s = 0; s < S; ++s) {
         const double v = double(values[s]);
         sum += v;
-        r2 += -expm1(-2.0 * kLn2 * v);
+        r2 += -gaussian_te::fixed_math::expm1(-2.0 * kLn2 * v);
         ge += values[s] >= obs ? 1 : 0;
     }
     const double r2_mean = r2 / double(S);
-    const double r2_obs = -expm1(-2.0 * kLn2 * double(obs));
+    const double r2_obs = -gaussian_te::fixed_math::expm1(-2.0 * kLn2 * double(obs));
     // R^2 of a pair without coupling is taken as a scaled chi-square variable with d degrees of freedom, for the
     // observed value and for each surrogate alike, so the ratio of the observed R^2 to the mean of the S surrogate
     // values is referred to F(d, d S): the scale is an estimate from S values, which the F tail accounts for.
     if (dof == 1) {
-        scaled_out[p] = r2_mean > 0.0 ? f_upper(r2_obs / r2_mean, 1.0, double(S)) : 1.0;
+        scaled_out[p] = r2_mean > 0.0 ? gaussian_te::bartlett::f_ratio_tail(r2_obs / r2_mean, 1.0, double(S)) : 1.0;
     } else {
         // several source lags: the degrees of freedom of the scaled chi-square from the mean and the variance of
         // the surrogate R^2 (Satterthwaite: 2 mean^2 / variance), at least 1 and at most the number of lags
         double r2_ss = 0.0;
         for (int s = 0; s < S; ++s) {
-            const double d = -expm1(-2.0 * kLn2 * double(values[s])) - r2_mean;
+            const double d = -gaussian_te::fixed_math::expm1(-2.0 * kLn2 * double(values[s])) - r2_mean;
             r2_ss += d * d;
         }
         const double r2_var = r2_ss / double(S - 1);
         double d_eff = r2_var > 0.0 ? 2.0 * r2_mean * r2_mean / r2_var : double(dof);
         d_eff = d_eff < 1.0 ? 1.0 : (d_eff > double(dof) ? double(dof) : d_eff);
-        scaled_out[p] = r2_mean > 0.0 ? f_upper(r2_obs / r2_mean, d_eff, double(S)) : 1.0;
+        scaled_out[p] = r2_mean > 0.0 ? gaussian_te::bartlett::f_ratio_tail(r2_obs / r2_mean, d_eff, double(S)) : 1.0;
     }
     const double mean = sum / double(S);
     const double pooled_mean = sum * (1.0 / double(S));

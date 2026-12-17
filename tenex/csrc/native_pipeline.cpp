@@ -1276,6 +1276,13 @@ tenex_native::DeviceCalls::DeviceCalls(std::vector<int> devices) : token_(tenex_
 
 tenex_native::DeviceCalls::~DeviceCalls() { tenex_device_calls::give_back(token_); }
 
+// The CUDA device of a helper binding: `device`, or for -1 the current device of PyTorch (c10::cuda::current_device).
+// The device of the CUDA runtime (cudaGetDevice) can differ from it after a guard restored a device without a context,
+// as PyTorch then skips cudaSetDevice; the binding then guards the device it resolved.
+static c10::DeviceIndex helper_device(int64_t device) {
+    return device >= 0 ? static_cast<c10::DeviceIndex>(device) : c10::cuda::current_device();
+}
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     // (the developer and test switches of this module: _set_hook, fail_thread_start_at, thread_start_count;
     // test_hooks.h)
@@ -1283,10 +1290,11 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     // (the preload of the code of the kernels of this extension, kernel_code_bindings.h)
     tenex_code::define_code_bindings(module, true, true);
     tenex_device_calls::attach();         // the lease table of the process (DeviceCalls)
-    // (the cache of PyTorch of the current device, only when that device holds segments without a tensor: the plans
-    // call it when the free memory does not hold the allocations of a stage; tnx_pt::memory::release_cache_for)
-    tenex_native::release_cached_device_memory = [] {
-        tnx_pt::memory::release_cache_for(c10::cuda::current_device(), 1);
+    // (the cache of PyTorch of the device that a plan or a retry names, only when that device holds segments without a
+    // tensor: the plans call it when the free memory does not hold the allocations of a stage, the retry after a device
+    // ran out of memory; tnx_pt::memory::release_cache_for)
+    tenex_native::release_cached_device_memory = [](int device) {
+        if (device >= 0) tnx_pt::memory::release_cache_for(static_cast<c10::DeviceIndex>(device), 1);
     };
     py::register_exception<tenex_native::BinsDoNotFit>(module, "BinsDoNotFitError", PyExc_MemoryError);
     // The refusals of the plans (a least unit that does not fit the memory that the plans may take): typed, so that the
@@ -1307,7 +1315,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def(
         "binning_bytes",
         [](int64_t genes, int64_t n_time, int64_t row_length, size_t input_bytes, bool dense, int binning_mode,
-           int binarization_mode, int num_bins, float kp, py::object sources) {
+           int binarization_mode, int num_bins, float kp, py::object sources, int64_t device) {
+            // (on `device`, or the current device of PyTorch for -1)
+            const c10::cuda::CUDAGuard guard{helper_device(device)};
             tenex_native::Options options;
             options.binning_mode = binning_mode;
             options.binarization_mode = binarization_mode;
@@ -1318,8 +1328,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
         },
         py::arg("genes"), py::arg("n_time"), py::arg("row_length"), py::arg("input_bytes") = 0, py::arg("dense") = true,
         py::arg("binning_mode") = 0, py::arg("binarization_mode") = -1, py::arg("num_bins") = 0, py::arg("kp") = 0.5f,
-        py::arg("sources") = py::none(),
-        "The device bytes that the binning of `genes` genes needs at least (for the tests and the routes).");
+        py::arg("sources") = py::none(), py::arg("device") = -1,
+        "The device bytes that the binning of `genes` genes needs at least on CUDA device `device` (-1: the current "
+        "device; for the tests and the routes).");
     module.def("bin_only", &bin_only, py::arg("data"), py::arg("binning_mode") = 0, py::arg("binarization_mode") = -1,
                py::arg("num_bins") = 0, py::arg("quantile") = 0.5, py::arg("kp") = 0.5f, py::arg("tau") = 1,
                py::arg("coarsening") = true, py::arg("bin_max_fix") = 0, py::arg("device") = 0,
@@ -1423,10 +1434,24 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
             return py::make_tuple(attempts, outcome);
         },
         py::arg("devices"));
-    module.def("_call_held_probe_begin", [](size_t own_bytes) { tenex_native::call_held_probe_begin(own_bytes); },
-               "(tests) Begins a call memory on the current device and holds a device buffer of own_bytes.");
-    module.def("_call_held_probe_read", [] { return tenex_native::call_held_probe_read(); },
-               "(tests) The memory that the call of _call_held_probe_begin holds now (call_held_bytes); frees it.");
+    module.def(
+        "_call_held_probe_begin",
+        [](size_t own_bytes, int64_t device) {
+            const c10::cuda::CUDAGuard guard{helper_device(device)};
+            tenex_native::call_held_probe_begin(own_bytes);
+        },
+        py::arg("own_bytes"), py::arg("device") = -1,
+        "(tests) Begins a call memory on CUDA device `device` (-1: the current device) and holds a device buffer of "
+        "own_bytes there.");
+    module.def(
+        "_call_held_probe_read",
+        [](int64_t device) {
+            const c10::cuda::CUDAGuard guard{helper_device(device)};
+            return tenex_native::call_held_probe_read();
+        },
+        py::arg("device") = -1,
+        "(tests) The memory that the call of _call_held_probe_begin holds now on CUDA device `device` (-1: the current "
+        "device; call_held_bytes); frees it.");
     module.def(
         "held_free_blocks",
         [](int64_t device) {
@@ -1471,14 +1496,16 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "cusolverDn<S|D>getrf_bufferSize on the cuSOLVER handle of PyTorch.");
     module.def(
         "plannable_bytes",
-        [](int binning_mode) {
+        [](int binning_mode, int64_t device) {
             // (binning_mode >= 0: inside the stage of the binning of that mode, whose launch reserve counts only the
-            // kernels it launches; kernel_stack_stage.h. Else outside any stage: every kernel of the extension.)
+            // kernels it launches; kernel_stack_stage.h. Else outside any stage: every kernel of the extension. On
+            // `device`, or the current device of PyTorch for -1.)
+            const c10::cuda::CUDAGuard guard{helper_device(device)};
             std::optional<tenex_stack::StageKernels> stage;
             if (binning_mode >= 0) stage.emplace(tenex_native::binning_stack_groups(binning_mode));
             return tenex_native::plannable_bytes();
         },
-        py::arg("binning_mode") = -1,
+        py::arg("binning_mode") = -1, py::arg("device") = -1,
         "The device memory that the binning of all genes may count on now (for the tests): with binning_mode, in the "
         "stage of the binning of that mode (its launch reserve), else with the launch reserve of every kernel of the "
         "extension.");

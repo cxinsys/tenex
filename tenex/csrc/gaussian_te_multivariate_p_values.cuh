@@ -18,6 +18,63 @@ __global__ void __launch_bounds__(kForeachThreads) foreach_kernel(int64_t n, Op 
         op(i);
 }
 
+// The scatter of the PCA (PcaScatterOp) in tiles: a block takes a 64 x 64 tile of the lower triangle of the
+// genes x genes matrix, stages the centered values of 16 sampled rows of its two sets of genes in shared memory, and
+// each thread accumulates 4 x 4 elements. Each element takes the operations of PcaScatterOp in the same order: the
+// centered values (row - mean), their product added to the part of the cell row by row, the part of each cell added
+// to the total in the order of the cells; a tile on the diagonal writes each element once.
+constexpr int kScatterTile = 64;
+constexpr int kScatterRows = 16;
+__global__ void __launch_bounds__(256) pca_scatter_tiles(mp::PcaScatterOp op) {
+    __shared__ double xi[kScatterRows][kScatterTile];
+    __shared__ double xj[kScatterRows][kScatterTile];
+    int64_t ti, tj;
+    mp::lower_pair(int64_t(blockIdx.x), ti, tj);
+    const int64_t i0 = ti * kScatterTile, j0 = tj * kScatterTile, genes = op.genes;
+    const int tx = threadIdx.x % 16, ty = threadIdx.x / 16;
+    double total[4][4], part[4][4];
+    for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+            const int64_t i = i0 + ty * 4 + a, j = j0 + tx * 4 + b;
+            total[a][b] = i < genes && j < genes ? op.scatter[i * genes + j] : 0.0;
+        }
+    for (int64_t c = 0; c < op.cells; ++c) {
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b) part[a][b] = 0.0;
+        for (int64_t r0 = op.row_start[c]; r0 < op.row_start[c + 1]; r0 += kScatterRows) {
+            const int64_t left = op.row_start[c + 1] - r0;
+            const int rows = left < kScatterRows ? int(left) : kScatterRows;
+            for (int e = threadIdx.x; e < kScatterRows * kScatterTile; e += blockDim.x) {
+                const int rr = e / kScatterTile, k = e % kScatterTile;
+                double vi = 0.0, vj = 0.0;
+                if (rr < rows) {
+                    const double* row = op.u + (c * op.steps + op.step_of[r0 + rr]) * genes;
+                    if (i0 + k < genes) vi = row[i0 + k] - op.mean[i0 + k];
+                    if (j0 + k < genes) vj = row[j0 + k] - op.mean[j0 + k];
+                }
+                xi[rr][k] = vi;
+                xj[rr][k] = vj;
+            }
+            __syncthreads();
+            for (int rr = 0; rr < rows; ++rr)
+                for (int a = 0; a < 4; ++a) {
+                    const double di = xi[rr][ty * 4 + a];
+                    for (int b = 0; b < 4; ++b) part[a][b] = part[a][b] + di * xj[rr][tx * 4 + b];
+                }
+            __syncthreads();
+        }
+        for (int a = 0; a < 4; ++a)
+            for (int b = 0; b < 4; ++b) total[a][b] = total[a][b] + part[a][b];
+    }
+    for (int a = 0; a < 4; ++a)
+        for (int b = 0; b < 4; ++b) {
+            const int64_t i = i0 + ty * 4 + a, j = j0 + tx * 4 + b;
+            if (i >= genes || j >= genes || (ti == tj && j > i)) continue;
+            op.scatter[i * genes + j] = total[a][b];
+            op.scatter[j * genes + i] = total[a][b];
+        }
+}
+
 struct CudaBackend {
     at::Device device;
     cudaStream_t stream;
@@ -33,6 +90,13 @@ struct CudaBackend {
     }
     void copy(void* target, const void* source, size_t bytes) {
         if (bytes > 0) GTE_CUDA_CHECK(cudaMemcpyAsync(target, source, bytes, cudaMemcpyDeviceToDevice, stream));
+    }
+    void pca_scatter(const mp::PcaScatterOp& op) {
+        const int64_t tiles = (op.genes + kScatterTile - 1) / kScatterTile;
+        const int64_t blocks = tiles * (tiles + 1) / 2;
+        if (blocks == 0) return;
+        pca_scatter_tiles<<<unsigned(blocks), 256, 0, stream>>>(op);
+        GTE_CUDA_CHECK(cudaGetLastError());
     }
     void eigen(double* a, int n, int count, double* values, double* vectors) {
         multivariate_symmetric_eigen(a, n, count, values, vectors, stream);
@@ -77,7 +141,8 @@ std::vector<int64_t> multivariate_p_values_load(int64_t device_index) {
                          load_op<mp::ClusterPartOp>(),
                          load_op<mp::ClusterAddOp>(), load_op<mp::SpectrumOp>(), load_op<mp::BartlettPartOp>(),
                          load_op<mp::BartlettAddOp>(), load_op<mp::PValueOp>(),
-                         multivariate_load(eigen_reflect), multivariate_load(eigen_symv),
+                         multivariate_load(mgte_p_cuda::pca_scatter_tiles), multivariate_load(eigen_reflect),
+                         multivariate_load(eigen_symv),
                          multivariate_load(eigen_wvector), multivariate_load(eigen_update),
                          multivariate_load(eigen_tridiagonalize), multivariate_load(eigen_largest),
                          multivariate_load(eigen_scale_matrix), multivariate_load(eigen_unscale_values),
@@ -108,7 +173,8 @@ std::tuple<torch::Tensor, torch::Tensor, std::vector<int64_t>> multivariate_p_va
     auto rows = pca_rows.to(at::kCPU, at::kLong).contiguous();
     std::vector<int64_t> pca(rows.data_ptr<int64_t>(), rows.data_ptr<int64_t>() + rows.numel());
     const bool filtered = half_life > 0.0;
-    const double decay = filtered ? std::exp(-std::log(2.0) / half_life) : 0.0;
+    // (the exp of the package, the same bits on every host, as the scores and TNX-mHTE)
+    const double decay = filtered ? gaussian_te::fixed_math::exp(-0x1.62e42fefa39efp-1 / half_life) : 0.0;
     at::Tensor tested;
     const gaussian_te::mgte_p::Plan plan{launch_cells, target_block, own_block, resident, gene_block};
     auto result = gaussian_te::mgte_p::run(backend, counts, sources, correlation, tau, burn_in, decay, filtered, pcs,
@@ -121,9 +187,10 @@ std::tuple<torch::Tensor, torch::Tensor, std::vector<int64_t>> multivariate_p_va
 // free memory, so that the plan counts it: the kernels of the scores (for the type of the counts and of the outputs)
 // and of the p-values loaded on the device, and a cuBLAS handle for the products of the call with its first product,
 // taken from the pool of the device or made and put there (the scores then take it from the pool). Returns whether
-// a handle was made (multivariate_p_values_drop_handle destroys it when the call refuses before its scores).
-bool multivariate_p_values_setup(const torch::Tensor& counts, bool output_float64, bool gemm_float32, int64_t n_pc,
-                                 bool exact_form, int64_t device_index) {
+// a handle was made (multivariate_p_values_drop_handle destroys it when the call refuses before its scores) and the
+// local memory of a thread stack that the kernels of the scores take at their launch.
+std::vector<int64_t> multivariate_p_values_setup(const torch::Tensor& counts, bool output_float64, bool gemm_float32,
+                                                 int64_t n_pc, bool exact_form, int64_t device_index) {
     const int device = int(device_index);
     const c10::cuda::CUDAGuard guard{static_cast<c10::DeviceIndex>(device_index)};
     const cudaStream_t stream = c10::cuda::getCurrentCUDAStream(static_cast<c10::DeviceIndex>(device_index)).stream();
@@ -134,13 +201,21 @@ bool multivariate_p_values_setup(const torch::Tensor& counts, bool output_float6
                                                   multivariate_first_allocation(device),
                                                   multivariate_eager_need(device, products));
     try {
-        (void)multivariate_load_kernels(counts.scalar_type(), output_float64 ? at::kDouble : at::kFloat, gemm_float32);
+        const size_t stack = multivariate_load_kernels(counts.scalar_type(), output_float64 ? at::kDouble : at::kFloat,
+                                                       gemm_float32);
         (void)multivariate_p_values_load(device_index);
-        MultivariateBlas blas(device, stream, products);
-        const bool made = blas.made();
-        if (made) multivariate_blas_first_products(blas.handle, stream);
-        blas.keep();
-        return made;
+        const bool made = [&] {
+            MultivariateBlas blas(device, stream, products);
+            if (blas.made()) multivariate_blas_first_products(blas.handle, stream);
+            blas.keep();
+            return blas.made();
+        }();
+        // the unused cached memory back to the device, so that the outputs of the scores (their first buffers) take
+        // segments of their own sizes, as the plan of the p-values counts them
+        GTE_CUDA_CHECK(cudaStreamSynchronize(stream));
+        c10::cuda::CUDACachingAllocator::emptyCache();
+        // (whether a handle was made, and the local memory that the kernels of the scores take at their launch)
+        return {int64_t(made), int64_t(multivariate_local_bytes(device, stack))};
     } catch (const c10::Error& error) {
         const std::string text = error.what();
         if (dynamic_cast<const c10::OutOfMemoryError*>(&error) == nullptr && text.find("out of memory") ==
@@ -154,7 +229,7 @@ bool multivariate_p_values_setup(const torch::Tensor& counts, bool output_float6
                           "of the p-values, but ", free_bytes, " bytes are free on cuda:", device,
                           " (", multivariate_short_cause(error), ")");
     }
-    return false;
+    return {0, 0};
 }
 
 // Destroys one cuBLAS handle of the pool of the device (the one that multivariate_p_values_setup made for a call that

@@ -6,6 +6,7 @@
 #include "thread_group.h"
 #include "numpy_discretizer.h"
 #include "fdr_select.h"
+#include "gaussian_te_fixed_math.h"
 #include "test_hooks.h"
 
 #include <cuda_runtime.h>
@@ -54,12 +55,15 @@
 #include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sched.h>
+#endif
 #endif
 
 namespace tenex_native {
 
 // Set by the Python module: releases the unused device memory cached by PyTorch in this process.
-void (*release_cached_device_memory)() = nullptr;
+void (*release_cached_device_memory)(int device) = nullptr;
 
 // The list plan of the last class execution of this thread.
 thread_local ClassPlanStats last_class_plan;
@@ -497,7 +501,7 @@ size_t free_device_bytes_for(size_t needed) {
     if (call_memory.device < 0) call_memory = CallMemory{current_device_or_none(), free_bytes, growth};
     size_t launch = growth + tenex_stack::unusable_free_bytes(free_bytes);
     if ((needed > free_bytes || free_bytes - needed < launch) && release_cached_device_memory != nullptr) {
-        release_cached_device_memory();
+        release_cached_device_memory(current_device_or_none());
         TENEX_CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
         launch = growth + tenex_stack::unusable_free_bytes(free_bytes);
     }
@@ -1850,9 +1854,12 @@ __device__ __forceinline__ float shifted_origin(
     return minimum;
 }
 
+// (component + 1) 10^ceil(log10(raw_maximum)): the smallest power of ten at or above raw_maximum, by integer steps (0
+// for raw_maximum <= 0, the value of 10^ceil(log10(0)) = 10^-inf before the cast)
 __device__ __forceinline__ int tag_coefficient(int raw_maximum, int component) {
-    const double scale = pow(
-        10.0, ceil(log10(static_cast<double>(raw_maximum))));
+    if (raw_maximum <= 0) return 0;
+    long long scale = 1;
+    while (scale < raw_maximum) scale *= 10;
     return (component + 1) * static_cast<int>(scale);
 }
 
@@ -8342,11 +8349,113 @@ int64_t reclaimable_file(const std::string& path, bool v2) {
     return std::max<int64_t>(0, saturated_sum(values[0], values[1]) - saturated_sum(values[2], values[3]));
 }
 
+// The CPUs of a CPU list of the kernel ("0-3,8,10-11"), or -1 for a text that is not one.
+int64_t cpu_list_count(const std::string& text) {
+    int64_t count = 0;
+    size_t at = 0;
+    while (at <= text.size()) {
+        size_t end = text.find(',', at);
+        if (end == std::string::npos) end = text.size();
+        std::string part = text.substr(at, end - at);
+        while (!part.empty() && (part.back() == '\n' || part.back() == '\r' || part.back() == ' ')) part.pop_back();
+        at = end + 1;
+        if (part.empty()) continue;
+        const size_t dash = part.find('-');
+        const std::string a = part.substr(0, dash), b = dash == std::string::npos ? a : part.substr(dash + 1);
+        if (a.empty() || b.empty() || a.size() > 9 || b.size() > 9 ||
+            a.find_first_not_of("0123456789") != std::string::npos ||
+            b.find_first_not_of("0123456789") != std::string::npos)
+            return -1;
+        const int64_t first = std::stoll(a), last = std::stoll(b);
+        if (last < first) return -1;
+        count += last - first + 1;
+    }
+    return count > 0 ? count : -1;
+}
+
+// The CPUs that the cpuset of the cgroup of this process allows (cgroup v2 cpuset.cpus.effective, cgroup v1
+// cpuset.effective_cpus of the cpuset controller), or -1 where no cpuset file tells.
+int64_t cgroup_cpus() {
+    std::ifstream file("/proc/self/cgroup");
+    if (!file) return -1;
+    std::string text;
+    while (std::getline(file, text)) {
+        const size_t first = text.find(':');
+        const size_t second = first == std::string::npos ? std::string::npos : text.find(':', first + 1);
+        if (second == std::string::npos) continue;
+        const std::string controllers = text.substr(first + 1, second - first - 1);
+        const std::string path = text.substr(second + 1);
+        const std::string tail = path == "/" ? std::string() : path;
+        std::string name;
+        if (controllers.empty()) {
+            name = "/sys/fs/cgroup" + tail + "/cpuset.cpus.effective";
+        } else {
+            bool cpuset = false;
+            for (size_t at = 0; at <= controllers.size();) {
+                const size_t end = std::min(controllers.find(',', at), controllers.size());
+                if (controllers.substr(at, end - at) == "cpuset") cpuset = true;
+                at = end + 1;
+            }
+            if (!cpuset) continue;
+            name = "/sys/fs/cgroup/cpuset" + tail + "/cpuset.effective_cpus";
+        }
+        std::ifstream list(name);
+        std::string cpus;
+        if (!list || !std::getline(list, cpus)) continue;
+        const int64_t count = cpu_list_count(cpus);
+        if (count > 0) return count;
+    }
+    return -1;
+}
+
+// The CPUs on which the tasks of this process can take charges (the rule of _usable_cpus of the surrogate test): the
+// smallest of the configured CPUs, the online CPUs, the CPUs of the affinity mask of the process and those of the
+// cpuset of its cgroup (each where the platform tells it), at least 1.
+int64_t usable_cpus() {
+    int64_t cpus = -1;
+    const auto take = [&cpus](int64_t value) {
+        if (value > 0) cpus = cpus < 0 ? value : std::min(cpus, value);
+    };
+#if defined(_SC_NPROCESSORS_CONF)
+    take(sysconf(_SC_NPROCESSORS_CONF));
+#endif
+#if defined(_SC_NPROCESSORS_ONLN)
+    take(sysconf(_SC_NPROCESSORS_ONLN));
+#endif
+#if defined(__linux__) && defined(CPU_ALLOC)
+    for (int size = 1024; size <= (1 << 22); size *= 2) {
+        cpu_set_t* set = CPU_ALLOC(size);
+        if (set == nullptr) break;
+        const size_t bytes = CPU_ALLOC_SIZE(size);
+        CPU_ZERO_S(bytes, set);
+        const int status = sched_getaffinity(getpid(), bytes, set);
+        if (status == 0) take(CPU_COUNT_S(bytes, set));
+        CPU_FREE(set);
+        if (status == 0 || errno != EINVAL) break;
+    }
+#endif
+    take(cgroup_cpus());
+    return cpus > 0 ? cpus : 1;
+}
+
+// The charges that the CPUs may cache for a cgroup (the rule of _charge_batches of the surrogate test): one batch of 64
+// pages (MEMCG_CHARGE_BATCH of the kernel) for each CPU on which the process can run (usable_cpus), which
+// memory.current counts before pages hold them and which the kernel gives back only after an allocation at the limit
+// failed.
+int64_t charge_batches() {
+    int64_t page = 4096;
+#if defined(_SC_PAGESIZE)
+    const long size = sysconf(_SC_PAGESIZE);
+    if (size > 0) page = size;
+#endif
+    return usable_cpus() * 64 * page;
+}
+
 // The memory that the cgroups of this process leave (a container or a batch job): the smallest limit minus usage
 // over the cgroup of the process and its parents, or -1 without a limit (the rule of _cgroup_room_bytes of the
-// surrogate test). The usage leaves out the file cache that the kernel reclaims at the limit (reclaimable_file):
-// memory.max - (memory.current - reclaimable) for cgroup v2, memory.limit_in_bytes - (memory.usage_in_bytes -
-// reclaimable) for cgroup v1. `proc_cgroup` and `root` name the files of the process (the v1 controller lies in
+// surrogate test). The usage leaves out the file cache that the kernel reclaims at the limit (reclaimable_file) and
+// counts the charge batches of the CPUs (charge_batches): memory.max - (memory.current - reclaimable) - batches for
+// cgroup v2, memory.limit_in_bytes - (memory.usage_in_bytes - reclaimable) - batches for cgroup v1. `proc_cgroup` and `root` name the files of the process (the v1 controller lies in
 // root/memory). The lines of `proc_cgroup` (of any length, as bytes) are split at newlines, a cgroup path is taken as it
 // is written, its parent ends at its last '/' ('/' for a path with no other '/'), and a path with a NUL byte names no
 // file.
@@ -8382,7 +8491,8 @@ int64_t cgroup_room_bytes(const std::string& proc_cgroup = "/proc/self/cgroup",
             if (limit >= 0 && limit < (int64_t{1} << 60) && usage >= 0) {
                 // the reclaimable file cache of the cgroup is room, not usage
                 const int64_t cache = reclaimable_file(folder + "/memory.stat", v2);
-                const int64_t left = std::max<int64_t>(0, limit - std::max<int64_t>(0, usage - cache));
+                const int64_t left = std::max<int64_t>(0, limit - std::max<int64_t>(0, usage - cache) -
+                                                              charge_batches());
                 room = room < 0 ? left : std::min(room, left);
             }
             if (path.empty() || path == "/") break;
@@ -8446,11 +8556,11 @@ PoolTail fit_pool_tail(const unsigned long long* counts, uint64_t n_pool) {
 }
 
 // min(1 / (1 + n_pool), max(m, c / (1 + n_pool) * exp(-(z - u) / scale))) of a statistic z above every pooled
-// value, with m the smallest positive float32 (a stored p-value is never 0) and the exp of the C library on the host
-// (that of the established path).
+// value, with m the smallest positive float32 (a stored p-value is never 0) and the fixed exp of
+// gaussian_te_fixed_math.h (that of the CPU path), whose bits do not depend on the C library.
 float pool_tail_pvalue(double z, const PoolTail& tail) {
     if (!tail.fitted) return static_cast<float>(tail.floor_p);
-    const double fitted = tail.lead * std::exp(-(z - tail.u) / tail.scale);
+    const double fitted = tail.lead * gaussian_te::fixed_math::exp(-(z - tail.u) / tail.scale);
     const double smallest = static_cast<double>(std::numeric_limits<float>::denorm_min());
     return static_cast<float>(std::min(tail.floor_p, std::max(smallest, fitted)));
 }

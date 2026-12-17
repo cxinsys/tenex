@@ -16,12 +16,13 @@ from tenex.result import PairBlock
 
 class _SourceRowsOutput:
     """An (n, n) output of a Gaussian run with sources, held as the (s, n) rows of its sources (``rows``, a CUDA
-    tensor in the order of ``src_idx``). Every other row of the (n, n) array holds ``fill`` (0 for the TE and the
+    or mapped host tensor in the order of ``src_idx``). Every other row of the (n, n) array holds ``fill`` (0 for the TE and the
     partial correlation, 1 for the p-value), as in the (n, n) output of the CPU run."""
 
-    __slots__ = ("rows", "src_idx", "n", "fill")
+    __slots__ = ("rows", "src_idx", "n", "fill", "workspace")
 
-    def __init__(self, rows: torch.Tensor, src_idx, n: int, fill: float):
+    def __init__(self, rows: torch.Tensor, src_idx, n: int, fill: float, workspace=None):
+        self.workspace = workspace
         self.rows = rows
         self.src_idx = np.asarray(src_idx, dtype=np.int64)
         self.n = int(n)
@@ -41,6 +42,16 @@ class _SourceRowsOutput:
 
     def host(self, precision=None) -> np.ndarray:
         """The (n, n) host array, made from a host copy of the rows (at ``precision`` when given)."""
+        if self.workspace is not None:
+            dtype = host_array(self.rows[:0], precision).dtype
+            full = self.workspace.array((self.n, self.n), dtype)
+            if self.fill:
+                step = self.workspace.write_rows(self.n * full.itemsize, self.n)
+                for start in range(0, self.n, step):
+                    full[start:start + step] = self.fill
+                    full.flush()
+            self.workspace.copy(full, self.rows.numpy(), self.src_idx)
+            return full
         rows = host_array(self.rows, precision)
         full = np.full((self.n, self.n), self.fill, dtype=rows.dtype)
         full[self.src_idx] = rows
@@ -53,6 +64,8 @@ class _SourceRowsOutput:
         from tenex._memory_plan import fits
 
         device = self.rows.device
+        if device.type == "cpu":
+            return torch.from_numpy(self.host())
         need = self.n * self.n * self.rows.element_size()
         if fits(device_room(device), need, 8 * len(self.src_idx), device=device):
             try:

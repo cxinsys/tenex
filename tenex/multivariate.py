@@ -255,7 +255,8 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
     (tenex._memory_plan.reserved_bytes). On the CPU the host arrays of the fallback fits and of their design groups
     (at most one kept pattern for each target) are in the same plan; on a CUDA device they are checked against the host
     memory. Raises a ValueError (a memory refusal) before any work when a least unit does not fit: one cell and one
-    gene in a launch, the PCA covariance of all genes with its eigensolver, the fit of one target, one fallback target.
+    gene in a launch, the PCA covariance of all genes with its eigensolver, the fit of one target, one fallback target
+    (on a CUDA device also when the host memory does not hold the arrays of the fallback fits and of their groups).
     Returns a dict with ``launch_cells``, ``gene_block``, ``target_block``, ``own_block``, ``resident``,
     ``planned_bytes`` (the peak of the largest stage, with fallback blocks of ``own_block`` targets),
     ``planned_with`` (the peak for the fallback block that a call used: the fits know how many targets need the
@@ -277,34 +278,37 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
         return int(reserved_bytes(*sizes)) if dev.type == "cuda" else int(sum(sizes))
 
     d = 8
+    # the device copy of host counts, in their own type (the series read the counts in that type: no float64 copy)
     raw = 0 if counts_on_device else int(count_bytes)
-    convert = 0 if count_bytes == 8 else 8
 
     def part(b, per_cell):
-        """The values of the buffer of the part sums of a chunk of the b cells of a launch (part_cells of
-        gaussian_te_multivariate_p_values.h: about 2^22 values, at least one cell)."""
-        return min(b, max(1, -(-(1 << 22) // max(1, per_cell)))) * per_cell
+        """The values of the buffer of the part sums of a chunk of the b cells of a launch: part_cells of
+        gaussian_te_multivariate_p_values.h takes min(b, ceil(2^22 / per_cell)) cells, at most min(b per_cell,
+        2^22 + per_cell - 1) values, a bound that grows with per_cell."""
+        return min(b * per_cell, (1 << 22) + per_cell - 1)
 
     # the arrays by the stage from which they exist: the sources and their genes, the PCA mean and axes; the cross
     # products and moments (pass 1 on); the inverse of Z'Z and its kept columns (its factorization on); the fits; the
-    # accumulators of the tests, the targets of each test and the twiddles (pass 2 on); the float64 correlation and
-    # the p-values (the last stage)
+    # accumulators of the tests, the targets of the tests (one upload) and the twiddles (pass 2 on); the float64
+    # correlation and the p-values (the last stage)
     base = need(d * max(k, 1), d * g, d * g, d * g * max(pcs, 1))
     cross = need(d * m * m, d * m * g, d * m * g, d * 3 * g)
     inverse = need(4 * m, d * m * m)
     fits = need(d * p * g, d * m * g, d * kg, d * kg, kg, 4 * g, 4 * g)
-    tests = need(d * g, *([d * kg] * 8), d * 2 * g + 64, d * length)
+    tests = need(d * g, *([d * kg] * 8), d * g + 64, d * length)
     last = need(d * kg, d * kg)
     # the host arrays of the fallback fits and of the design groups (the kept columns of each fallback target, its
-    # pattern, the lists of targets) and the sampled rows of the PCA
-    host_arrays = g * (p + m) + 8 * 8 * g + 8 * int(n_sub)
+    # pattern, the map of the patterns with a copy of each and its nodes, the lists of targets) and the sampled rows of
+    # the PCA
+    host_arrays = g * (p + 2 * m + 64) + 8 * 8 * g + 8 * int(n_sub)
 
     def series(b):
-        """The counts of b cells on the device, their float64 copy, the series u and the source series s."""
-        return need(raw * b * s * g, convert * b * s * g, d * b * s * g, d * b * s * max(k, 1))
+        """The series of b cells as they are made: the device copy of host counts, the series u and the source
+        series s (the copy goes back to the device before the design)."""
+        return need(raw * b * s * g, d * b * s * g, d * b * s * max(k, 1))
 
-    def kept(b):
-        """The series and the design of b cells (those of a resident launch)."""
+    def launch_arrays(b):
+        """The series and the design of b cells (also those of a resident launch)."""
         return need(d * b * s * g, d * b * s * max(k, 1), d * b * t * m)
 
     pca = 0
@@ -312,33 +316,43 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
         # the sums, the covariance of all genes, the eigensolver (its values, vectors and work)
         pca = need(d * g, d * g * g, d * pcs, d * pcs * g, d * 7 * g, d * 300, d * pcs * g, d * pcs * 5 * g)
 
+    def uploads(b):
+        """The sampled rows of the PCA of b cells: the first row of each cell and the steps."""
+        return need(8 * (b + 1), 8 * int(n_sub))
+
     def pca_stage(b, resident):
-        return base + pca + (kept(cells) + series(1) if resident else series(b))
+        return base + pca + series(int(cells) if resident else b) + uploads(int(cells) if resident else b)
 
     def pass1_stage(b, resident):
         partial = need(d * part(b, m * (m + 2 * g)), d * part(b, 3 * g))
-        own = 0 if resident else need(d * b * s * g, d * b * s * max(k, 1), d * b * t * m)
-        return base + cross + (kept(cells) if resident else 0) + own + partial
+        if resident:
+            return base + cross + max(series(int(cells)), launch_arrays(int(cells)) + partial)
+        return base + cross + max(series(b), launch_arrays(b) + partial)
 
     def factor_stage(resident):
-        return base + cross + (kept(cells) if resident else 0) + need(d * m * m, d * m, d * m * m, d * m * m)
+        return (base + cross + (launch_arrays(int(cells)) if resident else 0)
+                + need(d * m * m, d * m, d * m * m, d * m * m))
 
     def fit_stage(tb, resident):
-        return base + cross + inverse + fits + (kept(cells) if resident else 0) + need(d * 4 * max(m, 1) * tb)
+        return (base + cross + inverse + fits + (launch_arrays(int(cells)) if resident else 0)
+                + need(d * 4 * max(m, 1) * tb))
 
     def own_stage(ob, resident):
-        return (base + cross + inverse + fits + (kept(cells) if resident else 0)
+        return (base + cross + inverse + fits + (launch_arrays(int(cells)) if resident else 0)
                 + need(8 * ob, d * ob * p * p, d * ob * p, 4 * ob * p, ob * p, d * ob * p * p, d * ob * p * p))
 
     def pass2_stage(b, gb, resident):
         r = b * t
-        launch = kept(cells) if resident else need(d * b * s * g, d * b * s * max(k, 1), d * r * m)
-        q = need(d * r * k, *((2 * d * b * length * k,) if bartlett else ()))
-        group = need(m, d * m * m, d * m, 4 * m, d * m * m, d * m * m, d * r * k,
-                     *((2 * d * b * length * k,) if bartlett else ()))
-        block = need(d * r * gb, d * r * gb, d * b * gb, *((2 * d * b * length * 2 * gb,) if bartlett else ()),
+        spectra = (d * b * length * k, d * b * length * k) if bartlett else ()
+        q = need(d * r * k, *spectra)
+        group = need(m, d * m * m, d * m, 4 * m, d * m * m, d * m * m, d * r * k, *spectra)
+        block = need(d * r * gb, d * r * gb, d * b * gb,
+                     *((d * b * length * 2 * gb, d * b * length * 2 * gb) if bartlett else ()),
                      d * part(b, 3 * k * gb))
-        return base + cross + inverse + fits + tests + launch + q + group + block
+        held4 = base + cross + inverse + fits + tests
+        if resident:
+            return held4 + launch_arrays(int(cells)) + q + group + block
+        return held4 + max(series(b), launch_arrays(b) + q + group + block)
 
     def last_stage():
         return base + cross + inverse + fits + tests + last
@@ -356,8 +370,8 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
     if room < least:
         raise refusal(f"the TNX-mGTE p-values (one cell of {s} time points and {g} genes in a launch with the tests of "
                       "one gene" + (f", the PCA covariance of {g} genes with its eigensolver" if pca else "")
-                      + f", the fit of one target of {p} columns)", least + held_bytes, available, device=where,
-                      memory=memory)
+                      + f", the fit of one target of {p} columns, one fallback target)", least + held_bytes, available,
+                      device=where, memory=memory)
     if dev.type == "cuda":
         from tenex.inference.surrogate_testing import _available_host_bytes
 
@@ -407,8 +421,8 @@ def _p_value_shape(counts, n_src, *, tau, burn_in, n_components, pca_rows, batch
     cells, steps, genes = (int(v) for v in counts.shape)
     return _p_value_plan(cells=cells, steps=steps, genes=genes, n_src=n_src, n_components=n_components,
                          n_sub=int(pca_rows.numel()) if n_components else 0, tau=tau, burn_in=burn_in,
-                         count_bytes=int(counts.element_size()), counts_on_device=counts.device.type == dev.type
-                         and dev.type == "cuda", batch_cells=batch_cells, dev=dev, held=held, local=local)
+                         count_bytes=int(counts.element_size()), counts_on_device=counts.device.type == dev.type,
+                         batch_cells=batch_cells, dev=dev, held=held, local=local)
 
 
 def _p_value_precheck(counts, n_src, *, tau, burn_in, n_components, pca_rows, batch_cells, dev, held, scores_setup):
@@ -419,11 +433,13 @@ def _p_value_precheck(counts, n_src, *, tau, burn_in, n_components, pca_rows, ba
     is that of the later stage. A handle that this setup made is destroyed again when the plan refuses, so that the
     call leaves the device memory as it found it. Returns (the plan, whether the setup made a handle)."""
     module = _p_value_module(dev)
-    made = bool(module.multivariate_p_values_setup(
+    made, scores_local = (int(v) for v in module.multivariate_p_values_setup(
         scores_setup["counts"], bool(scores_setup["output_float64"]), bool(scores_setup["gemm_float32"]),
         int(scores_setup["n_pc"]), bool(scores_setup["exact_form"]), int(dev.index)))
+    made = bool(made)
     try:
-        local = int(module.multivariate_p_values_load(dev.index)[1])
+        # the local memory of the kernels of the scores and of the p-values: CUDA reserves the larger stack once
+        local = max(int(module.multivariate_p_values_load(dev.index)[1]), scores_local)
         plan = _p_value_shape(counts, n_src, tau=tau, burn_in=burn_in, n_components=n_components, pca_rows=pca_rows,
                               batch_cells=batch_cells, dev=dev, held=held, local=local)
     except BaseException:
@@ -656,8 +672,10 @@ def multivariate_gaussian_te(
     the memory of the p-values before its scores, after it has loaded the
     kernels of the scores and taken their cuBLAS handle, which the scores
     keep. When one cell with one target, the PCA covariance of all genes with
-    its eigensolver or the fit of one target does not fit beside the outputs
-    of the scores, it raises ValueError before any work.
+    its eigensolver, the fit of one target or one fallback target does not
+    fit beside the outputs of the scores, or the host memory does not hold
+    the arrays of the fallback fits and of their groups, it raises ValueError
+    before any work.
     """
     if isinstance(counts, np.ndarray):
         if not counts.flags.c_contiguous or not counts.dtype.isnative:
@@ -733,8 +751,15 @@ def multivariate_gaussian_te(
     if p_values:
         # The plan of the p-values before any work (from the shape; the outputs of the scores and the setup that the
         # scores keep counted as held): a call whose p-values cannot run refuses before the scores.
+        # the outputs of the scores as the caching allocator holds them (each its block, in the segments that it takes
+        # for them in this order: the TE, the partial correlation and the deconvolution scores)
+        from tenex._memory_plan import reserved_bytes
+
         out_bytes = 8 if output_dtype == "float64" else 4
-        scores_bytes = len(source_indices) * genes * (2 * out_bytes + (4 if deconvolve else 0))
+        output_sizes = [len(source_indices) * genes * out_bytes] * 2
+        if deconvolve:
+            output_sizes.append(len(source_indices) * genes * 4)
+        scores_bytes = int(reserved_bytes(*output_sizes))
         _, made_handle = _p_value_precheck(
             counts, len(source_indices), tau=int(tau), burn_in=int(burn_in), n_components=int(n_components),
             pca_rows=rows, batch_cells=batch_cells, dev=p_value_dev, held=scores_bytes,

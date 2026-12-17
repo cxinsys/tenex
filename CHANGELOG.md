@@ -1,5 +1,63 @@
 # Changelog
 
+## Unreleased
+
+Build from the current source to use these changes. The published 0.2.1
+wheels contain the features listed under 0.2.1 below.
+
+- The default `storage="inmem"` keeps scores and sorting buffers in memory.
+  `storage="mmap"` (with `storage_dir` and `max_host_memory`) on
+  `GaussianTE`, `FDR(use_p_values=True)` and their pipeline keeps the score
+  arrays in private files and selects edges with an external sort in native
+  CPU code, for scores larger than the host memory. The edges and scores have
+  the bits of the in-memory route. The working blocks take the available host
+  memory (at most `max_host_memory` when it is given), and the free disk space
+  of the worst case is checked before the scores. The sorts form runs in
+  memory and merge them through buffers of a planned size, and every pass
+  reads and writes the files in order, so that a selection runs at its least
+  host memory without refusing after the scores. A `storage_dir` on a file
+  system held in memory (`tmpfs`, `ramfs`) is refused, and the default
+  folder is the system temporary folder or, when that is held in memory,
+  the TENEX cache folder.
+- A Gaussian TE call runs its route once on a small input of its own before
+  its first memory check in a process (values centered within each segment,
+  so that every GEMM path resolves them, and a degenerate pair for the exact
+  test of pairs with `|r| = 1`). The runtime that a first call keeps is then in
+  place when the checks read the available memory, and no note of the small
+  inputs reaches the caller. Before that runtime is loaded, on a GPU or on the
+  CPU, the call checks the host memory against a measured upper bound and
+  raises `ValueError` when the host cannot hold it. The bounds are readings
+  for the builds pt215cu132, pt212cu132 and pt211cu128 on an RTX PRO 6000
+  Blackwell Max-Q (12.0), a GeForce RTX 4090 (8.9) and a GeForce RTX 2080 Ti
+  (7.5) with an empty kernel cache of the CUDA driver, plus the largest range
+  of the readings of one option set between processes. The probes of the GEMM
+  paths count when no fresh probe file of the device exists. The small inputs
+  of a route check no plan of their own. Other builds and GPU architectures
+  take the largest reading of each part.
+- Gaussian TE plans its host memory before any work, on the CPU (smaller
+  target blocks when the host is short) and on a GPU (the copies, the host
+  outputs, the staging and result pieces, the exact test, the analytic
+  p-values, the heavy-tail rule and the cuBLAS kernels of the shapes of its
+  products, measured for each GEMM path and level). It raises `ValueError`
+  before any work when the least plan does not fit.
+- On a GPU the exact test of pairs with `|r| = 1` runs in kernels of the TENEX
+  extension with exact integer arithmetic, also the projections of its input
+  in sparse form and the products of the filter of the Gaussian surrogate
+  test. The memory plan of the exact test counts the target side of each row
+  of a block. The results do not change.
+- A pipeline with `FDR(use_p_values=True)` checks the host memory of the
+  selection before its estimator works (the selected edges at their largest
+  number with their DPI trim, the host outputs that the estimator keeps and
+  the kernels that it may still load). The check after the scores plans for
+  the pairs whose p-value is at most `alpha`. The DPI trim takes edges whose
+  TE is 0, negative or NaN without an n x n matrix. `dpi_trim_threshold`
+  must be finite.
+- Under a cgroup memory limit the room of a check leaves one charge batch of
+  64 pages for each CPU on which the process can run.
+- The half-life decay of the multivariate scores and p-values uses a fixed
+  exponential function instead of the C math library, so the p-values have the
+  same bits for every memory plan, batch size and GPU model.
+
 ## 0.2.1 (2026-12-16)
 
 - Start Monocle 3 from a cells-by-genes count matrix with

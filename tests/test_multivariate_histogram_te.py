@@ -909,10 +909,9 @@ def test_the_int8_covariance_reads_nothing_past_its_digits():
     """The int8 products of the PCA covariance (mHTE and mGTE) read only their digits and write only their sums: with
     the digits, or the sums, ending exactly at the end of a mapped range of the CUDA virtual memory API (unmapped
     address space after it, as a block at the end of a segment of the caching allocator), every product finishes with
-    the integer sums of a host reference, for the 16-gene design of the lock review (144 x 320 digits) and larger
-    ones. One strided batched GEMM with the same A for every batch, as before, read past the digits on the RTX PRO
-    6000 (they ended 11,776 bytes before the end of a segment in the lock review sweep that faulted) and lost the
-    context there. A new process runs the products (a fault ends its context)."""
+    the integer sums of a host reference, for 144 x 320 digits (16 genes) and larger designs. A strided batched GEMM
+    that reads one A for every batch can read past the digits that end at a mapped range, which faults and ends the
+    context, so a new process runs the products."""
     import subprocess
     done = subprocess.run([sys.executable, "-c", _EDGE_SCRIPT], capture_output=True, text=True, timeout=600)
     assert done.returncode == 0 and done.stdout.strip().endswith("done"), (done.stdout[-1000:], done.stderr[-2000:])
@@ -1305,8 +1304,8 @@ print("child exit", os.waitstatus_to_exitcode(status), "same", child == referenc
 def test_a_call_in_a_forked_child_runs_on_the_threads_of_the_child():
     """After a CPU call in the parent (its threads started), a CPU call in a child of os.fork() finishes with the bits of
     the parent, on a pool of host threads of its own, as many as torch.get_num_threads() there (more than one when the
-    host has more cores). A parallel region of libgomp in the child waited for the threads of the parent, which the
-    child does not have (a hang); the build that marked every child ran its calls on one thread (7.2 times slower)."""
+    host has more cores): a parallel region of OpenMP in the child must not wait for the threads of the parent, which
+    the child does not have (a hang), and a child on one thread is several times slower."""
     import subprocess
     done = subprocess.run([sys.executable, "-c", _FORK_THREADS_SCRIPT], capture_output=True, text=True, timeout=900)
     words = done.stdout.split()

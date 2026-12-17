@@ -18,7 +18,7 @@ def _load_module():
         import sys
         from tenex import _hooks
         flags = ["/O2", "/fp:strict"] if sys.platform == "win32" else ["-O3", "-ffp-contract=off"]
-        # The scalar form only, as setup.py builds it: on other CPUs than x86 and, in a development build, with the
+        # The scalar form only, as setup.py builds it: on other CPUs than x86 and, in a JIT build, with the
         # hook jit_cpu_portable "1" (the run-time twin of the build switch TENEX_CPU_PORTABLE=1 of setup.py).
         if platform.machine().lower() not in {"x86_64", "amd64"} or _hooks.get("jit_cpu_portable", "0") == "1":
             flags.append(("/D" if sys.platform == "win32" else "-D") + "TNX_DISABLE_X86_SIMD")

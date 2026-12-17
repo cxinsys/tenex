@@ -2224,7 +2224,12 @@ def host_room():
     """The bytes of host memory available now (MemAvailable, or the room that a cgroup memory limit leaves when that
     is smaller), or None when it is unknown."""
     from tenex.inference.surrogate_testing import _available_host_bytes
-    return _available_host_bytes()
+    from tenex._storage import current
+    available = _available_host_bytes()
+    workspace = current.get()
+    if workspace is None or workspace.limit is None:
+        return available
+    return workspace.limit if available is None else min(workspace.limit, available)
 
 
 def room(device):

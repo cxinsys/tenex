@@ -956,7 +956,6 @@ class Checker:
 PRIMES = (131071, 131063)          # 2^17 - 1 and the next prime below: products of two residues and a sum of 2^19
                                     # of them are exact in float64
 PROJECTION_SEED = 0x5EED
-_SUM_CHUNK = 1 << 18                # samples of one float64 product (2^17 * 2^17 * 2^18 < 2^53)
 
 
 def _pow_mod(x: torch.Tensor, e: int, p: int) -> torch.Tensor:
@@ -989,7 +988,15 @@ def residue_rows(rows: torch.Tensor) -> list:
     """The integers of the values (a float32 or float64 tensor) mod each prime, as int64 tensors of the same shape:
     a float32 value is an integer M times 2^(E - 150) with its biased exponent E (E >= 1, or E = 1 for subnormals) and
     M of 24 bits, so value * 2^150 = M 2^(E - 1) (2^1075 and 53 bits for float64): one power of two for every value,
-    a scaling of every column alike."""
+    a scaling of every column alike. On a GPU one kernel of the module (degenerate_residues) for both primes, with no
+    tensor beyond the two outputs."""
+    if rows.device.type == 'cuda' and rows.dtype in (torch.float32, torch.float64):
+        from tenex import gaussian_te
+        size = 256 if rows.dtype == torch.float32 else 2048
+        flat = rows.reshape(-1, rows.shape[-1]) if rows.dim() != 2 else rows
+        out = gaussian_te._module(True).degenerate_residues(
+            flat, *[_pow2_table(p, size, rows.device) for p in PRIMES], list(PRIMES))
+        return [o.reshape(rows.shape) for o in out]
     if rows.dtype == torch.float32:
         bits = rows.contiguous().view(torch.int32).to(torch.int64)
         e = (bits >> 23) & 0xFF
@@ -1007,6 +1014,18 @@ def residue_rows(rows: torch.Tensor) -> list:
     for p in PRIMES:
         v = torch.remainder(m, p) * _pow2_table(p, size, rows.device)[shift] % p
         out.append(torch.where(sign & (v != 0), p - v, v))
+    return out
+
+
+def _modp_product(rows: torch.Tensor, columns: torch.Tensor, p: int, out: torch.Tensor | None = None) -> torch.Tensor:
+    """(rows x K) times (K x N) mod p as int64, rows and columns int64 residues below p, added mod p into ``out`` (a
+    rows x N int64 tensor or view of residues, in place) when given: one kernel of the native module of the device
+    (degenerate_product_add of gaussian_te_cuda or gaussian_te_cpu), with exact integer sums, no buffer beyond the
+    output and no kernel chosen for the shapes of the block."""
+    if out is None:
+        out = torch.zeros((rows.shape[0], columns.shape[1]), dtype=torch.int64, device=rows.device)
+    from tenex import gaussian_te
+    gaussian_te._module(rows.device.type == 'cuda').degenerate_product_add(rows, columns, int(p), out)
     return out
 
 
@@ -1040,11 +1059,8 @@ class Projector:
                     count = int(smp.counts[g])
                     t0 = int(smp.starts[g]) + smp.lead + int(delta)
                     k0 = int(smp.offsets[g])
-                    for a in range(0, count, _SUM_CHUNK):
-                        b = min(count, a + _SUM_CHUNK)
-                        block = r[:, t0 + a:t0 + b].to(torch.float64) @ \
-                            self.R[pi][:, k0 + a:k0 + b].to(torch.float64).t()
-                        acc[:, gi] = (acc[:, gi] + block.to(torch.int64)) % p
+                    if count:
+                        _modp_product(r[:, t0:t0 + count], self.R[pi][:, k0:k0 + count].t(), p, acc[:, gi])
             out.append(acc)
         return out
 
@@ -1059,21 +1075,16 @@ class Projector:
         for pi, p in enumerate(PRIMES):
             key = (pi, tuple(deltas), T)
             if key not in self._placed:
-                placed = torch.zeros((T, self.m * len(deltas)), dtype=torch.float64, device=self.device)
+                placed = torch.zeros((T, self.m * len(deltas)), dtype=torch.int64, device=self.device)
                 for di, d in enumerate(deltas):
                     for g in range(len(smp.starts)):
                         count = int(smp.counts[g])
                         t0 = int(smp.starts[g]) + smp.lead + int(d)
                         k0 = int(smp.offsets[g])
-                        placed[t0:t0 + count, di * self.m:(di + 1) * self.m] = \
-                            self.R[pi][:, k0:k0 + count].t().to(torch.float64)
+                        placed[t0:t0 + count, di * self.m:(di + 1) * self.m] = self.R[pi][:, k0:k0 + count].t()
                 self._placed[key] = placed
             placed = self._placed[key]
-            r = res[pi] if res[pi].dtype == torch.float64 else res[pi].to(torch.float64)
-            acc = torch.zeros((r.shape[0], self.m * len(deltas)), dtype=torch.int64, device=self.device)
-            for a in range(0, T, _SUM_CHUNK):
-                b = min(T, a + _SUM_CHUNK)
-                acc = (acc + (r[:, a:b] @ placed[a:b]).to(torch.int64)) % p
+            acc = _modp_product(res[pi], placed, p)
             for di, d in enumerate(deltas):
                 out[d].append(acc[:, di * self.m:(di + 1) * self.m][:, None, :])
         return out
@@ -1095,8 +1106,34 @@ class Projector:
 def _csr_projections(proj: Projector, csr, deltas: list, chunk: int | None = None):
     """Projections (one group: the pooled samples) and the constant flags of every variable at each delta from the
     CSR of the data by variable on the device (ptr, time index and value of the nonzero entries; exact input
-    values): {delta: ([n x 1 x m] for each prime, constant n)}. Only the nonzero entries are read, chunk of them at a
-    time (every entry when None)."""
+    values): {delta: ([n x 1 x m] for each prime, constant n)}. Only the nonzero entries are read. On a GPU one kernel
+    of the module (degenerate_csr_projections) reads every entry, with exact integer sums and no tensor beyond the
+    projections and the flags it gives and the small tables of the segments and the deltas (int32 or int64 times,
+    float32 or float64 values); elsewhere the entries go through PyTorch, chunk of them at a time (every entry when
+    None: _csr_projections_entries). Both give the same integers."""
+    ptr, idx, val = csr
+    dev = val.device
+    if dev.type != 'cuda' or val.dtype not in (torch.float32, torch.float64) or \
+            idx.dtype not in (torch.int32, torch.int64):
+        return _csr_projections_entries(proj, csr, deltas, chunk)
+    from tenex import gaussian_te
+    smp = proj.samples
+    size = 256 if val.dtype == torch.float32 else 2048
+    # the segments of the samples: the start of each, the time of its first sample, its samples and the index of its
+    # first sample
+    seg = torch.as_tensor(np.stack([smp.starts, smp.starts + smp.lead, smp.counts, smp.offsets[:-1]]).astype(np.int64),
+                          device=dev)
+    P0, P1, constant = gaussian_te._module(True).degenerate_csr_projections(
+        ptr.to(torch.int64), idx, val, proj.R[0], proj.R[1], seg,
+        torch.as_tensor([int(d) for d in deltas], dtype=torch.int64, device=dev),
+        *[_pow2_table(p, size, dev) for p in PRIMES], list(PRIMES), int(smp.n))
+    return {d: ([P0[di][:, None, :], P1[di][:, None, :]], constant[di]) for di, d in enumerate(deltas)}
+
+
+def _csr_projections_entries(proj: Projector, csr, deltas: list, chunk: int | None = None):
+    """_csr_projections with PyTorch on any device: the entries in chunks of `chunk` (every entry when None), each
+    with its row, time, segment, position and residues, the gathered projection rows and their products summed by
+    row (index_add_), and the hits and bounds of its row (scatter_reduce_)."""
     ptr, idx, val = csr
     chunk = max(1, idx.numel()) if chunk is None else int(chunk)
     dev = val.device
@@ -1234,7 +1271,12 @@ def native_projections(data: np.ndarray, sample_major: bool, proj: Projector, de
 
 def _left_null(W: torch.Tensor, l: int, p: int):
     """(U, full): the left null space U (B x l x m) of W (B x m x q, q = m - l) mod p where W has rank q, and the
-    flag of those batches (U is 0 elsewhere)."""
+    flag of those batches (U is 0 elsewhere). On a GPU one kernel of the module (degenerate_left_null: a thread for
+    each batch, the same elimination)."""
+    if W.device.type == 'cuda':
+        from tenex import gaussian_te
+        U, full = gaussian_te._module(True).degenerate_left_null(W.to(torch.int64), int(l), int(p))
+        return U, full
     B, m, q = W.shape
     A = W.transpose(1, 2).contiguous() % p                   # B x q x m: U^T solves A u = 0
     rank = torch.zeros(B, dtype=torch.int64, device=W.device)
@@ -1437,11 +1479,11 @@ def target_nulls(Ws: list, proj: Projector, l: int, constant: torch.Tensor, *, r
 
 
 def _native_cpu():
-    from tenex.kernels._loader import load_compiled
-    return load_compiled('gaussian_te_cpu', ('degenerate_pair_flags',))
+    from tenex import gaussian_te
+    return gaussian_te._module(False)
 
 
-def _pair_flags(U: list, Y: list, kind: torch.Tensor, constant=None):
+def _pair_flags(U: list, Y: list, kind: torch.Tensor, constant=None, all_constant=None):
     """(d_zero, flat_free) of X sets of pairs, (X x ns x nt) bool tensors: d_zero, the sum over the groups g of kind 1
     of det(U[t, g] Y[s, g]^T), weighted, is 0 modulo each prime; flat_free, no group of kind 2 has a determinant
     other than 0 modulo either prime (None when no target has a group of kind 2). Y holds for each prime the
@@ -1452,7 +1494,10 @@ def _pair_flags(U: list, Y: list, kind: torch.Tensor, constant=None):
     and the constant groups of a source not read, a pair left out by a group of kind 2 not computed further); on a
     GPU one product of every pair for each group that holds a target of kind 1 or 2 (_det_mod). Both give the flags of
     exact integer residues, so the same pairs for every device, thread count and part. d_zero is not decided where
-    flat_free is false."""
+    flat_free is false. all_constant (X x ns x G, or None), on a GPU only: the groups where every column of the source
+    is constant; d_zero is then also false for a pair with such a group of kind 1 (the condition of pair_mask). On a
+    GPU each set runs in one kernel of the module (degenerate_pair_flags): integer determinants of every pair, no
+    product of a library and no l x l matrices of the pairs."""
     shared = kind.dim() == 2
     X, ns, G = int(Y[0].shape[0]), int(Y[0].shape[1]), int(Y[0].shape[2])
     nt = int(kind.shape[-2])
@@ -1468,6 +1513,27 @@ def _pair_flags(U: list, Y: list, kind: torch.Tensor, constant=None):
                 [u if shared else u[x] for u in U], [y[x] for y in Y], kind if shared else kind[x], skip,
                 list(PRIMES))
         return d_zero, (flat_free if two else None)
+    from tenex import gaussian_te
+    module = gaussian_te._module(True)
+    d_zero = torch.empty((X, ns, nt), dtype=torch.bool, device=dev)
+    flat_free = torch.empty_like(d_zero)
+    none = torch.empty(0, dtype=torch.bool, device=dev)
+    for x in range(X):
+        skip = constant[x] if constant is not None else torch.zeros((ns, G), dtype=torch.bool, device=dev)
+        d_zero[x], flat_free[x] = module.degenerate_pair_flags(
+            [u if shared else u[x] for u in U], [y[x] for y in Y], kind if shared else kind[x], skip,
+            all_constant[x] if all_constant is not None else none, list(PRIMES))
+    return d_zero, (flat_free if two else None)
+
+
+def _pair_flags_products(U: list, Y: list, kind: torch.Tensor, constant=None):
+    """The flags of _pair_flags from products of PyTorch on any device (the reference of the tests): one product of
+    every pair for each group that holds a target of kind 1 or 2 (_det_mod)."""
+    shared = kind.dim() == 2
+    X, ns, G = int(Y[0].shape[0]), int(Y[0].shape[1]), int(Y[0].shape[2])
+    nt = int(kind.shape[-2])
+    two = bool((kind == 2).any())
+    dev = Y[0].device
     d_zero = torch.ones((X, ns, nt), dtype=torch.bool, device=dev)
     flat_free = torch.ones_like(d_zero) if two else None
     used = (kind != 0).reshape(-1, G).any(dim=0).tolist()
@@ -1513,14 +1579,17 @@ def pair_mask(P_src: list, src_constant: torch.Tensor, src_groups, target_nulls:
     X, ns = int(src_constant.shape[0]), int(src_constant.shape[1])
     nt = int(constrained.shape[-1])
     zero = torch.ones((X, ns, nt), dtype=torch.bool, device=src_constant.device)
-    some = None
+    some = all_constant = None
     if src_groups is not None:
-        flat = src_groups.all(dim=3).to(torch.float32)                         # X x ns x G
         some = src_groups.any(dim=3)
-        full = (kind == 1).to(torch.float32)
-        zero &= (flat @ (full.t() if shared else full.transpose(1, 2))) == 0
-        del flat, full
-    d_zero, flat_free = _pair_flags(target_nulls, P_src, kind, some)
+        if src_constant.device.type == 'cuda':
+            all_constant = src_groups.all(dim=3)                               # X x ns x G (in the kernel)
+        else:
+            flat = src_groups.all(dim=3).to(torch.float32)
+            full = (kind == 1).to(torch.float32)
+            zero &= (flat @ (full.t() if shared else full.transpose(1, 2))) == 0
+            del flat, full
+    d_zero, flat_free = _pair_flags(target_nulls, P_src, kind, some, all_constant)
     zero &= d_zero
     del d_zero
     if shared:
@@ -1587,10 +1656,13 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
     rows_of = src_rows if n_src >= n_tgt else tgt_rows
     itemsize = 8 if csr is None and max(n_src, n_tgt) and rows_of(0, 1).dtype == torch.float64 else 4
     given_blocks = (row_block, target_block, source_block)
+    # (on a GPU the host copies of the rows of a block take the available host memory beside the float64 row of the
+    # exact test of a target and its copy, which the filter holds with them)
+    host_rows = max(0, memory_available(None) - 16 * (1 + c) * int(n_time)) if on_device else None
     row_block, target_block, source_block, entry_block = block_plan(
         n_src, n_tgt, n_time, G, l, m, c if per_target else 0, len(target_deltas) + l, available,
-        row_block, target_block, source_block, memory_available(None) if on_device else None,
-        matrices=on_device, segments=on_device, itemsize=itemsize, same=same is not None,
+        row_block, target_block, source_block, host_rows,
+        matrices=False, segments=on_device, itemsize=itemsize, same=same is not None,
         device=device if on_device else None)
     # on a GPU the blocks are the smallest that run at its rate (measured once for the GPU model and the shape), at
     # most those of the memory plan: one wave of the GPU (the threads that it runs at once) is the smallest candidate
@@ -1657,7 +1729,7 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
         # plan was given; the kernels of the filter belong to no stack group)
         new = gaussian_te.room_parts(cache_device, gaussian_te.launch_growth(cache_device))[0]
         plain = block_plan(n_src, n_tgt, n_time, G, l, m, c if per_target else 0, len(target_deltas) + l,
-                           min(int(available), int(new)), *given_blocks, memory_available(None), matrices=True,
+                           min(int(available), int(new)), *given_blocks, host_rows, matrices=False,
                            segments=True, itemsize=itemsize, same=same is not None, device=device)
         needs = row_block > plain[0] or target_block * source_block > plain[1] * plain[2] or \
             (csr is not None and entry_block > plain[3])            # (the entries of a step from the CSR only)
@@ -1683,8 +1755,9 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
     constrained = torch.zeros(n_tgt, dtype=torch.bool, device=device)
     kind = torch.zeros((n_tgt, G), dtype=torch.int8, device=device)           # target_nulls: 1 full rank, 2 flat
     tgt_constant = torch.zeros(n_tgt, dtype=torch.bool, device=device)
-    for a in range(0, n_tgt, row_block if pre is None else max(row_block, target_block)):
-        b = min(n_tgt, a + (row_block if pre is None else max(row_block, target_block)))
+    # (the rows of a block hold the tensors of their target side, which row_block counts)
+    for a in range(0, n_tgt, row_block):
+        b = min(n_tgt, a + row_block)
         rows = res = None
         if pre is None:
             rows = tgt_rows(a, b)
@@ -1780,9 +1853,10 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
 # The device tensors of the steps of candidates at their peaks, for each value, pair or entry (the allocator trace of
 # PyTorch 2.12 on the RTX PRO 6000: the tensors alive at the peak of the bytes of each step), counted in the segments
 # of the PyTorch allocator tensor by tensor:
-#   - RESIDUE_TENSORS: a value of the rows made into residues at once (residue_rows): nine int64 intermediates and one
-#     bool for float32 rows (73 bytes), eight int64 and one bool for float64 rows (65 bytes), in the order of their
-#     allocation (the tables of the powers of two are made before the plans: prepare); beside them the rows
+#   - RESIDUE_TENSORS: a value of the rows made into residues at once (residue_rows) on the CPU: nine int64
+#     intermediates and one bool for float32 rows (73 bytes), eight int64 and one bool for float64 rows (65 bytes), in
+#     the order of their allocation (the tables of the powers of two are made before the plans: prepare); on a GPU the
+#     kernel of the residues makes only the two int64 outputs, which these tensors bound; beside them the rows
 #     themselves (twice, the gathered copy) and their pooled copy (the intercept test) at 8 bytes each
 #   - a pair of the determinant step (pair_mask, pair_tensors): its three bool flags and its int64 determinant sum
 #     (PAIR_TENSORS), then the products of its l x l matrix (float64, int64 and the modulus, 8 l^2 bytes each, on a
@@ -1815,9 +1889,9 @@ ENTRY_BYTES = sum(entry_tensors(0))
 
 def prepare(device) -> None:
     """What the steps of the filter make once on a CUDA device and keep, made before a plan reads the room: the
-    tables of the powers of two of residue_rows (both primes, float32 and float64 rows), and the cuBLAS workspace that
-    PyTorch takes in its caching allocator at the first float64 product of a thread on a stream (32 MiB on the RTX PRO
-    6000; the products of Projector and pair_mask), so that the room the plans read is the room the steps have."""
+    tables of the powers of two of residue_rows (both primes, float32 and float64 rows), so that the room the plans
+    read is the room the steps have. (The products of the filter on a GPU are kernels of the module, which take no
+    cuBLAS workspace: _modp_product, _pair_flags.)"""
     dev = torch.device(device)
     if dev.type != 'cuda':
         return
@@ -1825,9 +1899,6 @@ def prepare(device) -> None:
         for p in PRIMES:
             for size in (256, 2048):
                 _pow2_table(p, size, dev)
-        one = torch.ones((1, 1), dtype=torch.float64, device=dev)
-        product = one @ one
-        del one, product
     # (the kernels of PyTorch that the filter launches, launched once on tiny inputs before the room is read: under lazy
     # module loading a first launch loads its code outside the allocator, and a launch whose code did not fit left the
     # advanced index of candidates unusable, "CUDA error: out of memory": the first call of a fresh process at 28 pages
@@ -1865,8 +1936,8 @@ def memory_available(device) -> int:
         index = gaussian_te._cuda_index(device)
         # (the kernels of the filter belong to no stack group: gaussian_te.launch_growth)
         return sum(gaussian_te.room_parts(index, gaussian_te.launch_growth(index)))
-    from tenex.inference.surrogate_testing import _available_host_bytes
-    available = _available_host_bytes()
+    from tenex._memory_plan import host_room
+    available = host_room()
     return int(available) if available is not None else 1 << 62
 
 
@@ -1961,6 +2032,54 @@ def measured_block(device, shape_key: str, first: int, limit: int, step) -> int:
     return int(units)
 
 
+def _target_row_tensors(n_groups: int, l: int, m: int, on_device: bool) -> tuple:
+    """The tensors of the target side of one row of a block of candidates (bytes): the projections of its q = m - l
+    columns for each prime (cols: at most one G x m int64 tensor a column), their stack W (G x m x q int64) for each
+    prime, and the work of target_nulls for one prime: the two gathers of W of the groups of kind 2, the elimination
+    of a left null space (on the CPU the transposed copy of W and the three temporaries of a step of _left_null, on a
+    GPU the copy and the pivot columns of degenerate_left_null and its flags), and the null space U (G x l x m) with
+    its two weighted copies."""
+    G, q = int(n_groups), int(m) - int(l)
+    column = 8 * G * int(m)
+    work = (column * q, 8 * G * q, G) if on_device else (column * q,) * 4
+    return (column,) * (2 * q) + (column * q,) * 2 + (column * q,) * 2 + work + (8 * G * int(l) * int(m),) * 3
+
+
+def _block_sizes(n_src: int, n_tgt: int, n_time: int, n_groups: int, l: int, m: int, c: int, n_deltas: int,
+                 matrices: bool, itemsize: int, same: bool, on_device: bool = False) -> tuple:
+    """(kept, row, pair, entry): the bytes of the tensors that candidates keeps for the whole call, and of the tensors
+    of one row of a block (with the tensors of its target side, _target_row_tensors; on_device: the filter runs on a
+    GPU), one pair of a determinant step and one entry of a chunk of the CSR projections (block_plan)."""
+    groups = (n_src * n_groups * l * m, n_tgt * n_groups * l * m, n_tgt * m * n_deltas, m * n_time * (1 + n_deltas))
+    # (with the table of the pair step, and the accumulators of the CSR projections of one delta: their projections,
+    # hits and bounds of every target)
+    kept_sizes = tuple(8 * size for size in groups) * 2 + ((l + 6) * (n_src + n_tgt) * n_groups, PAIR_TABLE_BYTES * l * m,
+                                                            *(8 * m * n_tgt,) * 2, *(8 * n_tgt,) * 3)
+    values = (1 + c) * n_time
+    # the tensors of a row of a block (its residues, the row itself twice and its pooled copy, the bounds of the
+    # samples of each group), of a pair of a determinant step (its l x l matrices of float64, int64 and the modulus,
+    # its sum and flags) and of an entry of a chunk of the projections from a CSR
+    row_sizes = tuple(values * size for size in RESIDUE_TENSORS[8 if itemsize == 8 else 4]) + \
+        (values * 8, values * 8, values * 8, 16 * n_groups * n_deltas if n_groups > 1 else 0) + \
+        _target_row_tensors(n_groups, l, m, on_device)
+    return kept_sizes, row_sizes, pair_tensors(l, matrices, same), entry_tensors(m)
+
+
+def least_filter_bytes(n_src: int, n_vars: int, n_time: int, n_segments: int, history: int, history_step: int,
+                       tau: int, lags: tuple, n_conditions: int, segment_standardize: bool, itemsize: int) -> int:
+    """The host bytes of the least blocks of the exact filter of find on the CPU (candidates with one row, one pair
+    and one entry of each step, beside what it keeps for the call), from the shape of the call alone: its part of the
+    plan of the CPU route (gaussian_te.cpu_host_plan)."""
+    k, l = int(history), len(lags)
+    q = 2 + k + 2 * int(n_conditions)
+    m = q + l
+    n_groups = int(n_segments) if bool(segment_standardize) and int(n_segments) > 1 else 1
+    n_deltas = len({int(tau)} | {-j * int(history_step) for j in range(k)}) + l
+    kept, row, pair, entry = _block_sizes(int(n_src), int(n_vars), int(n_time), n_groups, l, m, 0, n_deltas, False,
+                                          int(itemsize), True)
+    return int(sum(kept) + sum(row) + sum(pair) + sum(entry))
+
+
 def block_plan(n_src: int, n_tgt: int, n_time: int, n_groups: int, l: int, m: int, c: int, n_deltas: int, available: int,
                row_block=None, target_block=None, source_block=None, host_available=None,
                matrices: bool = True, segments: bool = False, itemsize: int = 4, same: bool = False,
@@ -1973,28 +2092,19 @@ def block_plan(n_src: int, n_tgt: int, n_time: int, n_groups: int, l: int, m: in
     for a filter on a GPU. Given blocks are kept. The flags of each group (the constant source column of each lag, the
     kind of each target) and their float32 copies of a determinant step take l + 6 bytes for each variable and group,
     and the bounds of the samples of each group (group_bounds) of a row of a block 16 bytes for each delta and group.
-    matrices: the pairs of a step hold their l x l matrices (the GPU route; the native step of the CPU does not).
+    matrices: the pairs of a step hold their l x l matrices of products of PyTorch (the native steps of the CPU and
+    of a GPU do not).
     itemsize: bytes of a value of the rows (4 float32, 8 float64: their residue tensors, RESIDUE_TENSORS). same: the
     pairs of a step come with the mask of the pairs left out (pair_tensors).
     segments: `available` is the room of a CUDA device, where every tensor counts in the segments of the PyTorch
     allocator (reserved_bytes), beside the held free blocks of ``device`` (the CUDA device of the room, fitting_items;
     None: from an empty cache)."""
     from tenex._memory_plan import tensor_items
-    groups = (n_src * n_groups * l * m, n_tgt * n_groups * l * m, n_tgt * m * n_deltas, m * n_time * (1 + n_deltas))
-    # (with the table of the pair step, and the accumulators of the CSR projections of one delta: their projections,
-    # hits and bounds of every target)
-    kept_sizes = tuple(8 * size for size in groups) * 2 + ((l + 6) * (n_src + n_tgt) * n_groups, PAIR_TABLE_BYTES * l * m,
-                                                            *(8 * m * n_tgt,) * 2, *(8 * n_tgt,) * 3)
+    kept_sizes, row_sizes, pair_sizes, entry_sizes = _block_sizes(n_src, n_tgt, n_time, n_groups, l, m, c, n_deltas,
+                                                                  matrices, itemsize, same, on_device=segments)
     kept = sum(kept_sizes)
     left = max(0, int(available) - kept)
     values = (1 + c) * n_time
-    # the tensors of a row of a block (its residues, the row itself twice and its pooled copy, the bounds of the
-    # samples of each group), of a pair of a determinant step (its l x l matrices of float64, int64 and the modulus,
-    # its sum and flags) and of an entry of a chunk of the projections from a CSR
-    row_sizes = tuple(values * size for size in RESIDUE_TENSORS[8 if itemsize == 8 else 4]) + \
-        (values * 8, values * 8, values * 8, 16 * n_groups * n_deltas if n_groups > 1 else 0)
-    pair_sizes = pair_tensors(l, matrices, same)
-    entry_sizes = entry_tensors(m)
 
     def count(total, sizes):
         if segments:
@@ -2050,6 +2160,32 @@ def _explained_row(row: torch.Tensor, proj: Projector, tau: int, history: int, h
     return checker.target_explained(0)
 
 
+def _rows_copy(data, index, sample_major: bool) -> np.ndarray:
+    """The rows ``index`` of the input (variables x time, or time x variables when sample_major; compressed gene rows
+    are read through their own row reads) as a C-contiguous (len(index) x time) array of float32 or float64 values
+    (float64 for other types). A dense input is copied into pages of an anonymous mapping of the copy's own, which go
+    back to the system when the copy is freed: a copy from the heap of the C library made by the thread of the
+    filter stays in the arena of that thread after it is freed (malloc_trim gives back no top of such an arena), so
+    the memory of the largest block of rows would stay taken for the process after every filter."""
+    if not isinstance(data, np.ndarray):
+        x = np.ascontiguousarray(data[:, index].T if sample_major else data[index])
+        return x if x.dtype in (np.float32, np.float64) else x.astype(np.float64)
+    index = np.asarray(index, dtype=np.int64)
+    n_time = int(data.shape[0] if sample_major else data.shape[1])
+    dtype = data.dtype if data.dtype in (np.float32, np.float64) else np.dtype(np.float64)
+    size = int(len(index)) * n_time * dtype.itemsize
+    if size == 0:
+        return np.empty((len(index), n_time), dtype=dtype)
+    import mmap
+    out = np.frombuffer(mmap.mmap(-1, size), dtype=dtype).reshape(len(index), n_time)
+    if data.dtype == dtype:
+        # (mode 'clip': the indices lie in range, and a take of mode 'raise' writes through a buffer of the size of out)
+        np.take(data.T if sample_major else data, index, axis=0, out=out, mode='clip')
+    else:
+        out[...] = (data[:, index].T if sample_major else data[index])
+    return out
+
+
 def find(source_index, checker_args: dict, device=None, device_csr=None, available: int | None = None,
          devices=None):
     """The degenerate pairs of a call: (i, target, sign) arrays, i the index into source_index. The candidates are the
@@ -2069,11 +2205,7 @@ def find(source_index, checker_args: dict, device=None, device_csr=None, availab
     checker = Checker(**checker_args)
 
     def rows_of(index):
-        x = data[:, index].T if sample_major else data[index]
-        x = np.ascontiguousarray(x)
-        if x.dtype not in (np.float32, np.float64):
-            x = x.astype(np.float64)
-        return torch.from_numpy(x).to(device)
+        return torch.from_numpy(_rows_copy(data, index, sample_major)).to(device)
 
     cond = checker_args['conditions']
     cond_t = None if cond is None or np.shape(cond)[0] == 0 else \

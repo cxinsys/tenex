@@ -2,7 +2,7 @@
 
 The wheel ships independent ``tenex._ext.pseudotime_cpu`` and CUDA
 ``tenex._ext.pseudotime`` modules. A missing or
-incompatible AOT module raises an error. Development builds require an
+incompatible AOT module raises an error. A source checkout requires an
 explicit selection of the JIT build before the first call (the developer hook
 ``pseudotime_jit``: ``tenex._hooks.override(pseudotime_jit="1")``).
 The flags keep every floating-point operation
@@ -26,9 +26,8 @@ _module = None
 _cuda_module = None
 _cuda_runtime_handles = []
 _lock = threading.Lock()
-# 3: single-call DPT details and the PAGA details flag. 2 was used only by
-# unreleased development builds, which lack or differ in these bindings and are
-# therefore rejected.
+# 3: single-call DPT details and the PAGA details flag. A module of ABI 2 lacks
+# or differs in these bindings and is therefore rejected.
 # 4: the exact Monocle 3 bindings and a reduced set of Slingshot diagnostic
 # bindings.
 # 5: independent CPU loading, packaged-resource configuration, build ABI
@@ -439,7 +438,7 @@ def _load(device="cpu"):
                 raise RuntimeError(
                     "Cannot load the TENEX pseudotime AOT extension. "
                     "Automatic JIT fallback is disabled. Install a compatible AOT wheel "
-                    "or, for a development build, explicitly select the JIT build "
+                    "or, in a source checkout, explicitly select the JIT build "
                     "(tenex._hooks.override(pseudotime_jit=\"1\")) before the first call."
                 ) from error
         else:

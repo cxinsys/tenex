@@ -43,17 +43,19 @@ unsigned multivariate_grid(int64_t count) {
 
 // log1p of the integers 0 .. kMultivariateLogTable - 1. An activity that is one of these integers takes its log1p from
 // the table: the same function of the same double, so the same bits as log1p of the value (count data are integers).
+// The function is the fixed log1p of gaussian_te_fixed_math.h, the log1p of the series of the p-values
+// (gaussian_te_multivariate_p_values.h), so the bits do not depend on the CUDA version.
 constexpr int kMultivariateLogTable = 1 << 16;
 
 __global__ void multivariate_log_table(double* table) {
     for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < kMultivariateLogTable; i += blockDim.x * gridDim.x)
-        table[i] = log1p(double(i));
+        table[i] = gaussian_te::fixed_math::log1p(double(i));
 }
 
 __device__ __forceinline__ double multivariate_log1p(double activity, const double* table) {
     if (activity < double(kMultivariateLogTable) && activity == floor(activity) && !signbit(activity))
         return table[int(activity)];
-    return log1p(activity);
+    return gaussian_te::fixed_math::log1p(activity);
 }
 
 // The power of two that scales the deviations of a series before their squares are summed: 0 when the largest
@@ -516,7 +518,7 @@ __global__ void multivariate_scores(const double* gram, const double* cross, con
         const int64_t edge = int64_t(j) * genes + gene;
         correlation[edge] = T(r);
         const double square = r * r;
-        te[edge] = T(-0.5 * (square < 1.0 ? log1p(-square) : -746.0) / 0.69314718055994530942);
+        te[edge] = T(-0.5 * (square < 1.0 ? gaussian_te::fixed_math::log1p(-square) : -746.0) / 0.69314718055994530942);
     }
     if (unstable) {
         // Apply the same pivot check to non-scored columns: y_now (0) and PCs (k + 1 .. p - 1).
@@ -646,15 +648,18 @@ __global__ void eigen_wvector(const double* p, const double* v, const double* ta
 }
 
 // a22 = a22 - (v w' + w v'), the same sum for (r, c) and (c, r), so a stays symmetric
+// The rank-2 update of the trailing matrix: element (r, c) of column c (column-major) less v[r] w[c] + w[r] v[c].
+// The 32 lanes of a warp take 32 consecutive rows r of one column, so their reads and writes are contiguous; each
+// element takes the same operations in either assignment of the threads.
 __global__ void eigen_update(double* a, int n, int i, const double* v, const double* w, const double* tau) {
     const int m = n - i - 1;
-    const int c = blockIdx.x * 32 + threadIdx.x % 32;
-    const int r0 = blockIdx.y * 32;
-    if (c >= m || tau[i] == 0.0) return;
-    const double vc = v[c], wc = w[c];
-    for (int r = r0 + threadIdx.x / 32; r < r0 + 32 && r < m; r += blockDim.x / 32) {
+    const int r = blockIdx.y * 32 + threadIdx.x % 32;
+    const int c0 = blockIdx.x * 32;
+    if (r >= m || tau[i] == 0.0) return;
+    const double vr = v[r], wr = w[r];
+    for (int c = c0 + threadIdx.x / 32; c < c0 + 32 && c < m; c += blockDim.x / 32) {
         double& x = a[int64_t(i + 1 + c) * n + (i + 1 + r)];
-        x = x - (v[r] * wc + w[r] * vc);
+        x = x - (vr * w[c] + wr * v[c]);
     }
 }
 
@@ -2216,7 +2221,7 @@ __device__ __forceinline__ void projection_orders(int8_t* zd, int8_t* ad, int* o
     for (int i = 0; i < N; ++i) wmma::fill_fragment(acc[i], 0);
     for (int g0 = g_begin; g0 < g_end; g0 += 32) {
         __syncthreads();
-        // the rows: four consecutive genes of a row for each work item
+        // the rows: four consecutive genes of a row for each step e of the loop
         for (int e = threadIdx.x; e < rows_block * 8; e += blockDim.x) {
             const int rr = e >> 3, quad = e & 7, g = g0 + 4 * quad;
             double v[4];
@@ -2229,7 +2234,7 @@ __device__ __forceinline__ void projection_orders(int8_t* zd, int8_t* ad, int* o
             for (int u = 0; u < S; ++u)
                 *reinterpret_cast<uint32_t*>(zd + (2 * u + h) * zplane + rr * 16 + within) = words[u];
         }
-        // the axes: 16 bytes of a half for each work item
+        // the axes: 16 bytes of a half for each step e of the loop
         for (int e = threadIdx.x; e < S * axes_block * 2; e += blockDim.x) {
             const int u = e / (axes_block * 2), rest = e - u * (axes_block * 2), pp = rest >> 1, h = rest & 1;
             const int g = g0 + 16 * h;
@@ -2717,9 +2722,10 @@ __device__ __forceinline__ uint64_t multivariate_mix(uint64_t x) {
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebull;
     return x ^ (x >> 31);
 }
+constexpr uint64_t kSketchSeed = 1ull;     // (the stream of the sketch; the kernel is loaded, never launched)
 __global__ void multivariate_sketch(double* q, int64_t size) {
     for (int64_t id = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; id < size; id += int64_t(gridDim.x) * blockDim.x)
-        q[id] = double(int64_t(multivariate_mix(uint64_t(id) + 20261130ull) >> 11)) * 0x1p-53 - 0.5;
+        q[id] = double(int64_t(multivariate_mix(uint64_t(id) + kSketchSeed) >> 11)) * 0x1p-53 - 0.5;
 }
 // y (genes x r, column-major) = c q (c symmetric, column-major)
 __global__ void multivariate_symm_times(const double* c, const double* q, double* y, int genes, int r) {
@@ -3214,7 +3220,8 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
     GTE_CUDA_CHECK(cudaMemcpyAsync(source_of_gene_d.data, source_of_gene.data(), genes * sizeof(int),
                                   cudaMemcpyHostToDevice, stream));
     GTE_CUDA_CHECK(cudaMemsetAsync(invalid.data, 0, sizeof(int), stream));
-    const double decay = half_life > 0.0 ? std::exp(-std::log(2.0) / half_life) : 0.0;
+    // (the exp of the package, the same bits on every host, as the activity of TNX-mHTE)
+    const double decay = half_life > 0.0 ? gaussian_te::fixed_math::exp(-0x1.62e42fefa39efp-1 / half_life) : 0.0;
     MultivariateBuffer<double> log_table(stream, kMultivariateLogTable);
     multivariate_log_table<<<multivariate_grid(kMultivariateLogTable), kThreads, 0, stream>>>(log_table.data);
     GTE_CUDA_CHECK(cudaGetLastError());
@@ -3853,9 +3860,14 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
             // started (the handle that the attempt made is given back)
             if (attempts.planned == 0) {
                 MultivariateNeed need;
+                // a new cuBLAS handle is part of the need only when the call made one, or failed before it took one
+                // and the pool of the device holds none (the check of the p-values before the scores leaves one there)
+                const bool new_handle = attempts.blas.has_value() ? attempts.blas->made()
+                                                                  : !MultivariateBlas::available(device_index);
                 if (attempts.setup_measured) need.bytes = attempts.needed + attempts.setup;
                 else need = multivariate_need_known(device_index, 0, attempts.needed, attempts.cached, attempts.warm,
-                                                    true, attempts.handle_failed, attempts.untouched, attempts.image);
+                                                    new_handle, attempts.handle_failed, attempts.untouched,
+                                                    attempts.image);
                 TORCH_CHECK_VALUE(false, multivariate_need_text("multivariate Gaussian TE", need, attempts.available,
                                                                 device_index, restarts),
                                   " (", multivariate_short_cause(error), ")");

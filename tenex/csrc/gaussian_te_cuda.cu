@@ -2037,6 +2037,12 @@ constexpr int64_t kOutPc = 1, kOutPv = 2, kOutTe32 = 4, kOutPc32 = 8, kOutAll = 
 // and float16 levels of compute()); bits 16 to 23: w > 0 marks the pairs whose 1 - r^2 lies below 10^(-w / 10).
 constexpr int kOutShareShift = 8;
 constexpr int64_t kOutShareMask = int64_t(0xff) << kOutShareShift;
+// 10^(-v / 10) of a share code v (gaussian_te.level_share_code, level_coupling_code): the fixed exp of
+// gaussian_te_fixed_math.h at -(v / 10) ln 10, so the marks of the pairs do not depend on the C library.
+inline double share_of_tenths(int64_t v) {
+    constexpr double kLn10 = 0x1.26bb1bbb55516p+1;    // ln 10 (mpmath at 200 bits, rounded)
+    return gaussian_te::fixed_math::exp(-(double(v) / 10.0) * kLn10);
+}
 constexpr int kOutCouplingShift = 16;
 constexpr int64_t kOutCouplingMask = int64_t(0xff) << kOutCouplingShift;
 
@@ -2095,8 +2101,8 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> finish_device(cudaStream
                      pc.defined() && !pc32 ? pc.data_ptr<double>() : nullptr,
                      pc.defined() && pc32 ? pc.data_ptr<float>() : nullptr,
                      pv.defined() ? pv.data_ptr<double>() : nullptr,
-                     share_tenths ? std::pow(10.0, -double(share_tenths) / 10.0) : 0.0,
-                     coupling_tenths ? std::pow(10.0, -double(coupling_tenths) / 10.0) : 0.0};
+                     share_tenths ? share_of_tenths(share_tenths) : 0.0,
+                     coupling_tenths ? share_of_tenths(coupling_tenths) : 0.0};
     if (L.l > 1) {
         const int64_t nr = rows;
         torch::Tensor SS = torch::empty({std::max<int64_t>(nr * L.l * L.l, 1)}, dopt);
@@ -5844,6 +5850,20 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def("degenerate_projections", &degenerate_projections, pybind11::call_guard<pybind11::gil_scoped_release>(),
                "projections mod both primes and bounds of the samples of the exact filter of the pairs with |r| = 1, "
                "of variables v0 .. v1 (or of every variable over the times u0 .. u1 of a sample-major input)");
+    module.def("degenerate_product_add", &degenerate_product_add, pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "out = (out + A B) mod p in place, of int64 CUDA residues with exact integer sums (the projections of "
+               "the exact filter)");
+    module.def("degenerate_residues", &degenerate_residues, pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "the residues mod both primes of the integers of float32 or float64 CUDA values (the exact filter)");
+    module.def("degenerate_csr_projections", &degenerate_csr_projections,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "(P0, P1, constant): the projections mod both primes and the constant flags of the variables of a CUDA "
+               "CSR by variable at each delta (the exact filter), with exact integer sums");
+    module.def("degenerate_left_null", &degenerate_left_null, pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "(U, full) of the left null spaces mod p of int64 CUDA residues (the exact filter)");
+    module.def("degenerate_pair_flags", &degenerate_pair_flags, pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "(d_zero, flat_free) of the pairs of one set of the exact filter on a GPU (integer determinants mod "
+               "both primes)");
     module.def("moments_size", &moments_size, "float64 moments of a block (row length of the per-chunk moments)");
     module.def("sparse_rows", &sparse_rows, pybind11::call_guard<pybind11::gil_scoped_release>(),
                "sparse cross products of a list of sources with every variable, over the valid columns (out_t: target "

@@ -118,18 +118,17 @@ def allocation_counter(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def reference_shrinkage_profile():
+def reference_shrinkage_profile(request):
     """Path of the stored reference shrinkage profile of Slingshot
-    (slingshot_shrinkage_profile_reference.npy in the directory that TENEX_REFERENCE_DATA names).
+    (slingshot_shrinkage_profile_reference.npy in the folder of the option --reference-data).
 
     Tests that compare with the stored reference results pass it as shrinkage_profile.
     They are skipped when the reference data are not available.
     """
-    import os
-    directory = os.environ.get("TENEX_REFERENCE_DATA")
+    directory = request.config.getoption("--reference-data")
     path = Path(directory) / "slingshot_shrinkage_profile_reference.npy" if directory else None
     if path is None or not path.is_file():
-        pytest.skip("the stored reference shrinkage profile (TENEX_REFERENCE_DATA) is not available")
+        pytest.skip("the stored reference shrinkage profile (--reference-data) is not available")
     return path
 
 
@@ -145,6 +144,13 @@ def pytest_addoption(parser):
                           "folder with one folder per case; test_monocle3_preprocess.py)")
     parser.addoption("--reference-openblas", default=None,
                      help="the libopenblasp-r0.3.34.so of the Slingshot reference (test_native_blas_parts.py)")
+    parser.addoption("--reference-data", default=None,
+                     help="folder of the stored Slingshot reference files (slingshot_api_reference/reference.json, "
+                          "slingshot_curve_options_reference.json, slingshot_shrinkage_profile_reference.npy; "
+                          "test_slingshot_reference_fixtures.py)")
+    parser.addoption("--require-exclusive-gpu", action="store_true", default=False,
+                     help="fail an exclusive_gpu test that finds another process on its GPU instead of skipping it "
+                          "(release runs: a skip cannot hide a regression)")
 
 
 def _children_import_the_session_tenex():
@@ -195,6 +201,10 @@ def _children_start_in_the_tests_folder():
 
 def pytest_configure(config):
     _children_import_the_session_tenex()
+    import exclusive_gpu
+    import suite_options
+    exclusive_gpu.REQUIRE_EXCLUSIVE_GPU = bool(config.getoption("--require-exclusive-gpu"))
+    suite_options.REFERENCE_DATA = config.getoption("--reference-data")
     config.addinivalue_line("markers", "cuda: requires CUDA GPU")
     config.addinivalue_line("markers", "source_tree: reads or compiles files of the source checkout")
     config.addinivalue_line("markers", "exclusive_gpu: needs the whole GPU: runs alone, after the parallel chunks")

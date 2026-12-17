@@ -41,9 +41,6 @@ namespace bartlett {
 constexpr int kBlock = 64;                                   // terms of a block of a FixedSum
 constexpr int kMaxDifferences = kMaxSourceLags * (kMaxSourceLags - 1) / 2;   // distinct lag differences
 constexpr int kJacobiSweeps = 6;
-constexpr double kBetaEpsilon = 0x1p-52;                     // the continued fraction stops at |delta - 1| < this
-constexpr double kBetaTiny = 0x1p-1000;
-constexpr int kBetaMaxIterations = 100000;
 constexpr double kStirlingFrom = 10.0;                       // log B(a, b) by the Stirling series from a = 10 on
 constexpr int kMaxAngle = 41;                                // FFT lengths up to 2^41
 
@@ -175,7 +172,7 @@ GTE_HOST_DEVICE double cos_weight(const double* wr, int64_t k, int64_t D, int64_
 GTE_HOST_DEVICE double frequency_weight(int64_t k, int64_t half) { return (k == 0 || k == half) ? 1.0 : 2.0; }
 
 // ---------------------------------------------------------------- t / F tail
-// D(a, b) = lgamma(a + b) - lgamma(a), a > 0, b in {1/2, 1, 3/2, 2}: for a >= 10
+// D(a, b) = lgamma(a + b) - lgamma(a), a > 0, b > 0 (b in {1/2, 1, 3/2, 2} for f_tail): for a >= 10
 // (a - 1/2) log1p(b / a) + b log1p((a + b) - 1) - b + phi(a + b) - phi(a), phi(z) = (1 / z) sum_k stirling[k] / z^(2k)
 // (Horner in 1 / z^2 from the last term); below 10 D(a, b) = D(a + n, b) - sum_{i < n} log1p(b / (a + i)),
 // n = ceil(10 - a), the sum in order of i.
@@ -197,58 +194,127 @@ GTE_HOST_DEVICE double log_beta_difference(double a, double b) {
     return d - shift;
 }
 
-// The continued fraction of I_x(a, b) (modified Lentz); iterations receives the iteration that met the stop rule.
-GTE_HOST_DEVICE double beta_continued_fraction(double a, double b, double x, int* iterations) {
-    const double qab = a + b, qap = a + 1.0, qam = a - 1.0;
-    double c = 1.0;
-    double d = 1.0 - qab * x / qap;
-    if (fabs(d) < kBetaTiny) d = kBetaTiny;
-    d = 1.0 / d;
-    double h = d;
-    int m = 1;
-    for (; m <= kBetaMaxIterations; ++m) {
-        const double mm = double(m), m2 = 2.0 * mm;
-        double aa = mm * (b - mm) * x / ((qam + m2) * (a + m2));
-        double d1 = 1.0 + aa * d;
-        if (fabs(d1) < kBetaTiny) d1 = kBetaTiny;
-        double c1 = 1.0 + aa / c;
-        if (fabs(c1) < kBetaTiny) c1 = kBetaTiny;
-        d1 = 1.0 / d1;
-        const double h1 = h * (d1 * c1);
-        aa = -(a + mm) * (qab + mm) * x / ((a + m2) * (qap + m2));
-        double d2 = 1.0 + aa * d1;
-        if (fabs(d2) < kBetaTiny) d2 = kBetaTiny;
-        double c2 = 1.0 + aa / c1;
-        if (fabs(c2) < kBetaTiny) c2 = kBetaTiny;
-        d2 = 1.0 / d2;
-        const double delta = d2 * c2;
-        h = h1 * delta;
-        c = c2;
-        d = d2;
-        if (fabs(delta - 1.0) < kBetaEpsilon) break;
-    }
-    if (iterations) *iterations = m > kBetaMaxIterations ? kBetaMaxIterations : m;
-    return h;
+// ---------------------------------------------------------------- regularized incomplete beta
+// For 0 < x < 1 (Abramowitz and Stegun 1964, 26.5.8; DLMF 8.17.22 and 8.17.23)
+//   I_x(a, b) = x^a (1 - x)^b / (a B(a, b) S),   S = 1 + c_1 / (1 + c_2 / (1 + c_3 / (1 + ...))),
+//   c_n = e_n x / ((a + n - 1)(a + n)),   e_n = k (b - k) for n = 2k,   e_n = -(a + k)(a + b + k) for n = 2k + 1.
+// S converges fast for x < (a + 1) / (a + b + 2) (DLMF 8.17(v)); above, the symmetry I_x(a, b) = 1 - I_(1-x)(b, a)
+// (DLMF 8.17.4) takes the fraction of the other side.
+// S is evaluated forward by the modified Lentz method (W. J. Lentz, Appl. Opt. 15, 668, 1976; I. J. Thompson and
+// A. R. Barnett, J. Comput. Phys. 64, 490, 1986). With the convergents S_n = A_n / B_n of the three-term recurrences
+// A_n = A_(n-1) + c_n A_(n-2), B_n = B_(n-1) + c_n B_(n-2) (A_0 = B_0 = 1, A_(-1) = 1, B_(-1) = 0), the ratios
+// numerator_ratio_n = A_n / A_(n-1) = 1 + c_n / numerator_ratio_(n-1) (numerator_ratio_0 = 1) and
+// denominator_ratio_n = B_(n-1) / B_n = 1 / (1 + c_n denominator_ratio_(n-1)) (denominator_ratio_0 = 0) give
+// S_n = S_(n-1) step_n, step_n = numerator_ratio_n denominator_ratio_n, from S_0 = 1. A ratio whose value or
+// denominator is exactly zero takes kFractionFloor instead (Thompson and Barnett). The evaluation stops at the first n
+// with |step_n - 1| < kFractionTolerance, the spacing of the float64 values at 1 (or with a NaN step), or at
+// n = kFractionMaxTerms, a bound on the work only: the tails of F(m, df), m = 1 .. 4, df = 1 .. 1e8 take at most 114
+// terms (1,395,360 points of Q from 1e-12 to 1e300).
+constexpr double kFractionTolerance = 0x1p-52;
+constexpr double kFractionFloor = 0x1p-1000;
+constexpr int kFractionMaxTerms = 1 << 18;
+
+// c_n of the fraction S of I_x(a, b), n >= 1.
+GTE_HOST_DEVICE double incomplete_beta_coefficient(double a, double b, double x, int n) {
+    const double k = double(n / 2);
+    const double e = (n % 2 == 0) ? k * (b - k) : -((a + k) * ((a + b) + k));
+    return (e * x) / ((a + double(n - 1)) * (a + double(n)));
 }
 
-// Upper tail of F(m, df) at Q / m (the two-sided t tail at sqrt(Q) for m = 1): I_x(df / 2, m / 2), x = df / (df + Q),
-// log x = -log1p(Q / df), log(1 - x) = -log1p(df / Q); clamped to [kSmallestPValue, 1]; 1 for Q <= 0.
+// S of I_x(a, b) by the modified Lentz method; terms (null, or a counter) receives the number of terms taken.
+GTE_HOST_DEVICE double incomplete_beta_fraction(double a, double b, double x, int* terms) {
+    double value = 1.0, numerator_ratio = 1.0, denominator_ratio = 0.0;
+    int n = 0;
+    while (n < kFractionMaxTerms) {
+        ++n;
+        const double c = incomplete_beta_coefficient(a, b, x, n);
+        numerator_ratio = 1.0 + c / numerator_ratio;
+        if (numerator_ratio == 0.0) numerator_ratio = kFractionFloor;
+        double inverse_ratio = 1.0 + c * denominator_ratio;
+        if (inverse_ratio == 0.0) inverse_ratio = kFractionFloor;
+        denominator_ratio = 1.0 / inverse_ratio;
+        const double step = numerator_ratio * denominator_ratio;
+        value = value * step;
+        const double change = step - 1.0;
+        if (!(change >= kFractionTolerance) && !(change <= -kFractionTolerance)) break;   // also stops on a NaN
+    }
+    if (terms) *terms = n;
+    return value;
+}
+
+// ---------------------------------------------------------------- t / F tail
+// Upper tail of F(m, df) at Q / m (the two-sided t tail at sqrt(Q) for m = 1): p = I_x(a, b), a = df / 2, b = m / 2,
+// x = df / (df + Q). The common factor x^a (1 - x)^b / B(a, b) is exp(a log x + b log(1 - x) - log B(a, b)) with
+// log x = -log1p(Q / df), log(1 - x) = -log1p(df / Q) and log B(a, b) = lgamma(m / 2) - D(a, b); then
+// p = factor / (a S(a, b, x)) for x < (a + 1) / (a + b + 2), else p = 1 - factor / (b S(b, a, 1 - x)) with
+// 1 - x = Q / (df + Q). p is clamped to [kSmallestPValue, 1]; 1 for Q <= 0 (or NaN). Degrees of freedom that are NaN,
+// infinite or at most 0 give NaN, and so does a tail that the arithmetic cannot evaluate (a NaN from an overflow at
+// df near the float64 limit): never the smallest p-value. iterations (null, or a counter) receives the number of
+// terms of the fraction (0 when none is evaluated).
 GTE_HOST_DEVICE double f_tail(double Q, double df, int m, int* iterations = nullptr) {
     if (iterations) *iterations = 0;
+    if (!(df > 0.0 && df <= std::numeric_limits<double>::max())) return std::numeric_limits<double>::quiet_NaN();
     if (!(Q > 0.0)) return 1.0;
     const double a = 0.5 * df, b = 0.5 * double(m);
     const double log_x = -fixed_math::log1p(Q / df);
-    const double log_1mx = -fixed_math::log1p(df / Q);
-    const double x = df / (df + Q);
+    const double log_one_minus_x = -fixed_math::log1p(df / Q);
     const double log_beta = constants().lgamma_half[m] - log_beta_difference(a, b);
-    const double front = fixed_math::exp((a * log_x + b * log_1mx) - log_beta);
+    const double factor = fixed_math::exp((a * log_x + b * log_one_minus_x) - log_beta);
+    const double x = df / (df + Q);
     double p;
     if (x < (a + 1.0) / (a + b + 2.0)) {
-        p = front * beta_continued_fraction(a, b, x, iterations) / a;
+        p = factor / (a * incomplete_beta_fraction(a, b, x, iterations));
     } else {
-        p = 1.0 - front * beta_continued_fraction(b, a, Q / (df + Q), iterations) / b;
+        p = 1.0 - factor / (b * incomplete_beta_fraction(b, a, Q / (df + Q), iterations));
     }
+    if (p != p) return p;
     if (!(p >= kSmallestPValue)) p = kSmallestPValue;
+    if (p > 1.0) p = 1.0;
+    return p;
+}
+
+// ---------------------------------------------------------------- F tail of real degrees of freedom
+// log(2 pi) / 2 (mpmath at 200 bits, rounded).
+constexpr double kHalfLogTwoPi = 0x1.d67f1c864beb5p-1;
+
+// lgamma(v) for v >= 1/2: with w = v + n, n = ceil(kStirlingFrom - v) for v below kStirlingFrom (else 0),
+// lgamma(w) = (w - 1/2) log w - w + log(2 pi) / 2 + phi(w) (stirling_phi), log w = log1p(w - 1), minus the sum over
+// i < n, in order of i, of log(v + i) = log1p((v + i) - 1). Each difference with 1 is exact: v + i and w are at least
+// 1/2.
+GTE_HOST_DEVICE double log_gamma(double v) {
+    const double n = v < kStirlingFrom ? ceil(kStirlingFrom - v) : 0.0;
+    double shift = 0.0;
+    for (int i = 0; double(i) < n; ++i) shift = shift + fixed_math::log1p((v + double(i)) - 1.0);
+    const double w = v + n;
+    return ((((w - 0.5) * fixed_math::log1p(w - 1.0)) - w) + (kHalfLogTwoPi + stirling_phi(w))) - shift;
+}
+
+// Upper tail of F(d, d S) at f for real d >= 1 and S >= 1 (the F law of the Gaussian surrogate test: a scaled chi-square
+// variable of d degrees of freedom over the mean of S independent draws of the same law): p = I_x(a, b), a = d S / 2,
+// b = d / 2, x = S / (S + f). The common factor x^a (1 - x)^b / B(a, b) is exp(a log x + b log(1 - x) - log B(a, b))
+// with log x = -log1p(f / S), log(1 - x) = -log1p(S / f) and log B(a, b) = log_gamma(b) - D(a, b); then, with the
+// fraction of incomplete_beta_fraction on the side where it converges, p = factor / (a S(a, b, x)) for
+// x < (a + 1) / (a + b + 2), else p = 1 - factor / (b S(b, a, 1 - x)) with 1 - x = f / (S + f). p is 1 for f <= 0 (or
+// NaN), 0 when x is 0, and otherwise clamped to [0, 1]. d or S NaN, infinite or at most 0 give NaN, and a NaN of the
+// arithmetic stays NaN: never a significant value.
+GTE_HOST_DEVICE double f_ratio_tail(double f, double d, double S) {
+    const double largest = std::numeric_limits<double>::max();
+    if (!(d > 0.0 && d <= largest && S > 0.0 && S <= largest)) return std::numeric_limits<double>::quiet_NaN();
+    if (!(f > 0.0)) return 1.0;
+    const double x = S / (S + f);
+    if (!(x > 0.0)) return 0.0;
+    const double a = 0.5 * d * S, b = 0.5 * d;
+    const double log_x = -fixed_math::log1p(f / S);
+    const double log_one_minus_x = -fixed_math::log1p(S / f);
+    const double log_beta = log_gamma(b) - log_beta_difference(a, b);
+    const double factor = fixed_math::exp((a * log_x + b * log_one_minus_x) - log_beta);
+    double p;
+    if (x < (a + 1.0) / (a + b + 2.0)) {
+        p = factor / (a * incomplete_beta_fraction(a, b, x, nullptr));
+    } else {
+        p = 1.0 - factor / (b * incomplete_beta_fraction(b, a, f / (S + f), nullptr));
+    }
+    if (p < 0.0) p = 0.0;
     if (p > 1.0) p = 1.0;
     return p;
 }

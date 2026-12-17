@@ -3,13 +3,14 @@ fresh child process, so that the state that earlier tests leave in the process (
 of the device with its limits) does not move the boundary. The child finds a shared GPU in two ways. These are the
 compute processes that NVML lists before the case and after the call (other than the child and the test process that
 waits for it), and free memory more than one page off the plan right after the ballast and right after the call
-(which also covers processes that NVML does not show). The case is then skipped with a message naming it, and
-TENEX_REQUIRE_EXCLUSIVE_GPU=1 (release runs) turns that skip into a failure, so that a skip cannot hide a regression.
+(which also covers processes that NVML does not show). The case is then skipped with a message naming it, and the
+pytest option --require-exclusive-gpu (release runs) turns that skip into a failure, so that a skip cannot hide a
+regression.
 
 The child also watches its own context (Watch): free memory that moved with the child's own use of the device (its
 NVML usage beyond the planned allocations: a lazily loaded kernel module, a cuBLAS workspace) or a change of the stack
 size limit of its context (cuCtxGetLimit) is reported as growth of the child itself, a defect of the test, and fails
-the test whatever TENEX_REQUIRE_EXCLUSIVE_GPU says."""
+the test whatever --require-exclusive-gpu says."""
 import ctypes
 import json
 import os
@@ -21,6 +22,9 @@ import pytest
 
 PAGE = 2 << 20
 TESTS = str(Path(__file__).resolve().parent)
+# whether a shared GPU fails an exclusive_gpu test instead of skipping it (the pytest option --require-exclusive-gpu,
+# set by conftest.pytest_configure)
+REQUIRE_EXCLUSIVE_GPU = False
 
 
 # --- the child process -----------------------------------------------------------------------------------------------
@@ -51,6 +55,45 @@ def check_free(expected, stage, device=0):
     if abs(now - expected) > PAGE:
         report({"shared": f"GPU {device} is shared (free memory moved by {now - expected} bytes {stage})"})
     return now
+
+
+class OthersWatch:
+    """The compute processes of other programs on GPU ``device`` while a call runs, listed by NVML every ``period``
+    seconds from a thread (other_processes without this child and the test process that waits for it), so that a
+    process that starts and ends during the call is seen too. check(stage) reports a shared GPU when one was listed."""
+
+    def __init__(self, device=0, period=0.05):
+        import threading
+        self.device = device
+        self.period = period
+        self.most = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _count(self):
+        from tenex.gaussian_te_paths import other_processes
+        others = other_processes([self.device], exclude=(os.getppid(),))
+        return 0 if not others else int(others.get(self.device, 0))
+
+    def _run(self):
+        while not self._stop.is_set():
+            self.most = max(self.most, self._count())
+            self._stop.wait(self.period)
+
+    def __enter__(self):
+        self.most = self._count()
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join()
+        self.most = max(self.most, self._count())
+        return False
+
+    def check(self, stage):
+        if self.most:
+            report({"shared": f"GPU {self.device} is shared ({self.most} processes of other programs {stage})"})
 
 
 # The models on which the device alone may give one page more than the page rule counts (docs/compute.md, "Alone on its
@@ -267,7 +310,7 @@ def child_code(code, hooks=None):
 
 def run_child(code, *arguments, timeout=600):
     """Run ``code`` in a fresh Python process with these arguments (the helpers of this module importable) and return
-    its result; a shared GPU skips the test, or fails it under TENEX_REQUIRE_EXCLUSIVE_GPU=1, and growth of the child
+    its result; a shared GPU skips the test, or fails it under --require-exclusive-gpu, and growth of the child
     itself fails it. The child gets the hooks of this process (child_code)."""
     path = os.pathsep.join(item for item in (TESTS, os.environ.get("PYTHONPATH")) if item)
     out = subprocess.run([sys.executable, "-c", child_code(code), *arguments], capture_output=True, text=True,
@@ -279,7 +322,7 @@ def run_child(code, *arguments, timeout=600):
                     "(not a shared GPU)")
     if "shared" in result:
         message = f"{result['shared']}: this exact-boundary test needs the GPU alone (exclusive_gpu)"
-        if os.environ.get("TENEX_REQUIRE_EXCLUSIVE_GPU") == "1":
-            pytest.fail(message + "; TENEX_REQUIRE_EXCLUSIVE_GPU=1 makes this a failure")
+        if REQUIRE_EXCLUSIVE_GPU:
+            pytest.fail(message + "; --require-exclusive-gpu makes this a failure")
         pytest.skip(message)
     return result

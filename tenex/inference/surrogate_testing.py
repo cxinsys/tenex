@@ -2076,9 +2076,10 @@ def _tail_p_values(z: np.ndarray, counts, n_pool: int) -> np.ndarray:
     ``counts``: min(1 / (1 + n_pool), max(m, c / (1 + n_pool) * exp(-(z - u) / e))), with m the smallest positive
     float32. u is the highest grid point with at least _TAIL_EXCEEDANCES pool values at or above it, c their number
     and e their mean excess over u, with every value at the middle of its cell. Without such a point, or with pool
-    values from 256 on, the p-values stay 1 / (1 + n_pool). The arithmetic is that of the native routes (the exp of
-    the C library, the same operations in the same order)."""
-    import math
+    values from 256 on, the p-values stay 1 / (1 + n_pool). The arithmetic is that of the native routes: the same
+    operations in the same order, with the fixed exp of gaussian_te_fixed_math.h (through the binding fixed_math of
+    the CPU Gaussian extension), so every route gives the same bits on every host."""
+    from tenex import gaussian_te
     counts = np.asarray(counts, dtype=np.int64).reshape(-1)
     floor_p = 1.0 / (1.0 + float(n_pool))
     at_or_above = np.cumsum(counts[::-1])[::-1]
@@ -2090,8 +2091,9 @@ def _tail_p_values(z: np.ndarray, counts, n_pool: int) -> np.ndarray:
     scale = float(c + 2 * rest) / (2.0 * _TAIL_GRID * float(c))
     u = float(t) / _TAIL_GRID
     lead = float(c) / (1.0 + float(n_pool))
-    return np.array([min(floor_p, max(_TAIL_SMALLEST, lead * math.exp(-(float(v) - u) / scale)))
-                     for v in np.asarray(z).reshape(-1)])
+    argument = -(np.asarray(z, dtype=np.float64).reshape(-1) - u) / scale
+    fitted = lead * gaussian_te._module(False).fixed_math('exp', torch.from_numpy(np.ascontiguousarray(argument))).numpy()
+    return np.minimum(floor_p, np.maximum(_TAIL_SMALLEST, fitted))
 
 
 # The queries of a window of the pooled p-values on the device (a test hook; None: planned, _pooled_query_window).
@@ -3670,13 +3672,100 @@ def _cgroup_count(token: bytes) -> int | None:
     return min(int(digits or b'0'), _COUNT_LIMIT)
 
 
+# Pages that the kernel charges to a cgroup at once on one CPU and keeps there for the next allocations of the cgroup on
+# that CPU (MEMCG_CHARGE_BATCH of the memory controller, include/linux/memcontrol.h): memory.current counts them while
+# no page holds them yet, a CPU that runs a task of the cgroup for the first time takes a batch, and the cached batches
+# of the other CPUs are given back only after an allocation at the limit failed, which can end in the out-of-memory
+# killer first (a cgroup with a few MB to spare ended so, 64 CPUs, measured). The room leaves one batch for each CPU on
+# which the process can run (_usable_cpus).
+_MEMCG_CHARGE_BATCH = 64
+
+
+def _cpu_list_count(text: str) -> int | None:
+    """The CPUs of a CPU list of the kernel ("0-3,8,10-11"), or None for a text that is not one."""
+    count = 0
+    for part in text.strip().split(','):
+        if not part:
+            continue
+        bounds = part.split('-')
+        if len(bounds) > 2 or not all(b.isdigit() for b in bounds):
+            return None
+        first, last = int(bounds[0]), int(bounds[-1])
+        if last < first:
+            return None
+        count += last - first + 1
+    return count or None
+
+
+def _cgroup_cpus(proc_cgroup: str = '/proc/self/cgroup', root: str = '/sys/fs/cgroup') -> int | None:
+    """The CPUs that the cpuset of the cgroup of this process allows (cgroup v2 cpuset.cpus.effective, cgroup v1
+    cpuset.effective_cpus of the cpuset controller), or None where no cpuset file tells."""
+    try:
+        with open(proc_cgroup) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        parts = line.split(':', 2)
+        if len(parts) != 3:
+            continue
+        if parts[1] == '':
+            name = root + ('' if parts[2] == '/' else parts[2]) + '/cpuset.cpus.effective'
+        elif 'cpuset' in parts[1].split(','):
+            name = root + '/cpuset' + ('' if parts[2] == '/' else parts[2]) + '/cpuset.effective_cpus'
+        else:
+            continue
+        try:
+            with open(name) as f:
+                count = _cpu_list_count(f.read())
+        except OSError:
+            continue
+        if count is not None:
+            return count
+    return None
+
+
+def _usable_cpus() -> int:
+    """The CPUs on which the tasks of this process can take charges: the smallest of the configured CPUs, the online
+    CPUs, the CPUs of the affinity mask of the process and those of the cpuset of its cgroup (each where the platform
+    tells it), at least 1."""
+    counts = []
+    for name in ('SC_NPROCESSORS_CONF', 'SC_NPROCESSORS_ONLN'):
+        try:
+            value = int(os.sysconf(name))
+        except (ValueError, OSError, AttributeError):
+            continue
+        if value > 0:
+            counts.append(value)
+    try:
+        counts.append(len(os.sched_getaffinity(os.getpid())))
+    except (AttributeError, OSError):
+        pass
+    cpuset = _cgroup_cpus()
+    if cpuset is not None:
+        counts.append(cpuset)
+    if not counts:
+        counts.append(os.cpu_count() or 1)
+    return max(1, min(counts))
+
+
+def _charge_batches() -> int:
+    """The bytes of one charge batch (_MEMCG_CHARGE_BATCH pages) for each CPU on which the process can run
+    (_usable_cpus)."""
+    try:
+        page = int(os.sysconf('SC_PAGE_SIZE'))
+    except (ValueError, OSError, AttributeError):
+        page = 4096
+    return _usable_cpus() * _MEMCG_CHARGE_BATCH * max(1, page)
+
+
 def _cgroup_room_bytes(proc_cgroup: str = '/proc/self/cgroup', root: str = '/sys/fs/cgroup') -> int | None:
     """The memory that the cgroups of this process leave (a container or a batch job): the smallest limit minus usage
     over the cgroup of the process and its parents, or None without a limit (the rule of the native pipeline). The
-    usage leaves out the file cache that the kernel reclaims when the cgroup reaches its limit (_RECLAIMABLE_FILE):
-    cgroup v2 memory.max - (memory.current - (active_file + inactive_file - file_dirty - file_writeback)), cgroup v1
-    memory.limit_in_bytes - (memory.usage_in_bytes - (total_active_file + total_inactive_file - total_dirty -
-    total_writeback)), the keys of memory.stat. ``proc_cgroup`` and ``root`` name the files of the process (the v1
+    usage leaves out the file cache that the kernel reclaims when the cgroup reaches its limit (_RECLAIMABLE_FILE) and
+    counts one charge batch for each CPU (_charge_batches): cgroup v2 memory.max - (memory.current - (active_file +
+    inactive_file - file_dirty - file_writeback)) - batches, cgroup v1 memory.limit_in_bytes - (memory.usage_in_bytes -
+    (total_active_file + total_inactive_file - total_dirty - total_writeback)) - batches, the keys of memory.stat. ``proc_cgroup`` and ``root`` name the files of the process (the v1
     controller lies in ``root``/memory). The files are read as bytes: the lines of ``proc_cgroup`` are split at newlines
     (a trailing carriage return dropped), a cgroup path is taken as it is written, its parent ends at its last '/'
     ('/' for a path with no other '/'), and a path with a NUL byte names no file."""
@@ -3729,9 +3818,10 @@ def _cgroup_room_bytes(proc_cgroup: str = '/proc/self/cgroup', root: str = '/sys
             limit = number(folder + names[0])
             usage = number(folder + names[1])
             if limit is not None and 0 <= limit < (1 << 60) and usage is not None:
-                # the reclaimable file cache of the cgroup is room, not usage
+                # the reclaimable file cache of the cgroup is room, not usage; the charges that the CPUs may batch
+                # for the cgroup are not (_charge_batches)
                 cache = reclaimable(folder + b'/memory.stat', v2)
-                left = max(0, limit - max(0, usage - cache))
+                left = max(0, limit - max(0, usage - cache) - _charge_batches())
                 room = left if room is None else min(room, left)
             if path in (b'', b'/'):
                 break
@@ -3742,7 +3832,8 @@ def _cgroup_room_bytes(proc_cgroup: str = '/proc/self/cgroup', root: str = '/sys
 
 def _available_host_bytes() -> int | None:
     """Available host memory: MemAvailable on Linux, or the room that a cgroup memory limit leaves when that is
-    smaller (a container or a batch job, _cgroup_room_bytes), or None if unknown."""
+    smaller (a container or a batch job, _cgroup_room_bytes; an emulated host of the tests, _emulated_host_room), or
+    None if unknown."""
     value = None
     try:
         with open('/proc/meminfo') as f:
@@ -3761,7 +3852,58 @@ def _available_host_bytes() -> int | None:
     room = _cgroup_room_bytes()
     if room is not None and (value is None or room < value):
         value = room
+    emulated = _emulated_host_room()
+    if emulated is not None and (value is None or emulated < value):
+        value = emulated
     return value
+
+
+def _release_free_heap() -> None:
+    """Give the freed memory that the C library keeps in the heap of the process back to the system (malloc_trim of
+    the GNU C library; nothing elsewhere), so that the available host memory counts it: a selection after an estimator
+    on the CPU can reuse it, and the check of its plan reads it."""
+    import ctypes
+    import sys
+    if not sys.platform.startswith('linux'):
+        return
+    try:
+        trim = ctypes.CDLL(None).malloc_trim
+    except (OSError, AttributeError):
+        return
+    trim.argtypes = [ctypes.c_size_t]
+    trim(0)
+
+
+def _resident_bytes() -> int | None:
+    """The resident memory of this process: Rss of /proc/self/smaps_rollup, which the kernel counts from the page
+    tables (exact), else /proc/self/statm (per-CPU counters that the kernel reports approximately, several MB low on a
+    host of many CPUs), or None where it is unknown."""
+    import os
+    try:
+        with open('/proc/self/smaps_rollup') as f:
+            for line in f:
+                if line.startswith('Rss:'):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        with open('/proc/self/statm') as f:
+            return int(f.read().split()[1]) * int(os.sysconf('SC_PAGE_SIZE'))
+    except (OSError, ValueError, IndexError, AttributeError):
+        return None
+
+
+def _emulated_host_room() -> int | None:
+    """The room of an emulated host for the tests (the hook host_capacity of tenex._hooks, "capacity:base": a host of
+    capacity bytes whose use is the resident memory of this process above base bytes, as a cgroup limit counts it),
+    or None without the hook."""
+    from tenex import _hooks
+    text = _hooks.get('host_capacity')
+    if not text:
+        return None
+    capacity, base = (int(v) for v in str(text).split(':'))
+    resident = _resident_bytes()
+    return max(0, capacity - max(0, (resident or base) - base))
 
 
 def _source_shift_pairs(n_vars: int, device, max_pairs: int | None = None, pair_bytes: int = 0,

@@ -267,6 +267,7 @@ def native_ext_modules(cpu_only=False):
     )
     gaussian_te_cpu = CppExtension(
         name="tenex._ext.gaussian_te_cpu", sources=["tenex/csrc/gaussian_te_cpu.cpp"],
+        depends=["tenex/csrc/mapped_fdr.h"],
         include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")],
         extra_compile_args=["/O2", "/fp:strict"] if os.name == "nt" else ["-O3", "-ffp-contract=off"],
         extra_link_args=strip_debug,
@@ -396,6 +397,34 @@ def native_ext_modules(cpu_only=False):
     ])
 
 
+_LOCAL_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
+
+
+def local_headers(sources, root):
+    """The headers of the package that ``sources`` include, directly or through other such headers (each resolved
+    next to the file that includes it, else in tenex/csrc), as paths relative to ``root``: the depends of an extension,
+    so that a build without ninja compiles it again when one of them changed."""
+    csrc = root / "tenex" / "csrc"
+    found = set()
+    stack = [root / source for source in sources]
+    while stack:
+        path = stack.pop()
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        for name in _LOCAL_INCLUDE.findall(text):
+            for folder in (path.parent, csrc):
+                header = (folder / name).resolve()
+                if header.is_file():
+                    if header not in found:
+                        found.add(header)
+                        stack.append(header)
+                    break
+    return sorted(str(header.relative_to(root)).replace(os.sep, "/") for header in found
+                  if root in header.parents)
+
+
 def add_build_tag(extensions):
     """Compile the build tag of tenex/_build_tag.py (version and digest of the native sources) into every
     extension. The loader of tenex/kernels/_loader.py refuses a module whose tag differs from its package. The
@@ -410,6 +439,8 @@ def add_build_tag(extensions):
     if not path.is_file() or path.read_text() != source:
         path.write_text(source)
     for extension in extensions:
+        # (every header of the package that the extension includes; the lists given above are kept)
+        extension.depends = sorted(set(extension.depends) | set(local_headers(extension.sources, root)))
         extension.sources = list(extension.sources) + ["build/tenex_build_tag.cpp"]
         if os.name == "nt":
             # The linker keeps the unreferenced constant.

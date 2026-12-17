@@ -1,26 +1,27 @@
 """Numerical regression against stored Slingshot 2.20.0 reference values.
 
-The reference files are not part of the source distribution. TENEX_REFERENCE_DATA names
-the directory that holds them (slingshot_api_reference/reference.json,
+The reference files are not part of the source distribution. The pytest option --reference-data
+names the directory that holds them (slingshot_api_reference/reference.json,
 slingshot_curve_options_reference.json and the stored reference shrinkage profile
 slingshot_shrinkage_profile_reference.npy, passed as shrinkage_profile); the module is
-skipped when it is not set.
+skipped when it is not given.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+import suite_options
 
-REFERENCE_DATA = os.environ.get("TENEX_REFERENCE_DATA")
+
+REFERENCE_DATA = suite_options.REFERENCE_DATA
 if not REFERENCE_DATA:
-    pytest.skip("TENEX_REFERENCE_DATA (directory of the reference files) is not set",
+    pytest.skip("--reference-data (directory of the reference files) is not given",
                 allow_module_level=True)
 REFERENCE_PATH = Path(REFERENCE_DATA) / "slingshot_api_reference" / "reference.json"
 REFERENCE = json.loads(REFERENCE_PATH.read_text(encoding="utf-8"))

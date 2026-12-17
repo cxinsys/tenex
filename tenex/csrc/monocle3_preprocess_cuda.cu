@@ -1732,18 +1732,26 @@ void start_call(c10::DeviceIndex device, const mp::Counts& counts, const double*
             if (!tiny_excluded(counts, size_factors, settings))
                 phases = std::max(phases, tiny_host_bytes(b, settings) + (details ? 8 * nnz : 0));
             // the SVD: the plan of the estimated times, or, when the host does not hold the call with it, the plan that
-            // keeps both forms on the device as far as the device holds them (the same bits, only the time changes)
+            // keeps both forms on the device as far as the device holds them (the same bits, only the time changes).
+            // The two plans are compared with pass 2 in its smallest batches (the longest row of a cell in a batch,
+            // to which the check below lowers the batches), so that the plan of the SVD changes only when its host
+            // arrays are what the host does not hold, not when smaller batches of pass 2 would fit or another phase
+            // exceeds the host either way.
             auto svd_phase_of = [&](const SvdPlan& plan) {
                 return std::max(statistics_phase, svd_host_bytes(shape, plan, b.k) + stats_values);
+            };
+            const int64_t least_pieces = forms_on_host ? std::min(pieces, b.longest_row) : pieces;
+            auto least_need = [&](const SvdPlan& plan) {
+                const int64_t pages = held + std::max({phases, svd_phase_of(plan), pass2_fixed + 12 * least_pieces});
+                return pages + pages / 512;
             };
             SvdPlan svd = choose_svd_plan(shape, svd_room, device);
             // (the vectors of call_bounds and tiny_excluded given back before the room is read)
             return_free_host_memory();
             const int64_t host_room = tnx_pt::memory::available_host_bytes();
-            const int64_t with_svd = held + std::max({phases, svd_phase_of(svd), pass2_fixed + 12 * pieces});
-            if (host_room >= 0 && with_svd + with_svd / 512 > host_room) {
+            if (host_room >= 0 && least_need(svd) > host_room) {
                 const SvdPlan kept_on_device = choose_svd_plan(shape, svd_room, device, true);
-                if (svd_phase_of(kept_on_device) < svd_phase_of(svd)) svd = kept_on_device;
+                if (least_need(kept_on_device) < least_need(svd)) svd = kept_on_device;
             }
             call_plan().svd = svd;
             call_plan().svd_planned = true;

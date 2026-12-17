@@ -240,6 +240,9 @@ def _device_output(held):
     output exists."""
     from tenex.gaussian_te import SourceRows
 
+    if isinstance(held, SourceRows) and isinstance(held.rows, np.memmap):
+        from tenex._storage import current
+        return _SourceRowsOutput(torch.from_numpy(held.rows), held.src_idx, held.n, held.fill, current.get())
     if isinstance(held, SourceRows) and held.device is not None:
         return _SourceRowsOutput(held.device, held.src_idx, held.n, held.fill)
     return held.device if held.device is not None else held.get()

@@ -33,6 +33,76 @@ Structural incompatibilities (such as placing `CLR` after a selector, or placing
 `SurrogateTest` / `TRACE` / `POINT` after score transforms) are rejected
 immediately at pipeline construction time, before any GPU work runs.
 
+## Disk-backed Gaussian scores and FDR
+
+By default, TENEX keeps scores and sorting buffers in memory (`storage="inmem"`).
+Use memory-mapped files (`storage="mmap"`) when the pairwise score arrays or
+the sorting workspace would exceed available host RAM. Choose a local SSD directory with enough
+free space. TENEX refuses a `storage_dir` on a file system that keeps its
+files in host memory (`tmpfs`, `ramfs` or a compressed RAM disk), before it
+makes any file.
+
+```python
+import tenex as tnx
+
+pipe = tnx.GaussianTE() | tnx.FDR(alpha=0.05, use_p_values=True)
+result = pipe.run(
+    data, device="cuda", storage="mmap",
+    storage_dir="/scratch/tenex", max_host_memory="4GB",
+)
+edges = result.grn
+```
+
+`pipe(data, ...)` and `pipe.run(data, ...)` accept the same arguments.
+You can also pass the three storage options when calling a `GaussianTE`
+estimator or calling `FDR(use_p_values=True)` on an existing `ScoreMatrix`.
+Only `storage="mmap"` accepts `storage_dir` and `max_host_memory`. Other estimators,
+selectors, transforms and trajectory pipelines reject `storage="mmap"`.
+
+- Gaussian TE runs on the requested device. Mapped score tensors live on
+  the host. Native CPU code sorts p-values in runs, merges them for a
+  single global Benjamini–Hochberg cutoff or top-k selection, and applies
+  optional DPI trimming. Self-pairs, tie ordering and precision follow the
+  in-memory rules. Disk I/O can increase runtime.
+- Each sort forms runs in memory and merges them through buffers that the
+  available host memory sizes. Every pass reads and writes the files in
+  order and writes each buffer back to its file before the next one. On
+  Linux the passes go through the file descriptors without read-ahead and
+  drop the pages they are done with from the file cache. The DPI trim holds
+  the selected network in host memory: 16 bytes for each selected edge, or
+  8 bytes for each selected edge and 4 bytes for each tested pair when that
+  is less.
+- The working blocks take the host memory that is available when each step
+  starts, less the file cache that the process maps (the code of the
+  libraries in use). `max_host_memory` limits them further and accepts positive
+  integer bytes or binary sizes such as `"4GB"` or `"4GiB"`. Each write into
+  a mapped file is flushed before the next, so its pages are clean file cache
+  again. The OS manages the file cache. The kernels that the estimator may
+  still load after the check of a pipeline are checked against the available
+  host memory, outside `max_host_memory`, as the initialization of the
+  runtime is. Process memory also
+  includes inputs, the Python and CUDA runtimes, allocator overhead and
+  cached pages. Initialization and the smallest calculation blocks still
+  need RAM. CUDA runs also need device memory for the final network and,
+  with DPI, the network before trimming.
+- `storage_dir` defaults to the system temporary directory, or to the
+  `storage` folder of the TENEX cache folder (`$XDG_CACHE_HOME/tenex` or
+  `~/.cache/tenex`) when the temporary directory is held in memory. TENEX
+  creates the directory if needed and checks free space before scoring.
+  With `s` sources, `n` variables and default output types, the score files
+  occupy `20 × s × n` bytes. The selection needs up to another 44 bytes for
+  each tested pair (64 with the DPI trim) for its sorts and networks. With
+  `top_k`, it needs 40 bytes for each tested pair and 20 bytes for each of
+  the `top_k` edges, or 64 bytes for each of those edges with the DPI trim
+  when that is more. The pipeline checks the worst case before it knows the
+  selected edge count. Dtype conversion and reordering may require temporary
+  files.
+- Private temporary files are released with the last array or tensor that
+  references them. Keeping scores, intermediates or tensor views extends
+  their lifetime. With a source subset the selector reads compact rows.
+  Accessing a full score property later creates an additional mapped
+  `n × n` array. Export a network explicitly for permanent storage.
+
 ## Pre-selection vs. post-selection transforms
 
 - Placing `NetworkDeconvolution` **before** a selector deconvolves the full

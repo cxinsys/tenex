@@ -38,10 +38,46 @@ tests the requested source rows and excludes self-pairs. It uses
 `source_indices` to identify each multivariate source, even when every gene
 is a source and the rows are reordered.
 
-In 0.2.1, the selector copies only the requested rows of
-scores and p-values to host memory. It checks for space to hold these rows,
-the tested p-values and at least one row of working memory. If that check
-fails, the selector raises `ValueError` before copying the rows.
+For limited host RAM, [disk-backed selection](pipeline.md#disk-backed-gaussian-scores-and-fdr)
+supports both selection rules and optional DPI trimming.
+
+With the default `storage="inmem"`, the selector copies only the requested rows of scores and p-values to host
+memory, a block of rows per transfer. Its host plan holds these rows, the
+tested p-values, one block of rows and the selected edges at their largest
+number, with their DPI trim when `dpi_trim=True` (the default). With
+`top_k=0` that number is every tested pair. With `top_k > 0` it is `top_k`.
+The selection never holds more than this plan. Selected pairs whose TE is 0
+or negative (for example the pairs of a constant gene that `top_k` reaches)
+go through the same trim, which holds arrays of the selected edges and no
+n x n matrix. Before its first check the selector runs a small selection of
+its own, so that the modules and extensions that a first selection keeps are
+already in place when the check reads the available memory. A pipeline checks
+the plan before its estimator works, after the runtime of a Gaussian estimator
+is initialized (see [Compute](compute.md)). This check counts the host outputs
+that the estimator keeps while the selection runs, on the CPU and on a GPU whose
+outputs go to the host. The selector checks the plan again before it copies a
+row. If the host cannot hold the plan with a block of one row, either check
+raises `ValueError`, so a call refuses before its scores rather than after
+them. The check of the selector plans for the edges that the p-values can
+select: with `top_k=0` the tested pairs whose p-value is at most `alpha`,
+counted in one pass over the rows where they lie, at most every tested pair. On
+a GPU the check of the pipeline also counts the kernels that cuBLAS can load for
+the shapes of the products of the estimator, from the measured bound of its GEMM
+path and level, and the bound of a runtime that a failed small input left
+uninitialized (see [Compute](compute.md)). The
+pipeline also raises `ValueError` before
+its estimator for an estimator without p-values or a score transform before
+FDR. The check reads the available memory on Linux (`MemAvailable`, or the
+room under a cgroup memory limit). Under a limit the room leaves one charge
+batch of 64 pages for each CPU on which the process can run (the smallest of the
+configured and online CPUs, the CPUs of its affinity mask and those of the
+cpuset of its cgroup; 16 MiB on 64 CPUs), and the check of the pipeline counts
+the batches that the CPUs can take before the check of the selector. The kernel
+charges pages to a cgroup in such batches on each CPU, and it gives the unused
+part back only after an allocation at the limit has failed. Without a limit no
+batch is counted. Where the available host memory is unknown
+(Windows and macOS), the selector skips the check and copies all rows as one
+block.
 
 - With `top_k=0`, apply Benjamini-Hochberg to the tested p-values at `alpha`.
 - With `top_k > 0`, keep the smallest p-values without a multiple-testing
@@ -73,9 +109,13 @@ path `i -> k -> j` exists.
 The rule keeps `i -> j` with TE `v` when
 `v >= max(0, max_k min(TE(i -> k), TE(k -> j))) + dpi_trim_threshold` in float32.
 `dpi_trim_threshold` defaults to `0.0`. A positive value requires the direct
-edge to exceed the strongest two-hop bottleneck by that margin in bits.
-TENEX evaluates it in native code on the GPU and on the CPU as an existence
-test over the mediators. The developer hook `fdr_dpi` set to `torch` selects the PyTorch evaluation
+edge to exceed the strongest two-hop bottleneck by that margin in bits. It
+must be a finite number (`FDR` and `SurrogateTest` raise `ValueError`
+otherwise). TENEX evaluates it in native code on the GPU and on the CPU as an
+existence test over the mediators. On the CPU the test also takes edges whose
+TE is 0, negative, infinite or NaN, without an n x n matrix. An edge whose TE
+is NaN is removed. A variable whose edges hold a NaN, or both `+inf` and
+`-inf`, is no mediator. The developer hook `fdr_dpi` set to `torch` selects the PyTorch evaluation
 of the same rule, which the tests use as the reference.
 
 ## Inspecting and exporting the network

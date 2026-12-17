@@ -1510,6 +1510,7 @@ struct MgteHostBackend {
     void zero(void* data, size_t bytes) {
         if (bytes > 0) std::memset(data, 0, bytes);
     }
+    void pca_scatter(const gaussian_te::mgte_p::PcaScatterOp& op) { foreach(op.genes * (op.genes + 1) / 2, op); }
     void copy(void* target, const void* source, size_t bytes) {
         if (bytes > 0) std::memcpy(target, source, bytes);
     }
@@ -1534,7 +1535,8 @@ std::tuple<torch::Tensor, torch::Tensor, std::vector<int64_t>> multivariate_p_va
     auto rows = pca_rows.to(at::kCPU, at::kLong).contiguous();
     std::vector<int64_t> pca(rows.data_ptr<int64_t>(), rows.data_ptr<int64_t>() + rows.numel());
     const bool filtered = half_life > 0.0;
-    const double decay = filtered ? std::exp(-std::log(2.0) / half_life) : 0.0;
+    // (the exp of the package, the same bits on every host, as the scores and TNX-mHTE)
+    const double decay = filtered ? gaussian_te::fixed_math::exp(-0x1.62e42fefa39efp-1 / half_life) : 0.0;
     at::Tensor tested;
     auto result = gaussian_te::mgte_p::run(backend, counts, sources, correlation.to(at::kCPU), tau, burn_in, decay,
                                            filtered, pcs, pca,

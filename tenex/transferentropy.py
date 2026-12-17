@@ -4457,6 +4457,8 @@ class TransferEntropyEngine:
                           output_dtype=None, max_gpu_memory=None) -> TransferEntropyResult:
         """Gaussian TE in native code (C++ on the CPU, C++/CUDA on the selected GPUs)."""
         from tenex import gaussian_te
+        from tenex._storage import current
+        workspace = current.get()
         gemm_precision = _gemm_precision_level(gemm_precision)     # a level name (compute() has resolved it)
         accel =self._accelerator if accelerator is None else accelerator
         devs = self._devices if devices is None else devices
@@ -4467,11 +4469,22 @@ class TransferEntropyEngine:
         conditions, src_idx = resolved['conditions'], resolved['src_idx']
         condition_names, condition_sources = resolved['condition_names'], resolved['condition_sources']
         # every check of the arguments before any device work, so a refused call makes no CUDA context
-        gaussian_te.check_arguments(np.shape(data), src_idx, tau=tau, history=history, conditions=conditions,
-                                    segments=segments, segment_standardize=segment_standardize, gemm_path=gemm_path,
-                                    target_tile=batch_targets, sample_major=sample_major, history_step=history_step,
-                                    source_lags=source_lags, gemm_precision=gemm_precision, outputs=outputs,
-                                    sparse=sparse, gpu=bool(device_ids))
+        args = gaussian_te.check_arguments(np.shape(data), src_idx, tau=tau, history=history, conditions=conditions,
+                                           segments=segments, segment_standardize=segment_standardize,
+                                           gemm_path=gemm_path, target_tile=batch_targets, sample_major=sample_major,
+                                           history_step=history_step, source_lags=source_lags,
+                                           gemm_precision=gemm_precision, outputs=outputs, sparse=sparse,
+                                           gpu=bool(device_ids), host_checks=False)
+        # the runtime of the route (its imports, extensions and device kernels) before any check reads the available
+        # memory, so that the checks count the memory that the runtime keeps (gaussian_te.initialize_route)
+        # (the host bytes of a runtime that a failed small input left uninitialized, which the plans of the call count)
+        uninitialized = gaussian_te.initialize_route(
+            device_ids, data=data, src=src_idx, tau=args['tau'], history=args['history'],
+            history_step=args['history_step'], lags=args['lags'], n_conditions=args['n_conditions'],
+            starts=args['starts'], segment_standardize=segment_standardize, gemm_path=gemm_path,
+            gemm_precision=gemm_precision, outputs=outputs,
+            te_dtype='float64' if (output_dtype or 'float32') == 'float64' else 'float32', sparse=sparse,
+            sample_major=sample_major) or 0
         # the GPUs of the call are held from here, after the checks, to its end (one TENEX call at a time on each GPU)
         hold_for_call(device_ids)
         # one result buffer for each requested output: the blocks write every column of the source rows as they
@@ -4487,16 +4500,48 @@ class TransferEntropyEngine:
         te_bytes, pc_bytes = np.dtype(te_dtype).itemsize, np.dtype(pc_dtype).itemsize
         source_rows = len(src_idx) < n_vars
         n_rows, out_rows = (len(src_idx), np.arange(len(src_idx))) if source_rows else (n_vars, src_idx)
-        resident = bool(device_ids) and gaussian_te.results_on_device(
+        resident = workspace is None and bool(device_ids) and gaussian_te.results_on_device(
             device_ids[0], n_vars, want_pc, want_pv, max_gpu_memory, n_time=int(np.shape(data)[0 if sample_major else 1]),
             n_sources=len(src_idx), itemsize=int(np.dtype(data.dtype).itemsize), history=history,
             n_conditions=gaussian_te.condition_count(conditions, int(np.shape(data)[0 if sample_major else 1])),
             source_lags=source_lags, sample_major=sample_major, segments=segments, tau=tau, history_step=history_step,
             gemm_precision=gemm_precision, te_bytes=te_bytes, pc_bytes=pc_bytes)
-        if not resident:
-            gaussian_te.check_host_outputs(n_vars, len(src_idx), want_pc, want_pv, te_bytes=te_bytes,
-                                           pc_bytes=pc_bytes)
-        if resident:
+        # the kernels that the call may still load: those that cuBLAS picks for the shapes of its products on a GPU,
+        # and the runtime of a route that its initialization left uninitialized
+        kernels = int(uninitialized) + (gaussian_te.shape_kernel_bytes(device_ids, gemm_path, gemm_precision)
+                                        if device_ids else 0)
+        # the check of a pipeline before its estimator works (gaussian_te.before_work), with those kernels
+        gaussian_te.run_before_work(resident, kernels)
+        if device_ids:
+            from tenex.native import SparseRows
+            # the host plan of the GPU route before any work: the outputs on the host (when they do not stay on the
+            # device) and the least parts of its steps (gaussian_te.gpu_host_plan)
+            host_outputs = 0 if resident else gaussian_te.output_rows_bytes(n_vars, len(src_idx), want_pc, want_pv,
+                                                                             te_bytes=te_bytes, pc_bytes=pc_bytes)[0]
+            gaussian_te.check_gpu_host(
+                gaussian_te.gpu_host_plan(
+                    np.shape(data), getattr(data, 'dtype', np.float64), sample_major=sample_major,
+                    sparse_rows=isinstance(data, SparseRows),
+                    contiguous=isinstance(data, SparseRows) or bool(np.asarray(data).flags.c_contiguous),
+                    n_sources=len(src_idx), n_conditions=args['n_conditions'], starts=args['starts'],
+                    tau=args['tau'], lead=args['lead'], lags=args['lags'], want=args['want'],
+                    outputs=host_outputs if workspace is None else 0,
+                    host_writes=host_outputs > gaussian_te.RESULT_INLINE_BYTES or len(device_ids) > 1,
+                    n_devices=len(device_ids), kernels=kernels),
+                f"the Gaussian TE on a GPU ({n_vars:,} variables, {len(src_idx):,} sources)")
+        if workspace is not None:
+            shape = (n_rows, n_vars)
+            # On the CPU the native routine writes all three float64 arrays.
+            # It reuses the final arrays when rows and dtypes already match.
+            width = te_bytes + 8 * (int(want_pc or want_pv) + int(want_pv))
+            if not device_ids:
+                reuse = width - (te_bytes if te_bytes != 8 else 0)
+                width += 24 - (reuse if np.array_equal(out_rows, np.arange(n_rows)) else 0)
+            workspace.check_disk(n_rows * n_vars * (width + 4 * (want_pc and pc_storage != pc_dtype)))
+            matrix = workspace.array(shape, te_dtype)
+            partial = workspace.array(shape, pc_dtype) if want_pc or want_pv else None
+            p_values = workspace.array(shape, np.float64) if want_pv else None
+        elif resident:
             # device-resident outputs on the first device; host copies are made on first access
             dev = torch.device('cuda', int(device_ids[0]))
             with torch.cuda.device(dev):
@@ -4520,7 +4565,11 @@ class TransferEntropyEngine:
                                   out=(matrix, partial, p_values), out_rows=out_rows,
                                   profile=profile, sample_major=sample_major, history_step=history_step,
                                   source_lags=source_lags, gemm_precision=gemm_precision, outputs=outputs,
-                                  sparse=sparse, check_values=False)
+                                  sparse=sparse, check_values=False, runtime=int(uninitialized),
+                                  materialized=(n_vars * n_vars * (te_bytes + pc_bytes * bool(want_pc) + 8 * bool(want_pv))
+                                                if source_rows and not device_ids and workspace is None else 0))
+        if workspace is not None and not want_pc:
+            partial = None
         self._result_matrix = None if source_rows else matrix
         choice = out.get('path_choice')
         path_choice = None if choice is None else dict(
@@ -4552,7 +4601,11 @@ class TransferEntropyEngine:
                 timings['stages'] = out['stages']
             if path_choice is not None:
                 timings['path_choice'] = path_choice
-        if partial is not None and pc_storage != pc_dtype:
+        if workspace is not None and partial is not None and pc_storage != pc_dtype:
+            converted = workspace.array(partial.shape, pc_storage)
+            workspace.copy(converted, partial)
+            partial = converted
+        elif partial is not None and pc_storage != pc_dtype:
             partial = partial.to(FLOAT_DTYPES[pc_storage]) if torch.is_tensor(partial) else partial.astype(pc_storage)
         result = TransferEntropyResult(
             matrix=None if source_rows else matrix, variable_names=self._variable_names, tau=int(tau),

@@ -1,4 +1,4 @@
-// Host-independent elementary functions of the Gaussian TE: log1p and exp of float64 from IEEE basic
+// Host-independent elementary functions of the Gaussian TE: log1p, exp and expm1 of float64 from IEEE basic
 // operations only (+, -, *, / and comparisons, each correctly rounded) in a fixed order, with no fused multiply-add
 // (the CPU extension is compiled with -ffp-contract=off, /fp:strict on Windows) and no C library call, so their bits
 // are the same on every host, whatever its C library, library version or instruction set. The C library functions
@@ -12,12 +12,16 @@
 //   exp    0.51 on 50,000 points of [-1, 1] and on 50,000 of [0, 709.8], 0.73 on 50,000 of [-745.1, 0] (largest with
 //          subnormal results, which are rounded twice), 0.50 on the 774 float64 within 64 steps of the bounds of its
 //          regions (0, +-ln 2 / 128, the overflow and subnormal thresholds, -745.1); 99.7 to 99.8% correctly rounded.
-//   Measured on 451,614 points in all (seeded uniform and log-uniform draws over the ranges).
+//   expm1  0.76 on 316,280 points of [-745.1, 709.8] (200,000 of them in (53 ln 2, 38], where 2^m high >= 2^53, and
+//          1,280 within 64 steps of the bounds of its regions: +-2^-54, +-ln 2 / 2, -ln 2, 38, 53 ln 2, 1000 ln 2, the
+//          overflow and underflow thresholds); 99.3% correctly rounded.
+//   Measured on 451,614 points in all for log1p and exp (seeded uniform and log-uniform draws over the ranges).
 //
 // Constants: values computed with mpmath at 200 bits and rounded to float64, or split in a float64 pair (high +
 // low); the coefficients are those of the series of 2 atanh(s) (log1p) and of the Taylor series of exp.
-// log1p gives the TE of the pairs on the CPU (pair_value<FixedMath>, block_value<FixedMath> of gaussian_te_common.h),
-// log1p and exp the analytic p-values (gaussian_te_bartlett.h). Both are host and device functions: compiled by nvcc
+// log1p gives the TE of the pairs (pair_value<FixedMath>, block_value<FixedMath> of gaussian_te_common.h) and the
+// log1p of the multivariate series, log1p and exp the analytic p-values and the F tail of the Gaussian surrogate test
+// (gaussian_te_bartlett.h), expm1 the R^2 of that test. All are host and device functions: compiled by nvcc
 // (--fmad=false) they read a device copy of their tables and give the bits of the host functions.
 #pragma once
 
@@ -118,12 +122,20 @@ constexpr double kExpUnderflow = -0x1.74910d52d3052p+9;       // below: exp roun
 // 1 / n! for n = 2 .. 6 (exp(r) - 1 on |r| <= ln 2 / 128: truncation below 2^-64)
 constexpr double kExpTaylor[5] = {0.5, 0x1.5555555555555p-3, 0x1.5555555555555p-5, 0x1.1111111111111p-7,
                                   0x1.6c16c16c16c17p-10};
+// 1 / n! for n = 2 .. 15 (expm1(y) on |y| <= ln 2 / 2: the terms after y^15 / 15! are below 2^-60 |y|)
+constexpr double kExpm1Taylor[14] = {
+    0x1.0000000000000p-1, 0x1.5555555555555p-3, 0x1.5555555555555p-5, 0x1.1111111111111p-7, 0x1.6c16c16c16c17p-10,
+    0x1.a01a01a01a01ap-13, 0x1.a01a01a01a01ap-16, 0x1.71de3a556c734p-19, 0x1.27e4fb7789f5cp-22,
+    0x1.ae64567f544e4p-26, 0x1.1eed8eff8d898p-29, 0x1.6124613a86d09p-33, 0x1.93974a8c07c9dp-37,
+    0x1.ae7f3e733b81fp-41};
+constexpr double kHalfLn2 = 0x1.62e42fefa39efp-2;              // ln 2 / 2 (rounded down): the series of expm1 below
 
 // The tables of log1p and exp for the device: a copy made at compile time (device code cannot read the host arrays).
 struct Tables {
     double exp2[64][2];
     double log1p_series[10];
     double exp_taylor[5];
+    double expm1_taylor[14];
 };
 constexpr Tables tables_of() {
     Tables t{};
@@ -133,6 +145,7 @@ constexpr Tables tables_of() {
     }
     for (int j = 0; j < 10; ++j) t.log1p_series[j] = kLog1pSeries[j];
     for (int j = 0; j < 5; ++j) t.exp_taylor[j] = kExpTaylor[j];
+    for (int j = 0; j < 14; ++j) t.expm1_taylor[j] = kExpm1Taylor[j];
     return t;
 }
 #if defined(__CUDACC__)
@@ -150,6 +163,13 @@ GTE_FIXED_MATH_HD inline double exp_taylor(int i) {
     return kDeviceTables.exp_taylor[i];
 #else
     return kExpTaylor[i];
+#endif
+}
+GTE_FIXED_MATH_HD inline double expm1_taylor(int i) {
+#if defined(__CUDA_ARCH__)
+    return kDeviceTables.expm1_taylor[i];
+#else
+    return kExpm1Taylor[i];
 #endif
 }
 GTE_FIXED_MATH_HD inline double exp2_part(int j, int part) {
@@ -249,11 +269,40 @@ GTE_FIXED_MATH_HD inline double exp(double y) {
     return scale(high + low, m);
 }
 
+// ---------------------------------------------------------------- expm1
+// exp(y) - 1. For |y| <= ln 2 / 2 the Taylor series y + y^2 (1/2! + y/3! + ... + y^13/15!) (Horner from the last
+// term), without a cancellation. Above, the parts of exp, e = 2^m high and l = 2^m low (e + l = exp(y)):
+//   m >= 53 (e >= 2^53): e + (l - 1), one rounding of the sum (the difference l - 1 rounds far below a unit of e);
+//                        exp(y) itself from m = 1000 on, where 2^m high can overflow and 1 is far below a unit
+//   e in [1/2, 2^53):    (e - 1) + l, the difference exact
+//   e < 1/2:             (e + l) - 1.
+// y itself for |y| < 2^-54 (its sign kept for 0), -1 below the threshold where exp rounds to 0 (errors: the head of
+// this file).
+GTE_FIXED_MATH_HD inline double expm1(double y) {
+    if (y != y) return y;
+    if (y > kExpOverflow) return std::numeric_limits<double>::infinity();
+    if (y < kExpUnderflow) return -1.0;
+    const double magnitude = y < 0.0 ? -y : y;
+    if (magnitude < 0x1p-54) return y;
+    if (magnitude <= kHalfLn2) {
+        double t = expm1_taylor(13);
+        for (int i = 12; i >= 0; --i) t = expm1_taylor(i) + y * t;
+        return y + (y * y) * t;
+    }
+    double high, low;
+    const int m = exp_parts(y, high, low);
+    if (m >= 1000) return exp(y);
+    const double e = scale(high, m);
+    if (m >= 53) return e + (scale(low, m) - 1.0);
+    if (e >= 0.5) return (e - 1.0) + scale(low, m);
+    return (e + scale(low, m)) - 1.0;
+}
+
 }  // namespace fixed_math
 
 // The pair arithmetic of gaussian_te_common.h with these functions (pair_value<FixedMath>, block_value<FixedMath>).
 struct FixedMath {
-    static double log1p(double x) { return fixed_math::log1p(x); }
+    GTE_FIXED_MATH_HD static double log1p(double x) { return fixed_math::log1p(x); }
 };
 
 }  // namespace gaussian_te

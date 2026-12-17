@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import Any
@@ -689,13 +690,35 @@ class Pipeline:
         keep_statistics: bool = False,
         return_intermediates: bool = False,
         profile: bool = False,
+        storage: str = "inmem",
+        storage_dir=None,
+        max_host_memory: int | str | None = None,
         verbose: bool | None = None,
     ) -> ScoreMatrix | NetworkResult:
-        """Execute the pipeline on ``data`` (or an existing :class:`ScoreMatrix`)."""
+        """Run on expression data or a ScoreMatrix.
+
+        The default is in-memory storage (``storage="inmem"``).
+        With ``storage="mmap"``, GaussianTE writes scores to private files in
+        ``storage_dir`` (a folder on disk; by default the system temporary
+        folder, or the TENEX cache folder when that is held in memory) and
+        FDR(use_p_values=True) uses external sorting and host DPI. The working
+        blocks take the available host memory, at most ``max_host_memory``
+        bytes when it is given. CUDA runs return GRNs on the GPU and any
+        retained score tensors on the host.
+        """
+        from tenex._storage import storage_options
         if not self._steps:
             raise ValueError("Cannot run an empty Pipeline; add at least one estimator, transform, or selector")
 
-        with verbose_mode(verbose):
+        with storage_options(storage, storage_dir, max_host_memory) as workspace, verbose_mode(verbose):
+            if workspace is not None and (
+                trajectory is not None or self._pre_transforms or self._post_transforms
+                or (self._estimator is not None and not isinstance(self._estimator, GaussianTE))
+                or (self._selector is not None and
+                    (not isinstance(self._selector, FDR) or not self._selector.use_p_values))
+            ):
+                raise ValueError("storage='mmap' supports GaussianTE and FDR(use_p_values=True) "
+                                 "without transforms or trajectory")
             # 1. Trajectory -> GRN end-to-end GPU route
             if trajectory is not None:
                 from tenex.trajectory import trajectory_grn
@@ -839,9 +862,43 @@ class Pipeline:
                 )
 
             # 3f. Staged device-resident execution (zero unnecessary host copies!)
-            scores = self._estimator(expr, device=resolved, profile=profile, verbose=verbose)
+            before = contextlib.nullcontext()
+            if isinstance(self._selector, FDR) and self._selector.use_p_values:
+                # the checks of the selection from p-values before the estimator runs: its arguments here, its host
+                # plan (beside the host outputs that the estimator keeps while the selection runs) after the runtime
+                # of a Gaussian estimator is initialized (gaussian_te.before_work), so that the plan reads the memory
+                # that the runtime keeps for the process as taken
+                selector = self._selector
+                selector._check_before_scores(self._estimator, self._pre_transforms)
+
+                def plan(resident, kernels=0, estimator=self._estimator):
+                    # (beside the host outputs, the kernels that the estimator may still load after this check:
+                    # gaussian_te.before_work)
+                    if workspace is not None:
+                        n = expr.n_vars
+                        s = n if expr.sources is None else len(np.atleast_1d(expr.sources))
+                        # Upper bound on the score files kept through selection and any
+                        # float64 TE conversion for the selector.
+                        retained = (_itemsize(estimator.output_dtype, "float32") + 8
+                                    + ("partial_correlation" in estimator.outputs) *
+                                    _itemsize(estimator.output_dtype, "float64"))
+                        if _itemsize(estimator.output_dtype, "float32") == 8:
+                            retained += 4
+                        workspace.check_fdr(n, s, selector.top_k, selector.dpi_trim, retained * s * n,
+                                            held=int(kernels))
+                        return
+                    held = _held_host_outputs(estimator, expr, resolved, resident) + int(kernels)
+                    selector._check_plan_before_scores(expr.n_vars, expr.sources, held)
+
+                if isinstance(self._estimator, GaussianTE):
+                    from tenex import gaussian_te
+                    before = gaussian_te.before_work(plan)
+                else:
+                    plan(False)
+            with before:
+                scores = self._estimator(expr, device=resolved, profile=profile, verbose=verbose)
             inter = {"te": scores} if return_intermediates else None
-            dev = scores.device
+            dev = scores.device if workspace is None else resolved.primary
             cur_scores = scores
             for tr in self._pre_transforms:
                 cur_scores = tr(cur_scores, device=dev)
@@ -870,6 +927,39 @@ class Pipeline:
             return self._apply_post_transforms(
                 res, dev, return_intermediates=return_intermediates, initial_intermediates=inter
             )
+
+    run = __call__
+
+
+def _itemsize(dtype, default: str) -> int:
+    """Bytes of one value of an output dtype given as a NumPy or PyTorch dtype or a name (``default`` for None)."""
+    if dtype is None:
+        dtype = default
+    if isinstance(dtype, torch.dtype):
+        return torch.empty((), dtype=dtype).element_size()
+    return int(np.dtype(dtype).itemsize)
+
+
+def _held_host_outputs(estimator, expr, resolved, resident: bool = False) -> int:
+    """The host bytes of the outputs that ``estimator`` keeps in its ScoreMatrix after a call on ``expr``: the (n, n)
+    arrays (also with sources: the ScoreMatrix of a CPU run makes them from the rows of the sources, and the rows of a
+    GPU run are at most these) of the TE (output_dtype, float32 by default), the partial correlation (output_dtype,
+    float64 by default) and the float64 p-values that it returns, for a Gaussian TE on the CPU or on a GPU whose
+    outputs go to the host (``resident`` False); 0 when the outputs stay on the device, where the selection plans the
+    copies of its rows."""
+    if not isinstance(estimator, GaussianTE) or (resolved.is_cuda and resident):
+        return 0
+    n = int(expr.n_vars)
+    cells = n * n
+    # (and the vectors of one value for each variable that the ScoreMatrix keeps with them: the names, the source
+    # indices and their copies, 100 to 160 bytes for each variable measured above the arrays, counted at 256)
+    outputs = tuple(estimator.outputs)
+    held = cells * _itemsize(estimator.output_dtype, "float32")
+    if "partial_correlation" in outputs:
+        held += cells * _itemsize(estimator.output_dtype, "float64")
+    if "p_values" in outputs:
+        held += cells * 8
+    return int(held + 256 * n)
 
 
 _HISTOGRAM_POINT_UNUSED = ("bin_max_fix", "kernel", "binarization_backend")

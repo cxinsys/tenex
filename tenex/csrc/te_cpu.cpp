@@ -30,6 +30,7 @@
 #endif
 
 #include "fdr_select.h"
+#include "gaussian_te_fixed_math.h"
 #include "kmeans_cpu.h"
 #include "log2_correctly_rounded.h"
 #include "numpy_discretizer.h"
@@ -1969,7 +1970,7 @@ PoolTail fit_pool_tail(const int64_t* cells, int64_t n_pool) {
 
 float pool_tail_pvalue(double z, const PoolTail& tail) {
     if (!tail.fitted) return static_cast<float>(tail.floor_p);
-    const double fitted = tail.lead * std::exp(-(z - tail.u) / tail.scale);
+    const double fitted = tail.lead * gaussian_te::fixed_math::exp(-(z - tail.u) / tail.scale);
     const double smallest = static_cast<double>(std::numeric_limits<float>::denorm_min());  // never 0
     return static_cast<float>(std::min(tail.floor_p, std::max(smallest, fitted)));
 }

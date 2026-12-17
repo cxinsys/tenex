@@ -854,7 +854,10 @@ GPU, where they are read on the host), NumPy arrays and data frames. Dense
 input stores its values other than zero, as `new_cell_data_set` does.
 TENEX converts SciPy and PyTorch COO values to float64 before summing
 duplicate entries. This preserves totals that exceed the input dtype.
-Duplicate entries in CSR or CSC input raise `ValueError`.
+Duplicate entries in the other formats raise `ValueError`. These are two
+stored entries of a gene in a cell of CSR or CSC input, a block column
+repeated in a block row of BSR input, an index repeated in a row of LIL input
+and an offset repeated in DIA input.
 `preprocess_options` passes keyword arguments to `preprocess_cds` (for example
 `num_dim`, `norm_method`, `use_genes` with `gene_names`, `size_factors`, or
 `method="LSI"`, after which the UMAP step runs from the LSI matrix as
@@ -1014,7 +1017,10 @@ time: the products `A^T z` of a few long genes run on the host, and the
 products `A x` of many cells mostly on the GPU. When the host memory does not
 hold the arrays that this placement keeps on the host, both compressed forms
 stay on the GPU as far as it holds them (the same bits, only the time
-changes). The arrays of the
+changes). This check counts the other stages in their smallest batches, so the
+forms move only when the host memory cannot hold the SVD arrays that the
+placement keeps there. They stay when smaller batches of another stage fit, or
+when another stage exceeds the host memory anyway. The arrays of the
 SVD that a product or a basis needs live where its operations run, and the
 operations on the host are those of the CPU path. The norms, the inner
 products and the partial sums of the restart products that the reference forms
@@ -1167,9 +1173,12 @@ apply to the third-party code listed in `THIRD_PARTY_NOTICES`. Parts of
 projects, among them NumPy, SciPy (ARNAUD and ARPACK),
 scikit-learn, Scanpy, umap-learn, Numba, OpenBLAS, LAPACK, Arm
 Optimized Routines, and Sun fdlibm. Their notices and license texts are listed
-in `THIRD_PARTY_NOTICES`, which is installed as `tenex/THIRD_PARTY_NOTICES`,
-and copied under `tenex/csrc/third_party/`. Source files that follow such code
-name their origin and point to these notices. The binary80 arithmetic of
+in `THIRD_PARTY_NOTICES`, which is installed as `tenex/THIRD_PARTY_NOTICES`.
+Each of these projects except Sun fdlibm also has a folder with its notice
+under `tenex/csrc/third_party/`. The fdlibm notice is kept in the header that
+follows that code (`tenex/csrc/trajectory/elementary/log1p.h`, entry 20 of
+`THIRD_PARTY_NOTICES`). Source files that follow such code name their origin
+and point to these notices. The binary80 arithmetic of
 `tenex/csrc/trajectory/curve` adapts Berkeley SoftFloat 3e and
 `tenex/csrc/trajectory/elementary` ports Arm Optimized Routines and Sun fdlibm
 (`log1p`; all notices are retained). The exact Monocle 3 path follows the control flow of Monocle 3

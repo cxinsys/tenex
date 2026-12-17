@@ -18,6 +18,7 @@
 #include "gaussian_te_bartlett.h"
 #include "gaussian_te_common.h"
 #include "gaussian_te_fixed_math.h"
+#include "mapped_fdr.h"
 
 namespace {
 
@@ -112,7 +113,7 @@ void unstandardized_pairs(const std::vector<double>& x, int64_t time, const std:
 std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
         torch::Tensor data, torch::Tensor conditions, torch::Tensor starts_t, torch::Tensor sources_t,
         int64_t tau, int64_t history, bool standardize, int64_t history_step, torch::Tensor source_lags,
-        bool library_math) {
+        bool library_math, int64_t target_block, const std::vector<torch::Tensor>& buffers) {
     TORCH_CHECK(data.device().is_cpu() && data.dim() == 2 && data.scalar_type() == torch::kFloat64,
                 "data must be a 2-D float64 CPU tensor (variables x time)");
     TORCH_CHECK(conditions.device().is_cpu() && conditions.dim() == 2 && conditions.scalar_type() == torch::kFloat64,
@@ -123,6 +124,7 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
     TORCH_CHECK(history >= 1 && history <= gaussian_te::kMaxHistory, "history must be in [1, ", gaussian_te::kMaxHistory, "]");
     TORCH_CHECK(m <= gaussian_te::kMaxConditions, "at most ", gaussian_te::kMaxConditions, " conditions are supported");
     TORCH_CHECK(history_step >= 1, "history_step must be >= 1");
+    TORCH_CHECK(target_block >= 1, "target_block must be >= 1");
     // the own lags and tau within the series (and the products below in range): no sample reads before it otherwise
     TORCH_CHECK(tau < time && (history == 1 || history_step <= (time - 1) / (history - 1)),
                 "too few samples for the conditioning set: tau and (history - 1) x history_step must be below the "
@@ -171,11 +173,19 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
             Cb[r * N + s] = c[r * time + ts[s] + tau];
             Cb[(m + r) * N + s] = c[r * time + ts[s]];
         }
+    // A mapped call provides the three writable output matrices, including any temporary
+    // float64 work arrays. Keep the usual allocation for calls without supplied buffers.
+    TORCH_CHECK(buffers.empty() || buffers.size() == 3, "expected three Gaussian output buffers");
+    for (const auto& buf : buffers)
+        TORCH_CHECK(buf.device().is_cpu() && buf.scalar_type() == torch::kFloat64 && buf.is_contiguous() &&
+                    buf.dim() == 2 && buf.size(0) == ns && buf.size(1) == n, "invalid Gaussian output buffer");
+    auto opts = torch::TensorOptions().dtype(torch::kFloat64);
+    auto te = buffers.empty() ? torch::zeros({ns, n}, opts) : buffers[0].zero_();
+    auto pc = buffers.empty() ? torch::zeros({ns, n}, opts) : buffers[1].zero_();
+    auto pv = buffers.empty() ? torch::ones({ns, n}, opts) : buffers[2].fill_(1.0);
     if (!standardize) {
         // one intercept over the whole series (segment_standardize=False): the residuals in the space of the samples
         // (unstandardized_pairs), so that offsets between the segments far above the spread cost no digits
-        auto opts = torch::TensorOptions().dtype(torch::kFloat64);
-        torch::Tensor te = torch::zeros({ns, n}, opts), pc = torch::zeros({ns, n}, opts), pv = torch::ones({ns, n}, opts);
         unstandardized_pairs(x, time, ts, tau, k, history_step, S, ns, l, src, Cb, mc, library_math,
                              te.data_ptr<double>(), pc.data_ptr<double>(), pv.data_ptr<double>(), n);
         return {te, pc, pv, N};
@@ -203,12 +213,12 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
             for (int64_t a = 0; a < l; ++a) ss[a * l + a] = centered_variance(ss[a * l + a], mS[i * l + a]);
         }
 
-    auto opts = torch::TensorOptions().dtype(torch::kFloat64);
-    torch::Tensor te = torch::zeros({ns, n}, opts), pc = torch::zeros({ns, n}, opts), pv = torch::ones({ns, n}, opts);
     double* te_p = te.data_ptr<double>();
     double* pc_p = pc.data_ptr<double>();
     double* pv_p = pv.data_ptr<double>();
-    const int64_t block = std::min<int64_t>(n, 256);
+    // the targets of one block (their series, centered rows and moments with the sources): the plan of the call
+    // (gaussian_te.cpu_host_plan) sets it, and each target reads only its own rows, so the block changes no value
+    const int64_t block = std::min<int64_t>(n, target_block);
     std::vector<double> F, P, FC, PC, SF, SP, mF, mP;
     for (int64_t g0 = 0; g0 < n; g0 += block) {
         const int64_t nb = std::min(block, n - g0);
@@ -325,13 +335,14 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
 }
 
 // The host-independent functions of gaussian_te_fixed_math.h on every element of a float64 CPU tensor, for the
-// tests of their accuracy: name 'log1p' (the TE of the CPU pair values and the analytic p-values) or 'exp' (the
-// analytic p-values).
+// tests of their accuracy: name 'log1p' (the TE of the pair values and the analytic p-values), 'exp' (the analytic
+// p-values) or 'expm1' (the R^2 of the Gaussian surrogate test).
 torch::Tensor fixed_math(const std::string& name, torch::Tensor x) {
     TORCH_CHECK(x.device().is_cpu() && x.scalar_type() == torch::kFloat64, "fixed_math: a float64 CPU tensor");
     double (*f)(double) = name == "log1p" ? gaussian_te::fixed_math::log1p
-                          : name == "exp" ? gaussian_te::fixed_math::exp : nullptr;
-    TORCH_CHECK(f != nullptr, "fixed_math: name must be 'log1p' or 'exp'");
+                          : name == "exp" ? gaussian_te::fixed_math::exp
+                          : name == "expm1" ? gaussian_te::fixed_math::expm1 : nullptr;
+    TORCH_CHECK(f != nullptr, "fixed_math: name must be 'log1p', 'exp' or 'expm1'");
     auto in = x.contiguous();
     auto out = torch::empty_like(in);
     const double* a = in.data_ptr<double>();
@@ -1494,6 +1505,17 @@ std::vector<torch::Tensor> bartlett_tail(torch::Tensor Q_t, torch::Tensor df_t, 
     return {p, it};
 }
 
+// The F tail of the Gaussian surrogate test (gaussian_te_bartlett.h, f_ratio_tail, the function of its CUDA kernel) on
+// the host: the upper tail of F(d, d S) at f for every element of f and d (float64), for the tests.
+torch::Tensor surrogate_f_tail(torch::Tensor f_t, torch::Tensor d_t, double S) {
+    auto f = f_t.to(torch::kFloat64).contiguous(), d = d_t.to(torch::kFloat64).contiguous();
+    TORCH_CHECK(f.numel() == d.numel(), "f and d must have the same size");
+    auto p = torch::empty_like(f);
+    for (int64_t i = 0; i < f.numel(); ++i)
+        p.data_ptr<double>()[i] = gaussian_te::bartlett::f_ratio_tail(f.data_ptr<double>()[i], d.data_ptr<double>()[i], S);
+    return p;
+}
+
 torch::Tensor bartlett_largest_eigenvalue(torch::Tensor S_t, torch::Tensor G_t) {
     auto S = S_t.to(torch::kFloat64).contiguous(), G = G_t.to(torch::kFloat64).contiguous();
     TORCH_CHECK(S.dim() == 3 && S.sizes() == G.sizes() && S.size(1) == S.size(2) && S.size(1) >= 1 &&
@@ -1638,11 +1660,66 @@ std::vector<torch::Tensor> degenerate_pair_flags(std::vector<torch::Tensor> U_li
     return {d_zero, flat_free};
 }
 
+// out = (out + A B) mod p in place, of A (rows x K), B (K x C) and out (rows x C), int64 CPU tensors of residues
+// below p < 2^20 (any strides; out may be a view): the products of the projections of the exact filter (Projector of
+// gaussian_te_degenerate) with exact integer sums, threads over the rows, no buffer beyond the output (the sums of a
+// row over kColumns columns at a time on the stack). Each product is below 2^40, so a sum of 2^20 of them stays below
+// 2^60 and is reduced mod p then; every result is the exact residue for every thread count.
+constexpr int64_t kColumns = 64;
+
+void degenerate_product_add(torch::Tensor A, torch::Tensor B, int64_t p, torch::Tensor out) {
+    TORCH_CHECK(A.device().is_cpu() && B.device().is_cpu() && out.device().is_cpu(), "CPU tensors");
+    TORCH_CHECK(A.scalar_type() == torch::kInt64 && B.scalar_type() == torch::kInt64 &&
+                    out.scalar_type() == torch::kInt64 && A.dim() == 2 && B.dim() == 2 && out.dim() == 2 &&
+                    A.size(1) == B.size(0) && out.size(0) == A.size(0) && out.size(1) == B.size(1),
+                "A (rows x K), B (K x C) and out (rows x C) must be 2-D int64 tensors");
+    TORCH_CHECK(p > 1 && p < (int64_t(1) << 20), "a prime below 2^20");
+    const int64_t rows = A.size(0), K = A.size(1), C = B.size(1);
+    if (rows == 0 || C == 0 || K == 0) return;
+    const int64_t* a_p = A.data_ptr<int64_t>();
+    const int64_t* b_p = B.data_ptr<int64_t>();
+    int64_t* o_p = out.data_ptr<int64_t>();
+    const int64_t a_row = A.stride(0), a_col = A.stride(1), b_row = B.stride(0), b_col = B.stride(1);
+    const int64_t o_row = out.stride(0), o_col = out.stride(1);
+    const uint64_t q = uint64_t(p);
+    constexpr int64_t kReduce = int64_t(1) << 20;
+    at::parallel_for(0, rows, 1, [&](int64_t r0, int64_t r1) {
+        uint64_t acc[kColumns];
+        for (int64_t r = r0; r < r1; ++r)
+            for (int64_t c0 = 0; c0 < C; c0 += kColumns) {
+                const int64_t n = std::min(kColumns, C - c0);
+                for (int64_t j = 0; j < n; ++j) acc[j] = 0;
+                for (int64_t k = 0; k < K; ++k) {
+                    const uint64_t a = uint64_t(a_p[r * a_row + k * a_col]);
+                    if (a) {
+                        const int64_t* b = b_p + k * b_row + c0 * b_col;
+                        for (int64_t j = 0; j < n; ++j) acc[j] += a * uint64_t(b[j * b_col]);
+                    }
+                    if ((k + 1) % kReduce == 0)
+                        for (int64_t j = 0; j < n; ++j) acc[j] %= q;
+                }
+                for (int64_t j = 0; j < n; ++j) {
+                    int64_t* o = o_p + r * o_row + (c0 + j) * o_col;
+                    *o = int64_t((uint64_t(*o) + acc[j] % q) % q);
+                }
+            }
+    });
+}
+
 }  // namespace
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
+    module.def("mapped_cutoff", &mapped_fdr::cutoff, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("mapped_order", &mapped_fdr::order, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("mapped_edges", &mapped_fdr::edges, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("mapped_trim", &mapped_fdr::trim, pybind11::call_guard<pybind11::gil_scoped_release>());
     module.def("compute", &compute,
-               "Gaussian transfer entropy (float64 CPU): returns (te_bits, partial_correlation, p_value, n_samples)");
+               "Gaussian transfer entropy (float64 CPU): returns (te_bits, partial_correlation, p_value, n_samples); "
+               "target_block: the targets of one block of the work space",
+               pybind11::arg("data"), pybind11::arg("conditions"), pybind11::arg("starts"), pybind11::arg("sources"),
+               pybind11::arg("tau"), pybind11::arg("history"), pybind11::arg("standardize"),
+               pybind11::arg("history_step"), pybind11::arg("source_lags"), pybind11::arg("library_math"),
+               pybind11::arg("target_block") = 256, pybind11::arg("buffers") = std::vector<torch::Tensor>{});
     module.def("series_kurtosis", &series_kurtosis,
                "kurtosis of every variable over its series (float64), 0 for a variable without variation");
     module.def("series_moments", &series_moments,
@@ -1657,7 +1734,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "sum, sum of the squared deviations, min and max of every variable within each segment, from a host "
                "CSR");
     module.def("fixed_math", &fixed_math,
-               "host-independent log1p or exp of gaussian_te_fixed_math.h (float64), for the tests of their accuracy");
+               "host-independent log1p, exp or expm1 of gaussian_te_fixed_math.h (float64), for the tests of their "
+               "accuracy");
+    module.def("surrogate_f_tail", &surrogate_f_tail,
+               "upper tail of F(d, d S) at f (the F tail of the Gaussian surrogate test), for the tests");
     module.def("bartlett_series", &bartlett_series,
                "series of the analytic p-values: (e, s, samples of each segment, target series given the conditions) "
                "of the targets target_begin .. target_end - 1 (target_end < 0: to the last variable) and of the source "
@@ -1675,6 +1755,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def("bartlett_largest_eigenvalue", &bartlett_largest_eigenvalue,
                "largest eigenvalue of S^-1 G for batches of m x m matrices");
     module.def("bartlett_fft", &bartlett_fft, "radix-2 FFT of rows of length L (real input): (re, im)");
+    module.def("degenerate_product_add", &degenerate_product_add, pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "out = (out + A B) mod p in place, of int64 CPU residues with exact integer sums (the projections of "
+               "the exact filter)");
     module.def("degenerate_pair_flags", &degenerate_pair_flags,
                "the determinant step of the exact filter of the Gaussian pairs with |r| = 1 for every source s and "
                "target t: (d_zero, flat_free), the sum over the groups of kind 1 of det(U[t, g] Y[s, g]^T) 0 mod every "

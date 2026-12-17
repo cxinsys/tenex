@@ -1237,6 +1237,63 @@ def test_scaled_p_value_is_the_f_tail_of_the_ratio():
     assert 4 <= (p < 1e-4).sum() <= 40                 # expected 20 (the chi-square tail: about 2,300)
 
 
+def test_the_f_tail_of_the_host_is_the_f_distribution():
+    """The F tail of the test (f_ratio_tail of gaussian_te_bartlett.h, with the fixed log1p and exp) on the host: the
+    upper tail of F(d, d S) for real d from 1 to 4 and 3 to 1,000 surrogates, from the bulk far into the tail, within
+    1e-12 of the regularized incomplete beta function of SciPy (evaluated on the side where it converges, I_x(a, b) or
+    1 - I_(1-x)(b, a), as the tail itself; the direct form of SciPy loses up to 4e-11 near 1); 1 at f <= 0 and NaN, 0 at
+    f = inf, NaN for invalid degrees of freedom or surrogate counts."""
+    from scipy.special import betainc
+    module = gaussian_te._module(False)
+    rng = np.random.default_rng(23)
+    for S in (3.0, 10.0, 100.0, 1000.0):
+        for d in (1.0, 1.37, 2.0, 2.8, 4.0):
+            f = np.exp(rng.uniform(np.log(1e-6), np.log(1e4), 400))
+            got = module.surrogate_f_tail(torch.from_numpy(f), torch.full((400,), d, dtype=torch.float64), S).numpy()
+            a, b, x = d * S / 2, d / 2, S / (S + f)
+            want = np.where(x < (a + 1) / (a + b + 2), betainc(a, b, x), 1.0 - betainc(b, a, f / (S + f)))
+            use = want > 1e-280
+            assert np.max(np.abs(got[use] - want[use]) / want[use]) < 1e-12, (S, d)
+    edge = module.surrogate_f_tail(torch.tensor([0.0, -1.0, np.nan, np.inf]), torch.ones(4, dtype=torch.float64),
+                                   100.0).numpy()
+    assert edge[:3].tolist() == [1.0, 1.0, 1.0] and edge[3] == 0.0
+    # degrees of freedom or surrogate counts that are NaN, infinite or at most 0: NaN, never a significant value
+    bad_d = module.surrogate_f_tail(torch.full((4,), 2.0), torch.tensor([np.nan, np.inf, 0.0, -1.0]), 100.0).numpy()
+    assert np.isnan(bad_d).all()
+    for S in (np.nan, np.inf, 0.0, -3.0):
+        assert np.isnan(module.surrogate_f_tail(torch.tensor([2.0]), torch.tensor([1.0]), S).numpy()).all()
+
+
+@GPU
+def test_the_f_tail_of_the_kernel_is_the_bits_of_the_host():
+    """The CUDA kernel of the pair statistics takes R^2 = -expm1(-2 ln(2) TE) and the F tail of the host functions
+    (the fixed expm1 and f_ratio_tail): with the same sums in surrogate order, the tail of every pair with one source
+    lag is the bits of the host function, so it does not depend on the math library of the CUDA version."""
+    module = gs._module()
+    host = gaussian_te._module(False)
+    dev = torch.device('cuda', 0)
+    rng = np.random.default_rng(29)
+    for S in (3, 100, 1000):
+        P = 300
+        store = te_of_r2(1e-3 * rng.chisquare(1, size=(P, S)))
+        obs = te_of_r2(np.minimum(1e-3 * rng.chisquare(1, size=P) * np.logspace(-3, 2.5, P), 0.999))
+        out = module.pair_statistics(torch.as_tensor(store.reshape(-1), device=dev), torch.as_tensor(obs, device=dev),
+                                     torch.ones(P, dtype=torch.uint8, device=dev), S, 10, 1, False)
+        kernel = out[8].cpu().numpy()
+        k = -2.0 * 0.69314718055994530942
+        r2 = -host.fixed_math('expm1', torch.from_numpy(k * store.astype(np.float64).reshape(-1))).numpy().reshape(P, S)
+        r2_obs = -host.fixed_math('expm1', torch.from_numpy(k * obs.astype(np.float64))).numpy()
+        mean = np.empty(P)
+        for i in range(P):                                         # the sum of the kernel, in surrogate order
+            total = 0.0
+            for v in r2[i]:
+                total += float(v)
+            mean[i] = total / float(S)
+        tail = host.surrogate_f_tail(torch.from_numpy(r2_obs / mean), torch.ones(P, dtype=torch.float64),
+                                     float(S)).numpy()
+        assert np.array_equal(kernel, np.where(mean > 0.0, tail, 1.0)), S
+
+
 def test_few_surrogates_notice():
     """The warning of 'scaled_chi2' comes when P(F(1, S) > S), the p-value of a pair whose observed R^2 equals the
     sum of the R^2 of its S surrogates, is above the Benjamini-Hochberg threshold of one edge, fdr / tested pairs."""

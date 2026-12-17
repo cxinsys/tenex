@@ -368,6 +368,26 @@ def _probe_results(probes) -> dict:
             if _probe_entry_valid(probes.get(p), p) and not probes[p].get('not_run')}
 
 
+def probes_cached(device_index: int) -> bool:
+    """Whether device_profile finds the probes of every GEMM path of CUDA device ``device_index`` without running one:
+    a profile of the device in this process with no probe left to run, or a fresh probe file of the device (its
+    format and every fact of device_info equal, a result for every path), tested as device_profile tests it. False
+    when the facts of the device cannot be read."""
+    with _lock:
+        prof = _profiles.get(int(device_index))
+    if prof is not None:
+        return not prof['not_run']
+    try:
+        from tenex import gaussian_te
+        info = gaussian_te._module(True).device_info(int(device_index))
+    except Exception:  # noqa: BLE001 (no facts: the probes may run)
+        return False
+    cached = _cache_read(_cache_key(info, 'probes'))
+    fresh = bool(cached) and cached.get('format') == PROBE_CACHE_FORMAT and cached.get('info') == info
+    known = _probe_results(cached.get('probes')) if fresh else {}
+    return all(p in known for p in PATH_LIMIT)
+
+
 def device_profile(module, device_index: int, retry: bool = False) -> dict:
     """Facts, table row, probes and allowed paths of a device. The probe results are cached in memory and on disk.
     A probe that did not run (probe_paths) is not cached: the profile lists it in 'not_run' (path -> reason), the path

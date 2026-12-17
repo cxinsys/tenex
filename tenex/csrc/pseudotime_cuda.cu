@@ -2971,6 +2971,9 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor>
 symmetric_eigen_cuda(const torch::Tensor& indptr, const torch::Tensor& indices,
                      const torch::Tensor& data, int64_t n_components,
                      int64_t seed, int64_t subspace_dim) {
+    // (the device of the matrix for the whole call: the acceptance test of every run launches on its stream after the
+    // run returns, whatever the current device of the caller)
+    const c10::cuda::CUDAGuard device_guard(data.device());
     if (subspace_dim > 0) {
         return symmetric_eigen_cuda_once(
             indptr, indices, data, n_components, seed, subspace_dim);
@@ -2986,7 +2989,7 @@ symmetric_eigen_cuda(const torch::Tensor& indptr, const torch::Tensor& indices,
             indptr, indices, data, n_components, seed, current);
         // The acceptance test runs on the device; only its decision is read.
         const torch::Tensor max_residual = std::get<2>(result).max().contiguous();
-        auto stream = at::cuda::getCurrentCUDAStream();
+        auto stream = at::cuda::getCurrentCUDAStream(data.device().index());
         torch::Tensor accepted = torch::empty({1}, max_residual.options().dtype(torch::kInt32));
         at_most_kernel<<<1, 1, 0, stream>>>(max_residual.data_ptr<double>(), 1.0e-8, accepted.data_ptr<int>());
         TNX_CUDA_CHECK();

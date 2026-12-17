@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
+from itertools import chain
+from itertools import repeat
 
 import numpy as np
 import torch
@@ -241,9 +243,17 @@ def _check_compressed(pointers, indices, count, major: int, minor: int, name: st
 _SCIPY_FORMATS = ("csr", "csc", "coo", "bsr", "dia", "lil", "dok")
 
 
-def _integers(values) -> bool:
-    """Whether every item is an integer (not a bool)."""
-    return all(isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_)) for v in values)
+def _integer_items(items, count: int):
+    """The ``count`` items of the iterable that ``items()`` makes as an int64 array when every item is an integer (not a
+    bool) within the int64 range, else None. The types are read once for the distinct types and the values in one
+    pass of ``np.fromiter`` (without a loop of Python over the items)."""
+    types = set(map(type, items()))
+    if not all(issubclass(t, (int, np.integer)) and not issubclass(t, (bool, np.bool_)) for t in types):
+        return None
+    try:
+        return np.fromiter(items(), dtype=np.int64, count=count)
+    except OverflowError:
+        return None
 
 
 def _check_scipy_structure(counts, name: str):
@@ -298,17 +308,24 @@ def _check_scipy_structure(counts, name: str):
         if (not isinstance(rows, np.ndarray) or not isinstance(data, np.ndarray) or rows.ndim != 1 or data.ndim != 1
                 or rows.size != n_rows or data.size != n_rows):
             raise ValueError(f"{name}: a LIL matrix must hold one index list and one value list for each row")
-        for index, values in zip(rows, data):
-            if not isinstance(index, list) or not isinstance(values, list) or len(index) != len(values):
-                raise ValueError(f"{name}: the index list and the value list of a row of a LIL matrix must be lists "
-                                 "of the same length")
-            if not _integers(index) or any(i < 0 or i >= n_cols for i in index):
-                raise ValueError(f"{name}: an index of a stored value is outside the matrix")
+        lengths = None
+        if all(map(isinstance, rows, repeat(list))) and all(map(isinstance, data, repeat(list))):
+            lengths = np.fromiter(map(len, rows), dtype=np.int64, count=n_rows)
+        if lengths is None or not np.array_equal(lengths, np.fromiter(map(len, data), dtype=np.int64, count=n_rows)):
+            raise ValueError(f"{name}: the index list and the value list of a row of a LIL matrix must be lists "
+                             "of the same length")
+        index = _integer_items(lambda: chain.from_iterable(rows), int(lengths.sum()))
+        if index is None or (index.size and (int(index.min()) < 0 or int(index.max()) >= n_cols)):
+            raise ValueError(f"{name}: an index of a stored value is outside the matrix")
     elif fmt == "dok":
-        for key in counts.keys():
-            if (not isinstance(key, tuple) or len(key) != 2 or not _integers(key) or not 0 <= key[0] < n_rows
-                    or not 0 <= key[1] < n_cols):
-                raise ValueError(f"{name}: a coordinate of a stored value is outside the matrix")
+        keys = counts.keys()
+        coordinates = None
+        if all(map(isinstance, keys, repeat(tuple))) and set(map(len, keys)) <= {2}:
+            coordinates = _integer_items(lambda: chain.from_iterable(keys), 2 * len(keys))
+        if coordinates is None or (coordinates.size and (
+                int(coordinates.min()) < 0 or int(coordinates[0::2].max()) >= n_rows
+                or int(coordinates[1::2].max()) >= n_cols)):
+            raise ValueError(f"{name}: a coordinate of a stored value is outside the matrix")
     return counts
 
 
@@ -319,8 +336,9 @@ def counts_of(counts, name: str = "counts") -> _Counts:
     torch tensor (dense, sparse CSR, CSC or COO; on a GPU it is
     read on the host), a NumPy array, nested sequences or an object with ``to_numpy`` (a data frame); cells x genes.
     The genes of a cell are sorted when they are not. Duplicate entries of COO input (SciPy COO, torch sparse COO) are
-    summed in float64, as R sums the repeated triplets of a matrix that becomes a dgCMatrix. Duplicates in CSR or CSC input (two
-    stored entries of the same gene in a cell) raise ``ValueError``."""
+    summed in float64, as R sums the repeated triplets of a matrix that becomes a dgCMatrix. Duplicates in the other
+    formats raise ``ValueError``: two stored entries of the same gene in a cell of CSR or CSC input, a block column
+    repeated in a block row of BSR input, an index repeated in a row of LIL input and an offset repeated in DIA input."""
     # (a SciPy sparse matrix or array, DOK among them, which is a dict)
     scipy_sparse = hasattr(counts, "tocsr") and isinstance(getattr(counts, "format", None), str) and hasattr(counts, "shape")
     if counts is None or (not scipy_sparse and isinstance(counts, (str, bytes, dict, set, frozenset))):

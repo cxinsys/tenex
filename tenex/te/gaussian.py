@@ -90,9 +90,16 @@ class GaussianTE(TEEstimator):
         total_counts_over_given_genes: bool | None = None,
         device: DeviceSpec = "auto",
         profile: bool = False,
+        storage: str = "inmem",
+        storage_dir=None,
+        max_host_memory: int | str | None = None,
         verbose: bool | None = None,
     ) -> ScoreMatrix:
-        """Compute pairwise Gaussian TE and return a device-native :class:`ScoreMatrix`."""
+        """Compute Gaussian TE in memory by default (``storage="inmem"``).
+
+        With ``storage="mmap"``, the score tensors use memory-mapped files on the host.
+        """
+        from tenex._storage import storage_options
         expr = normalize_input(
             data,
             variable_names=variable_names,
@@ -113,7 +120,7 @@ class GaussianTE(TEEstimator):
             context="GaussianTE",
         )
 
-        with verbose_mode(verbose):
+        with storage_options(storage, storage_dir, max_host_memory), verbose_mode(verbose):
             maybe_warn_small_cuda(
                 expr.n_vars,
                 expr.n_samples,

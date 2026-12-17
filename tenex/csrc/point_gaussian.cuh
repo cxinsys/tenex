@@ -8,6 +8,7 @@
 #include <atomic>
 #include <numeric>
 
+#include "gaussian_te_fixed_math.h"
 #include "torch_solver_handle.h"
 
 namespace point_gaussian {
@@ -632,8 +633,10 @@ class Engine {
         return (hits + 1.0) / (opts.n_surr + 1.0);
     }
 
+    // the TE in bits of a squared (multiple) partial correlation, with the fixed log1p of gaussian_te_fixed_math.h (the
+    // TE of the Gaussian estimators), so the bits do not depend on the C library
     static double bits(double r2) {
-        return -0.5 * std::log1p(-std::min(r2, std::nextafter(1., 0.))) / std::log(2.);
+        return -0.5 * gaussian_te::fixed_math::log1p(-std::min(r2, std::nextafter(1., 0.))) / 0.69314718055994530942;
     }
 
 public:

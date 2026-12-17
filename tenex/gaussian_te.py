@@ -29,6 +29,7 @@ describes the levels); the z-scores and every other moment stay float64.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import math
 import os
 import queue
@@ -44,6 +45,7 @@ from tenex import gaussian_te_paths
 from tenex import gaussian_te_degenerate
 from tenex import _hooks
 from tenex._memory_plan import counts_call_code
+from tenex._storage import current as current_storage, mapped_outputs, runtime_memory
 from tenex.kernels._loader import load_compiled
 from tenex.native import SparseRows
 from tenex.result import PairBlock
@@ -89,6 +91,104 @@ HANDLE_BYTES_MAX = {(7, 5): 10 << 20, (8, 6): 10 << 20, (12, 0): 66 << 20}
 # Device memory taken outside the caching allocator by first launches of exact-filter
 # PyTorch kernels under lazy module loading, indexed by compute capability.
 FILTER_FIRST_LAUNCH_BYTES = {(7, 5): 4 << 20, (12, 0): 8 << 20}
+# The host memory of the runtime of a route beyond the import of the package (initialize_route), for each build
+# (the PyTorch and CUDA versions, major.minor) and GPU architecture (compute capability) on which it was measured.
+# Readings: each option set of a call (outputs, conditions, source lags, history, segments with and without their
+# standardization, sources, sample-major and sparse input, float64 input, every GEMM path at every level) in a fresh
+# process in a cgroup of its own, three times or more, as the peak of the memory charged in the initialization (the
+# anonymous and kernel memory and every file page that the process writes, among them the entries of the kernel
+# cache of the CUDA driver, dirty or written back), with the cache states of a first call: an empty kernel cache of
+# the driver (the kernels that the libraries hold as PTX are compiled at their first launch) and an empty, a
+# read-only or a stale cache folder of TENEX (the probes of the GEMM paths then run in the first route) or the probe
+# file present. Wheels of the release workflow (their architecture lists) of pt215cu132, pt212cu132 and pt211cu128 on
+# an RTX PRO 6000 Blackwell Max-Q (12.0), a GeForce RTX 4090 (8.9) and a GeForce RTX 2080 Ti (7.5). Each value is the
+# largest reading of its part plus the spread S of that build and GPU: the largest range of the readings of one
+# option set in one cache state over its repeated processes (up to 207 MB on the RTX PRO 6000, whose kernel cache of
+# PTX-only kernels varies by up to about 140 MB for one set); the shapes take the spread of the shape readings. For
+# normal readings and three processes the largest reading lies about 0.85 sigma above the mean and the range is
+# about 1.7 sigma, so a bound lies at least about 2.5 sigma above the mean of its heaviest set. Every reading lies
+# within its bound.
+#   first, first_fp16: the first route of the process on its first GPU with the probe file of the GPU present, its
+#     CUDA context and the first launches of the kernels of PyTorch, cuBLAS and the extensions (first_fp16: a route
+#     that may take the fp16 path, at least first)
+#   probes: the bytes that the probes of the GEMM paths add when the process holds no probes of the device and no
+#     fresh probe file of it exists (absent, unreadable, of another format or of other device facts, also a cache
+#     folder that cannot be written): the largest first-route reading without one less first (first_fp16 for the
+#     fp16 routes), the larger of the two, at least the reading of a further device without one less device and its
+#     later part (gaussian_te_paths.probes_cached)
+#   device: a further GPU of the process with no route on it yet, beside a later route (the reading less the later
+#     part, 0 where the later readings are larger)
+#   later, later_fp16: another route on a GPU that holds a route (one that takes a GEMM family new to the process
+#     loads, and on 12.0 compiles, its kernels; later_fp16 at least later)
+#   per_sample, per_condition: the small inputs of the route and their work for each sample of the call beyond
+#     RUNTIME_SAMPLES and, for each of their conditions, each sample (the least-squares slope of the readings of a
+#     route at 400, 100,000 and 200,000 samples, the largest of three passes, and at least the slope that covers every
+#     reading of 8,000 to 200,000 samples; the largest over the routes, builds and GPUs above; one value for every
+#     GPU)
+#   shapes: for each GEMM path (the family of its moduli or slices), the host memory that a call takes after its
+#     checks for the kernels that cuBLAS picks for the GEMM shapes of its products beyond those of the small inputs
+#     (the memory charged between the check of a pipeline and the check of its selection in the first call of a
+#     process, with an empty kernel cache of the driver, over calls of 1,000 to 12,000 variables and 300 to 2,000
+#     samples with conditions, segments and source lags; a family that a build cannot run takes the largest of its
+#     others); the plans of a GPU call count them beside its steps (shape_kernel_bytes)
+# CPU_RUNTIME_HOST_BYTES holds the same for the CPU route (the extensions and the small inputs), by PyTorch version,
+# the largest reading over the three hosts of the GPUs above (32 to 64 CPUs, every CPU of the host; a reading holds
+# the charge batches of the CPUs, which the room of a check leaves aside as well) plus the largest range of one CPU
+# set. A build or a device without a reading takes the largest value of each part over the table
+# (runtime_host_bound).
+RUNTIME_HOST_BYTES = {
+    ('2.11', '12.8', (7, 5)): dict(  # GeForce RTX 2080 Ti
+        first=554_000_000, first_fp16=598_000_000, probes=136_000_000, device=73_000_000,
+        later=80_000_000, later_fp16=131_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=19_000_000, ozaki=19_000_000, dgemm=19_000_000, emulated=40_000_000,
+                    sgemm=40_000_000, fp16=19_000_000)),
+    ('2.11', '12.8', (8, 9)): dict(  # GeForce RTX 4090
+        first=595_000_000, first_fp16=673_000_000, probes=241_000_000, device=29_000_000,
+        later=132_000_000, later_fp16=190_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=23_000_000, ozaki=21_000_000, dgemm=32_000_000, emulated=41_000_000,
+                    sgemm=41_000_000, fp16=32_000_000)),
+    ('2.11', '12.8', (12, 0)): dict(  # RTX PRO 6000 Blackwell Max-Q
+        first=1_636_000_000, first_fp16=1_761_000_000, probes=379_000_000, device=0,
+        later=426_000_000, later_fp16=519_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=68_000_000, ozaki=50_000_000, dgemm=63_000_000, emulated=78_000_000,
+                    sgemm=78_000_000, fp16=63_000_000)),
+    ('2.12', '13.2', (7, 5)): dict(  # GeForce RTX 2080 Ti
+        first=557_000_000, first_fp16=600_000_000, probes=124_000_000, device=65_000_000,
+        later=67_000_000, later_fp16=106_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=22_000_000, ozaki=20_000_000, dgemm=19_000_000, emulated=30_000_000,
+                    sgemm=43_000_000, fp16=21_000_000)),
+    ('2.12', '13.2', (8, 9)): dict(  # GeForce RTX 4090
+        first=622_000_000, first_fp16=698_000_000, probes=247_000_000, device=19_000_000,
+        later=139_000_000, later_fp16=197_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=24_000_000, ozaki=21_000_000, dgemm=29_000_000, emulated=21_000_000,
+                    sgemm=41_000_000, fp16=29_000_000)),
+    ('2.12', '13.2', (12, 0)): dict(  # RTX PRO 6000 Blackwell Max-Q
+        first=1_819_000_000, first_fp16=1_895_000_000, probes=328_000_000, device=0,
+        later=375_000_000, later_fp16=474_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=75_000_000, ozaki=61_000_000, dgemm=66_000_000, emulated=45_000_000,
+                    sgemm=70_000_000, fp16=73_000_000)),
+    ('2.15', '13.2', (7, 5)): dict(  # GeForce RTX 2080 Ti
+        first=542_000_000, first_fp16=589_000_000, probes=131_000_000, device=68_000_000,
+        later=70_000_000, later_fp16=108_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=22_000_000, ozaki=22_000_000, dgemm=22_000_000, emulated=31_000_000,
+                    sgemm=43_000_000, fp16=21_000_000)),
+    ('2.15', '13.2', (8, 9)): dict(  # GeForce RTX 4090
+        first=595_000_000, first_fp16=681_000_000, probes=255_000_000, device=23_000_000,
+        later=132_000_000, later_fp16=190_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=26_000_000, ozaki=23_000_000, dgemm=30_000_000, emulated=23_000_000,
+                    sgemm=43_000_000, fp16=30_000_000)),
+    ('2.15', '13.2', (12, 0)): dict(  # RTX PRO 6000 Blackwell Max-Q
+        first=1_233_000_000, first_fp16=1_380_000_000, probes=512_000_000, device=0,
+        later=313_000_000, later_fp16=482_000_000, per_sample=600, per_condition=100,
+        shapes=dict(crt=61_000_000, ozaki=61_000_000, dgemm=84_000_000, emulated=43_000_000,
+                    sgemm=94_000_000, fp16=92_000_000)),
+}
+CPU_RUNTIME_HOST_BYTES = {
+    '2.11': dict(first=66_000_000, later=43_000_000, per_sample=880, per_condition=230),
+    '2.12': dict(first=74_000_000, later=41_000_000, per_sample=890, per_condition=230),
+    '2.15': dict(first=74_000_000, later=41_000_000, per_sample=890, per_condition=230),
+}
+RUNTIME_SAMPLES = 400
 # Bytes of the cuBLAS FP64 emulation workspace for each value of the two operands of a GEMM: 4.6 measured (int8
 # slices and their scales), 12 for the largest slice count of the dynamic mantissa control (79 bits: 10 slices).
 EMULATION_BYTES_PER_VALUE = 12
@@ -162,11 +262,14 @@ _STAGES = ('setup', 'h2d', 'z_scores', 'gather_sources', 'gather_targets', 'gath
 
 _REQUIRED = {'gaussian_te_cpu': ('compute', 'fixed_math', 'series_kurtosis', 'series_moments',
                                  'series_mean_variance', 'csr_segment_sums', 'segment_sums', 'bartlett_series',
-                                 'bartlett_periodograms', 'bartlett_p_values'),
+                                 'bartlett_periodograms', 'bartlett_p_values', 'degenerate_product_add',
+                                 'degenerate_pair_flags', 'mapped_cutoff', 'mapped_order', 'mapped_edges',
+                                 'mapped_trim'),
              'gaussian_te_cuda': ('compute', 'finish', 'moments_size', 'segment_moments', 'device_info',
                                   'kernel_stack_growth', 'ozaki_cross_product', 'blas_cross_product', 'host_register',
                                   'blas_handle_bytes',
-                                  'host_unregister',
+                                  'host_unregister', 'degenerate_product_add', 'degenerate_pair_flags',
+                                  'degenerate_residues', 'degenerate_csr_projections', 'degenerate_left_null',
                                   'bartlett_periodograms', 'bartlett_p_values')}
 
 
@@ -1177,6 +1280,40 @@ def check_problem(source_index: np.ndarray, n_vars: int, tau: int, history: int,
 
 
 RESULT_COPY_BYTES = 64 << 20                 # page-locked bytes of two pieces of the result writes
+
+
+# The host outputs that running GPU calls have allocated and not yet written: a new array takes its pages when they are
+# first written, so the available memory still counts them until the writes reach them. The steps of a call that size
+# page-locked pieces or blocks of rows against the available host memory while its outputs are written (the staging
+# and result pieces, the waves of the moments, the row blocks of the input) read it less these bytes (call_host_room),
+# so that the pieces and the outputs never take the same memory twice.
+_PENDING_HOST = {}
+_PENDING_HOST_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def pending_host(size: int):
+    """Counts ``size`` bytes of outputs of the calling call as pending (call_host_room) while the block runs."""
+    key = object()
+    with _PENDING_HOST_LOCK:
+        _PENDING_HOST[key] = max(0, int(size))
+    try:
+        yield
+    finally:
+        with _PENDING_HOST_LOCK:
+            _PENDING_HOST.pop(key, None)
+
+
+def call_host_room():
+    """tenex._memory_plan.host_room less the pending outputs of the running calls (pending_host), or None when the
+    available memory is unknown."""
+    from tenex._memory_plan import host_room
+    room = host_room()
+    if room is None:
+        return None
+    with _PENDING_HOST_LOCK:
+        pending = sum(_PENDING_HOST.values())
+    return max(0, int(room) - pending)
 # Pinning avoids a staging copy but locks pages for the lifetime of the engine. The default
 # overlaps staging with GPU computation. The gaussian_pin_input test hook can request pinning
 # on the first call ('1') or on reuse ('auto') for inputs of at least PIN_MIN_BYTES.
@@ -1247,12 +1384,22 @@ _free_pieces: list = []
 _free_pieces_lock = threading.Lock()
 
 
+def release_host_pieces() -> None:
+    """Gives the page-locked pieces that the process keeps for the result writes (_free_pieces) back, and the
+    page-locked blocks that the PyTorch allocator of page-locked memory keeps, when that allocator exists in this
+    build (a cache of the copies: a later call makes its pieces again, with the same values)."""
+    with _free_pieces_lock:
+        _free_pieces.clear()
+    empty = getattr(torch._C, '_host_emptyCache', None)
+    if empty is not None and torch.cuda.is_initialized():
+        empty()
+
+
 def result_pieces() -> int:
     """Page-locked pieces of RESULT_COPY_BYTES / 2 that a ResultWriter takes at most: RESULT_PIECES, fewer (at least
     one) when the available host memory does not hold them besides the pieces that the process keeps. The pieces
     only stage the copies, so their number changes no value."""
-    from tenex._memory_plan import host_room
-    room = host_room()
+    room = call_host_room()
     if room is None:
         return int(RESULT_PIECES)
     with _free_pieces_lock:
@@ -1282,10 +1429,12 @@ class ResultWriter:
     def __init__(self, out, n_threads: int | None = None, piece_bytes: int | None = None,
                  n_pieces: int | None = None, inline_bytes: int | None = None):
         self.out = out
+        self.workspace = current_storage.get() if mapped_outputs(out) else None
+        self.write_lock = threading.Lock()
         self.piece_elems = max(1, (piece_bytes or RESULT_COPY_BYTES // 2) // 8)
         self.inline_bytes = RESULT_INLINE_BYTES if inline_bytes is None else int(inline_bytes)
         self.free = queue.Queue()
-        self.n_pieces = int(n_pieces or result_pieces())
+        self._n_pieces = 1 if self.workspace is not None else int(n_pieces) if n_pieces else None   # (result_pieces at the first reservation)
         self.made = 0
         self.errors = []
         self.futures = []
@@ -1302,6 +1451,20 @@ class ResultWriter:
                     stream = torch.cuda.Stream(device=dst.device)
                     stream.wait_stream(torch.cuda.current_stream(dst.device))   # after the outputs are filled
                 self.side[dst.device] = stream
+
+    @property
+    def n_pieces(self) -> int:
+        """The pieces of the writer: result_pieces when the writer first takes one (the staging pieces of the call
+        are made by then, so the count reads the memory that they leave)."""
+        if self._n_pieces is None:
+            self._n_pieces = int(result_pieces())
+        return self._n_pieces
+
+    def least_bytes(self, n_devices: int = 1) -> int:
+        """The page-locked bytes that the writes take at least: one piece when a block can go through pieces (host
+        outputs, or blocks of several GPUs), else none."""
+        host = any(dst is not None and not _is_device_output(dst) for dst in self.out)
+        return int(RESULT_COPY_BYTES // 2) if host or int(n_devices) > 1 else 0
 
     def _reserve(self, count: int) -> None:
         """Pieces of the standard size for the writer up to count (from the process, else new ones)."""
@@ -1360,6 +1523,16 @@ class ResultWriter:
             with torch.cuda.device(dst.device), torch.cuda.stream(stream):
                 dst[self._rows_index(r, dst.device), g0:g1] = view.to(dst.device, non_blocking=True).to(dst.dtype)
             stream.synchronize()                                       # the piece is free again
+        elif self.workspace is not None:
+            # one write into the mapped outputs at a time, its dirty pages within the room of the call beside the
+            # reservations of the running calls (call_host_room)
+            with self.write_lock:
+                step = self.workspace.write_rows(4096 + (g1 - g0) * dst.itemsize, len(view), room=call_host_room())
+                for i in range(0, len(view), step):
+                    part = view[i:i + step]
+                    rows = (slice(r.start + i, r.start + i + len(part)) if isinstance(r, slice) else r[i:i + step])
+                    dst[rows, g0:g1] = part.numpy()
+                    dst.flush()
         else:
             dst[r, g0:g1] = view.numpy()
 
@@ -1404,7 +1577,7 @@ class ResultWriter:
                     dst[self._rows_index(rows, dst.device), g0:g1] = t.to(dst.dtype)
                 continue
             if not _is_device_output(dst) and t.numel() * t.element_size() <= self.inline_bytes:
-                dst[rows, g0:g1] = t.cpu().numpy()                     # small: no handoff
+                self._put(dst, rows, g0, g1, t.cpu())                    # small block, no handoff
                 continue
             ratio = 8 // t.element_size()                   # elements of the block in one float64 element of a piece
             per = max(1, min(n_rows, self.piece_elems * ratio // max(1, cols)))
@@ -1785,7 +1958,7 @@ def run_devices(module, data: np.ndarray, source_index: np.ndarray, devices: lis
     own_writer = writer is None
     if own_writer:
         writer = ResultWriter(out)
-    staging = staging_piece_bytes(len(devices))
+    staging = staging_piece_bytes(len(devices), reserve=writer.least_bytes(len(devices)))
     flags = out_flags_of(out)
     pair_bytes = pair_out_bytes(flags)
     flags |= int(level_share) << OUT_SHARE_SHIFT | int(level_coupling) << OUT_COUPLING_SHIFT
@@ -2192,10 +2365,9 @@ def sample_waves(part_bytes: int, n_chunks: int, n_devices: int):
     ranges of every device when the host holds the moments of every chunk with their sum (or its memory is unknown),
     else waves whose moments fit the available host memory with the sum; None when it does not hold the sum and the
     moments of one chunk (the blocks split then adds the chunks on the devices, in the same order)."""
-    from tenex._memory_plan import host_room
     n_ranges = min(int(n_devices), int(n_chunks))
     whole = [r for r in np.array_split(np.arange(n_chunks), n_ranges) if len(r)]
-    room = host_room()
+    room = call_host_room()
     if room is None or (n_chunks + 1) * part_bytes <= room:
         return [whole]
     held = int(room) // max(1, int(part_bytes)) - 1                  # moments of chunks a wave holds besides the sum
@@ -2210,16 +2382,22 @@ def sample_waves(part_bytes: int, n_chunks: int, n_devices: int):
     return waves
 
 
-def staging_piece_bytes(n_calls: int = 1) -> int:
+def staging_piece_bytes(n_calls: int = 1, reserve: int = 0) -> int:
     """Bytes of each of the two page-locked staging pieces of a native call when n_calls calls run at once: at most
     STAGING_PIECE_BYTES (the size that overlaps the host fill with the copies), less when the available host memory
-    does not hold two of them for every call (at least one byte: a piece then holds one row or sample row of a step).
-    The pieces only stage the copies, so their size changes no value."""
-    from tenex._memory_plan import host_room
-    room = host_room()
-    if room is None or room >= 2 * max(1, int(n_calls)) * STAGING_PIECE_BYTES:
+    (call_host_room) beside ``reserve`` bytes (the least result pieces of the call) does not hold two of them for every
+    call: the largest power of two that the room holds twice for every call (at least one byte: a piece then holds
+    one row or sample row of a step). The pieces only stage the copies, so their size changes no value."""
+    room = call_host_room()
+    if room is None:
         return int(STAGING_PIECE_BYTES)
-    return int(max(1, room // (2 * max(1, int(n_calls)))))
+    room = max(0, int(room) - int(reserve))
+    if room >= 2 * max(1, int(n_calls)) * STAGING_PIECE_BYTES:
+        return int(STAGING_PIECE_BYTES)
+    # a power of two: the allocator of page-locked memory of PyTorch rounds every block up to a power of two, so a
+    # piece of another size would take up to twice its bytes
+    share = int(room // (2 * max(1, int(n_calls))))
+    return int(1 << (share.bit_length() - 1)) if share >= 1 else 1
 
 
 def _find_degenerate(src: np.ndarray, args: dict, device: int, device_csr, max_gpu_memory, devices=None):
@@ -3683,12 +3861,12 @@ class InputValues:
 
     def row_blocks(self, per_row: int | None = None, held: int = 0) -> list[tuple[int, int]]:
         """Ranges [a, b) of the variables whose rows (per_row host bytes each; default the dense row of dtype and the
-        index work of compressed rows) the available host memory holds after held bytes, at least one row each."""
-        from tenex._memory_plan import host_room
+        index work of compressed rows) the available host memory (call_host_room) holds after held bytes, at least one
+        row each."""
         from tenex._memory_plan import items
         if per_row is None:
             per_row = self.n_time * (self.dtype.itemsize + (16 if self.sparse else 0))
-        step = items(self.n_vars, per_row, host_room(), held, unknown=ANALYTIC_HOST_UNKNOWN // max(1, per_row))
+        step = items(self.n_vars, per_row, call_host_room(), held, unknown=ANALYTIC_HOST_UNKNOWN // max(1, per_row))
         return [(a, min(self.n_vars, a + step)) for a in range(0, self.n_vars, step)]
 
     def materialize(self) -> np.ndarray:
@@ -3932,9 +4110,11 @@ def heavy_tail_blocks(factor: np.ndarray, source_index: np.ndarray, n_samples: i
     largest = float(k.max(initial=0.0))
     width = max(1, len(k))
     if HEAVY_TAIL_BLOCK_PAIRS is None:          # the mask and the float64 products of a block: 9 bytes a pair
-        from tenex.inference.surrogate_testing import _available_host_bytes
-        available = _available_host_bytes()
-        step = len(src) if available is None else available // (9 * width)
+        from tenex._memory_plan import host_room
+        available = host_room()
+        # (with mapped outputs the writes of a block also dirty the pages of its p-values: 8 bytes a pair more)
+        per = 9 + (8 if current_storage.get() is not None else 0)
+        step = len(src) if available is None else available // (per * width)
         if device is not None and torch.device(device).type == 'cuda':
             # the device tensors of a block (its row index, the copy of its p-values and its mask) in the segments of
             # the PyTorch allocator
@@ -3972,6 +4152,12 @@ def limit_p_values(p_value, out_rows, source_index: np.ndarray, factor: np.ndarr
             block[torch.as_tensor(above, device=p_value.device)] = 1.0
             p_value[index] = block
             del block, index                    # one block at a time
+        elif isinstance(p_value, np.memmap) and current_storage.get() is not None:
+            # Update just the matching cells without copying a full block
+            # of p-values while the next mask is computed.
+            for row, mask in zip(rows[a:b], above):
+                p_value[row, mask] = 1.0
+            p_value.flush()
         else:
             block = p_value[rows[a:b]]
             block[above] = 1.0
@@ -4010,26 +4196,18 @@ ANALYTIC_SHARE = None              # None: the device bound; a number: this shar
 ANALYTIC_HOST_PAIRS = None         # None: the pairs of a CPU block follow the host bound; a number: at most these (tests)
 ANALYTIC_HOST_SHARE = None         # None: the available host memory; a number: this share of it (tests)
 ANALYTIC_HOST_UNKNOWN = 8 << 30    # host bytes that the step plans for when the platform reports no available memory
-# Host bytes that the first GPU step of a process takes beyond its blocks, once: the host image of the PyTorch kernel
-# of the strided device copies of the periodograms (26 MB measured, RTX PRO 6000 Max-Q, PyTorch 2.11) and the work
-# space of the first series call (6 MB). The blocks of a GPU step plan for the host bound less this reserve, and a
-# GPU call whose host bound does not hold the reserve and the smallest blocks (analytic_host_need) is refused with a
-# ValueError before any work, so that the peak of the step stays within the bound.
-ANALYTIC_HOST_RESERVE = 40 << 20
-
-
 def analytic_host_need(starts: np.ndarray, n_time: int, tau: int, lead: int, lags: tuple, conditioned: bool) -> int:
-    """The smallest host bound of the p-value step on a GPU: ANALYTIC_HOST_RESERVE and the host bytes of the smallest
-    blocks of analytic_stream (the series of one target row, the series of one source row made again and the host
-    copy of the periodograms of one row)."""
+    """The smallest host bound of the p-value step on a GPU: the host bytes of the smallest blocks of analytic_stream
+    (the series of one target row, the series of one source row made again and the host copy of the periodograms of
+    one row). The host memory that the first step of a process keeps (the kernels of the device copies and the work
+    space of the first series call) is taken before the checks, by initialize_route."""
     a = np.asarray(starts, dtype=np.int64)
     b = np.append(a[1:], n_time)
     counts = np.maximum(0, b - a - int(lead) - int(tau))
     span = int(max(lags) - min(lags))
     N, _, K, Ks = analytic_geometry(counts, span)
     row = (K + Ks) * 8
-    smallest = max((2 if conditioned else 1) * N * 8, N * 8, row)
-    return int(ANALYTIC_HOST_RESERVE + smallest)
+    return int(max((2 if conditioned else 1) * N * 8, N * 8, row))
 
 
 def check_analytic_host(starts, n_time, tau, lead, lags, conditioned) -> None:
@@ -4039,8 +4217,7 @@ def check_analytic_host(starts, n_time, tau, lead, lags, conditioned) -> None:
     if host < need:
         from tenex._memory_plan import refusal
         raise refusal("the analytic p-value step on a GPU", need, host, 'the host', memory='host',
-                      detail=f" within its host bound (the {ANALYTIC_HOST_RESERVE:,} bytes of the one-time cost of "
-                             f"the first step of a process beyond its blocks, and the smallest blocks of this call)",
+                      detail=" within its host bound (the smallest blocks of this call)",
                       suffix=". Free host memory, or leave 'p_values' out of outputs.")
 _NO_DETAILS = torch.empty(0, dtype=torch.float64)
 
@@ -4057,7 +4234,8 @@ def cache_targets(row_bytes: int) -> int:
     if size is None:
         size = 32 << 20
         try:
-            text = open('/sys/devices/system/cpu/cpu0/cache/index3/size').read().strip().upper()
+            with open('/sys/devices/system/cpu/cpu0/cache/index3/size') as f:
+                text = f.read().strip().upper()
             units = {'K': 1 << 10, 'M': 1 << 20, 'G': 1 << 30}
             size = int(text[:-1]) * units[text[-1]] if text[-1] in units else int(text)
         except (OSError, ValueError):
@@ -4069,8 +4247,8 @@ def analytic_host_bound() -> int:
     """Host bytes that the analytic p-value step plans for: the available host memory (MemAvailable, or the room that
     a cgroup memory limit leaves when that is smaller, as the surrogate test reads it; ANALYTIC_HOST_SHARE of it when
     set), or ANALYTIC_HOST_UNKNOWN when it is unknown. No available memory gives 0 (blocks of one row)."""
-    from tenex.inference.surrogate_testing import _available_host_bytes
-    available = _available_host_bytes()
+    from tenex._memory_plan import host_room
+    available = host_room()
     share = 1.0 if ANALYTIC_HOST_SHARE is None else ANALYTIC_HOST_SHARE
     return int(ANALYTIC_HOST_UNKNOWN) if available is None else int(share * max(0, available))
 
@@ -4138,7 +4316,14 @@ def _put_rows(array, rows: np.ndarray, g0: int, g1: int, block: torch.Tensor) ->
     if torch.is_tensor(array):
         array[torch.as_tensor(rows, device=array.device), g0:g1] = to_device(block, array.device, array.dtype)
     else:
-        array[rows, g0:g1] = block.cpu().numpy()
+        if isinstance(array, np.memmap) and current_storage.get() is not None:
+            # Account for dirty pages in narrow, strided tiles as well.
+            step = current_storage.get().write_rows(4096 + 8 * (g1 - g0), len(rows))
+            for i in range(0, len(rows), step):
+                array[rows[i:i + step], g0:g1] = block[i:i + step].cpu().numpy()
+                array.flush()
+        else:
+            array[rows, g0:g1] = block.cpu().numpy()
 
 
 def _first_samples(counts) -> np.ndarray:
@@ -4172,8 +4357,6 @@ def analytic_stream(target_rows, source_rows, counts, n: int, source_index: np.n
         return None
     N, L, K, Ks = analytic_geometry(counts.numpy(), span)
     host = analytic_host_bound()
-    if devices:
-        host = max(0, host - ANALYTIC_HOST_RESERVE)
     row_bytes = (K + Ks) * 8                                     # the transposed periodograms of one row
     made_bytes = N * 8 + 2 * row_bytes                           # the series and periodograms of a row made on the host
     module = _module(bool(devices))
@@ -4600,22 +4783,384 @@ def _all_finite(data) -> bool:
     if x.dtype in (np.float32, np.float64) and x.flags.c_contiguous and x.flags.writeable and \
             np.isfinite(torch.from_numpy(x).sum().item()):
         return True
-    from tenex.inference.surrogate_testing import _available_host_bytes
-    available = _available_host_bytes()                     # the flags of a block: one byte a value
+    from tenex._memory_plan import host_room
+    available = host_room()                     # the flags of a block: one byte a value
     width = max(1, x.shape[-1] if x.ndim else 1)
     rows = max(1, x.shape[0] if x.ndim else 1) if available is None else max(1, available // width)
     return all(bool(np.isfinite(x[a:a + rows]).all()) for a in range(0, max(1, x.shape[0] if x.ndim else 1), rows))
 
 
+# The runtime of a route of compute() in this process: the first call of a route takes host memory that it keeps for
+# the process. On the CPU these are the modules that it imports and the extensions that it loads (about 20 MB); on a
+# GPU, beyond the CUDA context, mostly the kernels of PyTorch and of the extensions of the route, which the CUDA driver
+# loads at their first launch (about 1.2 GB for the first call with p-values, RTX PRO 6000 with PyTorch 2.12 and CUDA
+# 13.2), and the kernels that the libraries pick for the sample count of the call (about 20 MB for 400 samples). A
+# check that reads the available memory before that counts this memory as available, and the call takes it after its
+# check. So the engine runs each route once on a small input of its own before its first check (initialize_route): 8
+# variables at the samples and segment starts of the call, with the device, the input type, the outputs and the
+# options that choose the kernels (lags, history, the conditions of the kernel class of the call, segments, sources,
+# GEMM path and precision, sparse sums) of the call. Its values are independent standard normal values (no constant
+# or equal variable), which every GEMM path resolves at its level, so that the route runs to its end. The exact
+# filter of the degenerate pairs then runs on a second small input of its own with a constant variable and two equal
+# ones, so that its exact test and its writes of the degenerate pairs run too (_initialize_filter). The checks of the
+# call then read the memory that the runtime keeps as taken. A host that cannot hold the runtime itself is refused
+# before any of this, from the measured bounds of RUNTIME_HOST_BYTES (check_runtime_room).
+_INITIALIZED_ROUTES = set()
+_INITIALIZE_LOCK = threading.RLock()
+# set while initialize_route runs its small inputs on the calling thread: the notes of compute() about the level of a
+# call (the float64 level taken for an input that a lower level cannot hold) are notes of the small input, never of
+# the call, and are not issued (a context variable: other threads and other calls issue theirs)
+_SMALL_INPUT = contextvars.ContextVar('tenex_gaussian_small_input', default=False)
+INITIALIZATION_VARIABLES = 8
+
+
+_RUNTIME_DEVICES = set()        # the CUDA indices on which this process initialized a route (initialize_route)
+_RUNTIME_CPU = []               # a route initialized on the CPU in this process (one entry)
+_RUNTIME_PARTS = ('first', 'first_fp16', 'probes', 'device', 'later', 'later_fp16', 'per_sample',
+                  'per_condition')
+_SHAPE_CLASSES = {'crt': 'crt', 'crt8': 'crt', 'crt7': 'crt', 'ozaki': 'ozaki', 'ozaki4': 'ozaki', 'dgemm': 'dgemm',
+                  'emulated': 'emulated', 'sgemm': 'sgemm', 'fp16': 'fp16'}
+
+
+def _versions() -> tuple:
+    return ('.'.join(torch.__version__.split('+')[0].split('.')[:2]),
+            '.'.join(str(torch.version.cuda or '').split('.')[:2]))
+
+
+def _runtime_reading(device_index: int) -> dict:
+    """The reading of RUNTIME_HOST_BYTES for the PyTorch and CUDA versions of the process and the compute capability of
+    CUDA device ``device_index``, else the largest value of each part over the table."""
+    capability = tuple(int(v) for v in torch.cuda.get_device_capability(int(device_index)))
+    found = RUNTIME_HOST_BYTES.get(_versions() + (capability,))
+    if found is not None:
+        return found
+    largest = {part: max(reading[part] for reading in RUNTIME_HOST_BYTES.values()) for part in _RUNTIME_PARTS}
+    largest['shapes'] = {path: max(reading['shapes'][path] for reading in RUNTIME_HOST_BYTES.values())
+                         for path in set(_SHAPE_CLASSES.values())}
+    return largest
+
+
+def _cpu_runtime_reading() -> dict:
+    """The reading of CPU_RUNTIME_HOST_BYTES for the PyTorch version of the process, else the largest value of each
+    part over the table."""
+    found = CPU_RUNTIME_HOST_BYTES.get(_versions()[0])
+    if found is not None:
+        return found
+    return {part: max(reading[part] for reading in CPU_RUNTIME_HOST_BYTES.values()) for part in
+            ('first', 'later', 'per_sample', 'per_condition')}
+
+
+def _shape_classes(device_index: int, gemm_path, gemm_precision: str) -> set:
+    """The GEMM path families whose products a call with these options can run on CUDA device ``device_index``: the
+    requested path at its level (with the float64 level that a lower level takes for an input that it cannot hold),
+    and for 'auto' the CRT int8 route and every path that the rule of the level takes when a probe fails."""
+    name = gemm_path_name(gemm_path) if isinstance(gemm_path, str) else 'auto'
+    if name != 'auto':
+        return {_SHAPE_CLASSES[gaussian_te_paths.resolve_path(name, gemm_precision)]}
+    classes = {'crt', 'dgemm'}
+    if gemm_precision != 'float64':
+        classes.add('sgemm')
+    if gemm_precision == 'float16':
+        classes.add('fp16')
+    return classes
+
+
+def shape_kernel_bytes(devices, gemm_path='auto', gemm_precision: str = 'float64') -> int:
+    """The host bytes of the kernels that cuBLAS may load for the shapes of the products of a call on the CUDA devices
+    ``devices`` beyond those of the initialization of its route: the largest part 'shapes' of RUNTIME_HOST_BYTES over
+    the path families that the call can run (_shape_classes), for each device, read on the first one (a call that
+    stays on its first GPU reads no other device)."""
+    devices = [int(d) for d in devices]
+    if not devices:
+        return 0
+    shapes = _runtime_reading(devices[0])['shapes']
+    return int(len(devices) * max(shapes[c] for c in _shape_classes(devices[0], gemm_path, gemm_precision)))
+
+
+def runtime_host_bound(device_index, n_time: int, n_conditions: int, fp16: bool = True) -> int:
+    """An upper bound of the host memory that the initialization of a route takes on CUDA device ``device_index``
+    (RUNTIME_HOST_BYTES), or on the CPU when it is None (CPU_RUNTIME_HOST_BYTES): the first route of the process, a
+    first route on a further GPU (with a later route) or a later route, with its small inputs at ``n_time`` samples
+    and ``n_conditions`` conditions, and the probes of the GEMM paths when the device has none in the process or in
+    a fresh probe file (gaussian_te_paths.probes_cached). ``fp16``: the route may take the fp16 path (gemm_path
+    'fp16', or 'auto' at the float16 level)."""
+    if device_index is None:
+        reading = _cpu_runtime_reading()
+        base = reading['later'] if _RUNTIME_CPU else reading['first']
+    else:
+        reading = _runtime_reading(device_index)
+        index = int(device_index)
+        later = reading['later_fp16' if fp16 else 'later']
+        if not _RUNTIME_DEVICES:
+            base = reading['first_fp16' if fp16 else 'first']
+        elif index not in _RUNTIME_DEVICES:
+            base = reading['device'] + later
+        else:
+            base = later
+        if not gaussian_te_paths.probes_cached(index):
+            base += reading['probes']                  # (the probes of the GEMM paths run in this route)
+    extra = max(0, int(n_time) - RUNTIME_SAMPLES) * (reading['per_sample'] + reading['per_condition'] * int(n_conditions))
+    return int(base + extra)
+
+
+def check_runtime_room(device_index, n_time: int, n_conditions: int, fp16: bool = True) -> None:
+    """A MemoryRefusal (a ValueError) before the initialization of a route on CUDA device ``device_index`` (on the CPU
+    when it is None) when the available host memory (tenex._memory_plan.host_room; no check when it is unknown) does
+    not hold its runtime (runtime_host_bound), after the page-locked pieces that the process keeps for later calls
+    went back to the system. The runtime cannot be split, so a host that does not hold it gets this refusal before
+    any work instead of an end of the process in the step."""
+    from tenex._memory_plan import host_room
+    need = runtime_host_bound(device_index, n_time, n_conditions, fp16)
+    room = host_room()
+    if room is None or need <= room:
+        return
+    release_host_pieces()
+    from tenex.inference.surrogate_testing import _release_free_heap
+    _release_free_heap()
+    room = host_room()
+    if room is None or need <= room:
+        return
+    from tenex._memory_plan import refusal
+    where = 'the CPU' if device_index is None else f"GPU {int(device_index)}"
+    detail = (" (its extensions and the small inputs of its initialization)" if device_index is None else
+              " (its CUDA context and the kernels of PyTorch, cuBLAS and TENEX that the first call of the route "
+              "loads, with the small inputs of its initialization)")
+    raise refusal(f"the runtime of the Gaussian TE on {where}", need, int(room), 'the host', memory='host',
+                  detail=detail)
+
+
+def _initialization_conditions(history: int, n_conditions: int) -> int:
+    """The conditions of the small input: none without conditions, else as few as keep the pair kernels of the call
+    (a conditioning set of history + 2 conditions within MAX_CONDITIONING_FAST values, or above it), at most two in
+    the first class and at most n_conditions."""
+    n_conditions, history = int(n_conditions), int(history)
+    if n_conditions == 0:
+        return 0
+    if history + 2 * n_conditions <= MAX_CONDITIONING_FAST:
+        return min(n_conditions, 2)
+    return min(n_conditions, max(1, (MAX_CONDITIONING_FAST - history) // 2 + 1))
+
+
+def _segment_centered(values: np.ndarray, starts: np.ndarray, nonzero: np.ndarray | None = None) -> np.ndarray:
+    """``values`` (rows x samples, float64) with the mean of each row within each segment of ``starts`` subtracted from
+    its values at the samples of ``nonzero`` (every sample when None), so that every segment of every row has mean 0
+    (the zeros elsewhere stay 0): no row has a level between its segments."""
+    n_time = values.shape[1]
+    ends = np.append(starts[1:], n_time)
+    for a, b in zip(starts.tolist(), ends.tolist()):
+        keep = np.arange(a, b) if nonzero is None else np.flatnonzero(nonzero[a:b]) + a
+        if len(keep):
+            values[:, keep] -= values[:, keep].mean(axis=1, keepdims=True)
+    return values
+
+
+def _initialization_input(n_time: int, starts: np.ndarray, n_conditions: int, dtype, sample_major: bool,
+                          sparse_rows: bool, subset: bool):
+    """The small input of initialize_route: INITIALIZATION_VARIABLES variables of independent standard normal values
+    (every third sample 0, so that the sparse sums find nonzero runs) over the ``n_time`` samples and segment
+    ``starts`` of the call, centered within each segment (so that no path below the float64 level finds a level
+    between segments, segment_level_shifts, whatever the segments and their standardization), the conditions
+    (centered alike), the source indices and the segment starts (None for one segment)."""
+    rng = np.random.default_rng(0)
+    starts = np.asarray(starts, dtype=np.int64)
+    x = rng.standard_normal((INITIALIZATION_VARIABLES, n_time))
+    nonzero = np.ones(n_time, dtype=bool)
+    nonzero[::3] = False
+    x[:, ~nonzero] = 0.0
+    x = _segment_centered(x, starts, nonzero)
+    conditions = _segment_centered(rng.standard_normal((n_conditions, n_time)), starts) if n_conditions else None
+    small_starts = None if len(starts) < 2 else np.array(starts, dtype=np.int64)
+    src = np.arange(0, INITIALIZATION_VARIABLES, 2, dtype=np.int64) if subset else \
+        np.arange(INITIALIZATION_VARIABLES, dtype=np.int64)
+    if sparse_rows:
+        dense = x.astype(np.float32)
+        nonzero_values = dense != 0
+        indptr = np.concatenate([[0], np.cumsum(nonzero_values.sum(axis=1))]).astype(np.int64)
+        columns = np.nonzero(nonzero_values)[1].astype(np.int32)
+        return SparseRows(indptr, columns, dense[nonzero_values], dense.shape), conditions, src, small_starts
+    data = np.ascontiguousarray(x.T if sample_major else x, dtype=dtype)
+    return data, conditions, src, small_starts
+
+
+def _initialize_filter(target: list, *, n_time: int, starts: np.ndarray, conditions, dtype, sample_major: bool,
+                       tau: int, history: int, history_step: int, lags: tuple, segment_standardize: bool) -> None:
+    """The exact filter of the degenerate pairs on its own small input (gaussian_te_degenerate.find, then its writes
+    into host arrays and, on a GPU, into device tensors), on the device of the route (``target``: [] for the CPU, else
+    [the CUDA index]): 4 variables over the samples and segment starts of the call, variable 1 constant and variable 3
+    the series of variable 0 at the lag of the call (variable 3 at t + tau is variable 0 at t - lag, the first source
+    lag), so that the filter finds a degenerate pair, its exact test decides it and its writes run."""
+    rng = np.random.default_rng(1)
+    x = _segment_centered(rng.standard_normal((4, n_time)), np.asarray(starts, dtype=np.int64))
+    x[1] = 0.0
+    shift = int(tau) + int(lags[0])
+    x[3] = x[0]
+    if 0 < shift < n_time:
+        x[3, shift:] = x[0, :-shift]
+    data = np.ascontiguousarray(x.T if sample_major else x, dtype=dtype)
+    args = dict(data=data, conditions=conditions, starts=starts, n_time=int(n_time), tau=int(tau),
+                history=int(history), history_step=int(history_step), lags=lags,
+                segment_standardize=bool(segment_standardize), sample_major=bool(sample_major))
+    src = np.arange(4, dtype=np.int64)
+    host = (np.zeros((4, 4)), np.zeros((4, 4)), np.ones((4, 4)))
+    if not target:
+        found = gaussian_te_degenerate.find(src, args)
+        gaussian_te_degenerate.write(host, src, found)
+        return
+    device = int(target[0])
+    found = _find_degenerate(src, args, device, None, None, devices=[device])
+    gaussian_te_degenerate.write(host, src, found)
+    with torch.cuda.device(device):
+        tensors = (torch.zeros((4, 4), dtype=torch.float32, device=device),
+                   torch.zeros((4, 4), dtype=torch.float64, device=device),
+                   torch.ones((4, 4), dtype=torch.float64, device=device))
+        gaussian_te_degenerate.write(tensors, src, found)
+        del tensors
+
+
+@runtime_memory()
+def initialize_route(devices, *, data, src, tau: int, history: int, history_step: int, lags: tuple,
+                     n_conditions: int, starts, segment_standardize: bool, gemm_path: str, gemm_precision: str,
+                     outputs, te_dtype: str, sparse, sample_major: bool) -> int:
+    """Runs the route of a compute() call (``devices``: [] for the CPU, else the CUDA indices; ``data`` and ``src``
+    the input and the sources of the call, read for their type and shape only; ``starts`` the segment starts of the
+    call, None or an array) once in this process on a small input of its own at the samples of the call, then the
+    exact filter on a second one, before the call checks its memory (see the comment above). Once for each device,
+    sample count, segment starts and kernel-choosing options; the outputs are dropped, the caching allocator of each
+    device is emptied and the freed host memory of the C library goes back to the system, so that the checks see the
+    memory that the runtime keeps and nothing more. Before the first small input of a device (or of the CPU) the room
+    for its runtime is checked (check_runtime_room). Nothing of the small inputs reaches the caller: their notes are
+    not issued (_SMALL_INPUT), and an error of them leaves the route uninitialized (a later call runs the small inputs
+    again). Returns the host bytes of the runtimes that stay uninitialized after an error of a small input
+    (runtime_host_bound of each such device), which the plans of the call count (0 when every route is
+    initialized)."""
+    from tenex._log import verbose_mode
+    from tenex.inference.surrogate_testing import _release_free_heap
+    sparse_rows = isinstance(data, SparseRows)
+    dtype = 'float64' if sparse_rows else ('float32' if np.dtype(getattr(data, 'dtype', np.float64)) == np.float32
+                                           else 'float64')
+    n_vars = int(np.shape(data)[1 if sample_major else 0])
+    n_time = int(np.shape(data)[0 if sample_major else 1])
+    subset = len(src) < n_vars
+    call_starts = segment_starts(starts, n_time)
+    small_conditions = _initialization_conditions(history, n_conditions)
+    lags = tuple(int(v) for v in lags)
+    want = tuple(sorted(set(outputs)))
+    sums = (sparse,) if sparse != 'auto' or not devices else (True, False)
+    targets = [[]] if not devices else [[int(d)] for d in devices]
+
+    def key_of(target, sparse_sums):
+        return (tuple(target), dtype, sparse_rows, bool(sample_major), subset, n_time, call_starts.tobytes(),
+                small_conditions, bool(segment_standardize), int(tau), int(history), int(history_step), lags, want,
+                te_dtype, (gemm_path, gemm_precision, sparse_sums) if target else None)
+    fp16 = gemm_path_name(gemm_path) == 'fp16' or (gemm_path_name(gemm_path) == 'auto' and gemm_precision == 'float16')
+    uninitialized = 0
+    for target in targets:
+        device = int(target[0]) if target else None
+        bound = None
+        if any(key_of(target, sparse_sums) not in _INITIALIZED_ROUTES for sparse_sums in sums):
+            # the runtime of the route on this device, before any of it is loaded (RUNTIME_HOST_BYTES)
+            bound = runtime_host_bound(device, n_time, small_conditions, fp16)
+            check_runtime_room(device, n_time, small_conditions, fp16)
+        failed = False
+        for sparse_sums in sums:
+            key = key_of(target, sparse_sums)
+            with _INITIALIZE_LOCK:
+                if key in _INITIALIZED_ROUTES:
+                    continue
+                # (a call of the route below comes through here again with the same key: it is marked first)
+                _INITIALIZED_ROUTES.add(key)
+                x, conditions, small_src, small_starts = _initialization_input(
+                    n_time, call_starts, small_conditions, dtype, sample_major, sparse_rows, subset)
+
+                def route():
+                    out = compute(x, small_src, torch.device('cpu') if not target else target, tau=int(tau),
+                                  history=int(history), conditions=conditions, segments=small_starts,
+                                  segment_standardize=bool(segment_standardize),
+                                  gemm_path=gemm_path if target else 'auto',
+                                  gemm_precision=gemm_precision if target else 'float64',
+                                  sample_major=bool(sample_major) and not sparse_rows,
+                                  history_step=int(history_step), source_lags=lags, outputs=want,
+                                  te_dtype=te_dtype, sparse=sparse_sums if target else 'auto')
+                    del out
+
+                def exact_filter():
+                    _initialize_filter(target, n_time=n_time, starts=call_starts, conditions=conditions,
+                                       dtype=np.float32 if dtype == 'float32' or sparse_rows else np.float64,
+                                       sample_major=bool(sample_major) and not sparse_rows, tau=tau,
+                                       history=history, history_step=history_step, lags=lags,
+                                       segment_standardize=segment_standardize)
+                token = _SMALL_INPUT.set(True)
+                try:
+                    with verbose_mode(False):
+                        for step in (route, exact_filter) if sparse_sums is sums[-1] else (route,):
+                            try:
+                                step()
+                            except Exception:   # noqa: BLE001 (an error of a small input is not the call's)
+                                # the route stays uninitialized: a later call runs its small inputs again, and the
+                                # plans of this call count the bound of its runtime
+                                _INITIALIZED_ROUTES.discard(key)
+                                failed = True
+                                break
+                finally:
+                    _SMALL_INPUT.reset(token)
+                    if key in _INITIALIZED_ROUTES:
+                        if target:
+                            _RUNTIME_DEVICES.add(int(target[0]))
+                        elif not _RUNTIME_CPU:
+                            _RUNTIME_CPU.append(True)
+                    if target:
+                        with torch.cuda.device(int(target[0])):
+                            torch.cuda.synchronize()
+                            torch.cuda.empty_cache()
+                        release_host_pieces()       # (the page-locked pieces of the small input: a cache)
+                    _release_free_heap()
+        if failed and bound is not None:
+            uninitialized += int(bound)
+    return int(uninitialized)
+
+
+_BEFORE_WORK = threading.local()
+
+
+@contextlib.contextmanager
+def before_work(check):
+    """Runs ``check(resident, kernels)`` in the engine call of the Gaussian TE that starts in this block on this
+    thread, after the route is initialized (initialize_route) and before the host checks, the outputs and the work of
+    the call (``resident``: whether its outputs stay on the device; ``kernels``: the host bytes of the kernels that
+    the call may still load, shape_kernel_bytes and the runtime of a route left uninitialized). A pipeline checks the
+    plan of its selection there, so that the check reads the memory that the runtime of the estimator keeps as taken.
+    Yields a dict whose 'ran' tells whether the check ran."""
+    state = {'check': check, 'ran': False}
+    stack = getattr(_BEFORE_WORK, 'stack', None)
+    if stack is None:
+        stack = _BEFORE_WORK.stack = []
+    stack.append(state)
+    try:
+        yield state
+    finally:
+        stack.remove(state)
+
+
+def run_before_work(resident: bool, kernels: int = 0) -> None:
+    """The check of before_work of this thread, once (see there)."""
+    stack = getattr(_BEFORE_WORK, 'stack', None)
+    if stack and not stack[-1]['ran']:
+        stack[-1]['ran'] = True
+        stack[-1]['check'](bool(resident), int(kernels))
+
+
 def check_arguments(shape, source_index, *, tau=1, history=1, conditions=None, segments=None,
                     segment_standardize=True, gemm_path='auto', n_gpus=None, split='auto', target_tile=None,
                     sample_major=False, history_step=1, source_lags=None, gemm_precision='float64', outputs=OUTPUTS,
-                    te_dtype='float64', sparse='auto', gpu=True) -> dict:
+                    te_dtype='float64', sparse='auto', gpu=True, host_checks=True) -> dict:
     """Every check of the arguments of compute(), in its order and with its exceptions, from the shape of the data
     (shape: (n_vars, T), or (T, n_vars) when sample_major) and the arguments alone: no read of the values and no
     device work, so a caller that checks first (the engine) makes no CUDA context for a refused call. gpu: the call
-    runs on a GPU (target_tile is read there only). Returns the resolved values (tau, history, history_step,
-    lags, lead, want, requested_path, gemm_path, mode, split, n_gpus, n_time, src, starts, n_conditions)."""
+    runs on a GPU (target_tile is read there only). host_checks: also the check of the host bound of the p-value step
+    on a GPU (check_analytic_host), which reads the available memory; the engine checks the arguments without it,
+    initializes the route (initialize_route) and then checks the host. Returns the resolved values (tau, history,
+    history_step, lags, lead, want, requested_path, gemm_path, mode, split, n_gpus, n_time, src, starts,
+    n_conditions)."""
     for name, value in (('tau', tau), ('history', history), ('history_step', history_step)):
         if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)):
             raise TypeError(f"{name} must be an integer")
@@ -4658,7 +5203,7 @@ def check_arguments(shape, source_index, *, tau=1, history=1, conditions=None, s
                                             or target_tile % TILE):
         raise ValueError(f"batch_targets (the targets of a target tile) must be a positive multiple of {TILE}; "
                          f"got {target_tile!r}")
-    if gpu and want[2]:
+    if gpu and want[2] and host_checks:
         # the host bound of the p-value step on a GPU, before any work
         check_analytic_host(starts, n_time, tau, lead, lags, n_conditions > 0)
     return dict(tau=tau, history=history, history_step=history_step, lags=lags, lead=lead, want=want,
@@ -4727,16 +5272,230 @@ def _in_call_stage(fn):
     return call
 
 
+# The targets of one block of the work space of the CPU compute (their series and their moments with the sources) when
+# the host holds them; fewer when it does not (cpu_host_plan). Each target reads only its own rows, so the block
+# changes no value.
+CPU_TARGET_BLOCK = 256
+
+
+def cpu_host_plan(shape, dtype, *, sample_major: bool, sparse_rows: bool, n_sources: int, n_conditions: int,
+                  starts, tau: int, history: int, history_step: int, lags: tuple, lead: int, want: tuple,
+                  segment_standardize: bool, te_dtype: str, out=None, threads: int | None = None,
+                  materialized: int = 0, runtime: int = 0) -> dict:
+    """The host memory that the CPU route of compute() needs, before any work: 'need' (target block -> bytes), 'least'
+    (the need with blocks of one target: the least requirement of the call) and the parts. It is not a bound of the
+    peak of a call on a host with more room: the later steps (the exact filter, the analytic p-values and the
+    heavy-tail rule) size their blocks to the memory available when they start, so their blocks grow with the room
+    and the peak can exceed need(block), while it stays within the memory that was available. The route holds
+      - the float64 copy of the input (unless it is already float64, C-contiguous and by variable) and at most two
+        float64 copies of read_values (values scaled into range, then centered within segments), the same for the
+        conditions
+      - in the native compute: its own float64 copy of the values and conditions, the source rows S (source rows x
+        samples), the conditions at the two times (2 c x samples), their moments, the three float64 outputs
+        (sources x variables each) and the work space of one block of targets (their series, own lags, conditions and
+        moments with every source row; with segment_standardize=False the series of one target for each thread)
+      - then the outputs with the given out arrays (or the float32 copy of the TE) and the least blocks of the steps
+        that plan their own blocks against the memory left (the exact filter of the degenerate pairs, the analytic
+        p-values, the heavy-tail rule with its bound over log bins of the factors)
+      - at the end the given out arrays with ``materialized`` bytes: the (n, n) host arrays that a call with sources
+        makes of their rows on first access (the engine passes them)
+      - throughout, ``runtime`` bytes: a runtime that the call may still load (initialize_route).
+    The steps after the compute plan their blocks against the memory then available, so the call needs this plan
+    with blocks of one target at least; blocks change no value."""
+    n_vars, n_time = (int(shape[1]), int(shape[0])) if sample_major else (int(shape[0]), int(shape[1]))
+    s, m, k, l = int(n_sources), int(n_conditions), int(history), len(lags)
+    starts = np.asarray(starts, dtype=np.int64)
+    ends = np.append(starts[1:], n_time)
+    counts = np.maximum(0, ends - starts - int(lead) - int(tau))
+    N = int(counts.sum())
+    nv, mc = s * l, 2 * m
+    q = k + mc
+    X, C = 8 * n_vars * n_time, 8 * m * n_time
+    as_is = (not sparse_rows and not sample_major and np.dtype(dtype) == np.float64)
+    copies = (0 if as_is else X) + 2 * X + 2 * C
+    fixed = X + C + 8 * nv * N + 8 * max(mc, 1) * N + 8 * (mc * mc + nv * mc + 2 * nv + s * l * l + max(mc, 1))
+    outputs = 24 * s * n_vars
+    given = 0 if out is None else sum(int(np.asarray(a).nbytes) for a in out if a is not None)
+    # mapped outputs (storage="mmap"): the native output buffers and any dtype conversion live in mapped files; the
+    # compute writes them a part of the sources at a time, whose dirty pages count until it flushes them (at least
+    # one source row of the three float64 outputs)
+    dirty = 0
+    if mapped_outputs(out):
+        outputs = given = 0
+        dirty = 24 * n_vars
+    te32 = 4 * s * n_vars if out is None and te_dtype == 'float32' else 0
+    threads = int(torch.get_num_threads() if threads is None else threads)
+
+    def work(block: int) -> int:
+        if not segment_standardize:
+            return threads * 8 * N * (2 + q + l) + threads * 8 * q
+        return 8 * (1 + k) * int(block) * (N + nv + max(mc, 1) + 1)
+
+    from tenex import gaussian_te_degenerate
+    filter_least = gaussian_te_degenerate.least_filter_bytes(s, n_vars, n_time, len(starts), k, history_step, tau, lags,
+                                                             m, segment_standardize,
+                                                             8 if np.dtype(dtype) == np.float64 or sparse_rows else 4)
+    analytic_least = heavy = 0
+    if want[2]:
+        analytic_least = analytic_host_need(starts, n_time, tau, lead, lags, m > 0)
+        # the bound of the heavy-tail rule with a block of one row (heavy_tail_least)
+        heavy = heavy_tail_least(n_vars, s)
+    steps = max(filter_least, analytic_least, heavy, 17 * n_vars)
+
+    def need(block: int) -> int:
+        compute_stage = fixed + outputs + given + dirty + work(block)
+        after = outputs + given + te32 + steps
+        return int(max(copies + max(compute_stage, after), given + int(materialized)) + int(runtime))
+
+    return dict(need=need, least=need(1), copies=copies, fixed=fixed, outputs=outputs, given=given, te32=te32,
+                steps=steps, samples=N, materialized=int(materialized), runtime=int(runtime), work=work, dirty=dirty)
+
+
+def heavy_tail_least(n_vars: int, n_sources: int) -> int:
+    """The host bytes of the heavy-tail rule with its least block (its bound with blocks of one row): the bound
+    (heavy_tail_bound) holds B x B float64 cells of the pairs, the largest and the smallest index and their transient
+    products (33 bytes a cell, B = HEAVY_TAIL_BINS), then for every cell that holds a pair (at most min(B^2, sources x
+    variables)) the kept values, their order, the reordered copies and the terms of the Poisson excess and its sum
+    (120 bytes a cell); a block of one row of the rule (heavy_tail_blocks) holds 9 bytes a pair and the copy of the
+    p-values of the row."""
+    cells = int(HEAVY_TAIL_BINS) ** 2
+    return 33 * cells + 120 * min(cells, int(n_sources) * int(n_vars)) + 17 * int(n_vars)
+
+
+def gpu_host_plan(shape, dtype, *, sample_major: bool, sparse_rows: bool, contiguous: bool, n_sources: int,
+                  n_conditions: int, starts, tau: int, lead: int, lags: tuple, want: tuple, outputs: int = 0,
+                  host_writes: bool = True, n_devices: int = 1, kernels: int = 0) -> dict:
+    """The host memory that the GPU routes of compute() need beyond the runtime of the route (initialize_route), before
+    any work: 'need' (bytes, the least requirement of the call) and its parts. The steps of a call plan their blocks,
+    pieces and waves against the memory available when they start, so the call needs at least
+      - the float32 or float64 copy of an input that is neither of these types nor C-contiguous (compressed gene rows
+        are read in blocks of rows), and the float64 copies of the conditions (three at most: as given, read by the
+        exact filter, scaled)
+      - ``outputs``: the host bytes of the outputs that the call makes (0 for outputs on the device or given)
+      - ``kernels``: the kernels that cuBLAS may load for the shapes of the products of the call (shape_kernel_bytes)
+      - then the largest of the least parts of its steps: the dense step holds two page-locked staging pieces of one
+        row or sample row of a step on each GPU and, when blocks go to host outputs through pieces (``host_writes``:
+        blocks above RESULT_INLINE_BYTES, or several GPUs), one page-locked result piece (RESULT_COPY_BYTES / 2, or a
+        row when it is wider); the exact filter of the degenerate pairs holds the host copy of one row of a block with
+        the rows of its conditions and the row of the exact test of a target; the analytic p-values hold their smallest
+        blocks (analytic_host_need); the heavy-tail rule holds its bound with blocks of one row (heavy_tail_least).
+    The plan reads the shape and the arguments only; blocks change no value."""
+    n_vars, n_time = (int(shape[1]), int(shape[0])) if sample_major else (int(shape[0]), int(shape[1]))
+    s, m = int(n_sources), int(n_conditions)
+    itemsize = 4 if np.dtype(dtype) == np.float32 else 8
+    as_is = sparse_rows or (np.dtype(dtype) in (np.float32, np.float64) and bool(contiguous))
+    copies = (0 if as_is else itemsize * n_vars * n_time) + 3 * 8 * m * n_time
+    unit = 8 * max(n_time, n_vars)                          # a row or a sample row of a step, float64 at most
+    dense = 2 * max(1, int(n_devices)) * unit
+    if host_writes:
+        dense += max(int(RESULT_COPY_BYTES) // 2, 8 * n_vars)
+    exact_filter = 8 * (2 + m) * n_time
+    analytic = heavy = 0
+    if want[2]:
+        analytic = analytic_host_need(starts, n_time, tau, lead, lags, m > 0)
+        heavy = heavy_tail_least(n_vars, s)
+    steps = max(dense, exact_filter, analytic, heavy)
+    need = copies + int(outputs) + int(kernels) + steps
+    return dict(need=int(need), copies=int(copies), outputs=int(outputs), kernels=int(kernels), dense=int(dense),
+                exact_filter=int(exact_filter), analytic=int(analytic), heavy=int(heavy), steps=int(steps))
+
+
+def check_gpu_host(plan: dict, what: str) -> None:
+    """A MemoryRefusal (a ValueError) before any work when the available host memory (tenex._memory_plan.host_room;
+    no check when it is unknown) does not hold the plan of a GPU route (gpu_host_plan), after the page-locked pieces
+    that the process keeps for later calls went back to the system (release_host_pieces: a cache). The small inputs
+    of the initialization of a route are not checked: the bound of the runtime of the route counts them, and its
+    check ran before them (check_runtime_room)."""
+    from tenex._memory_plan import host_room
+    if _SMALL_INPUT.get():
+        return
+    room = host_room()
+    if room is None or plan['need'] <= room:
+        return
+    release_host_pieces()
+    from tenex.inference.surrogate_testing import _release_free_heap
+    _release_free_heap()
+    room = host_room()
+    if room is None or plan['need'] <= room:
+        return
+    from tenex._memory_plan import refusal
+    raise refusal(what, plan['need'], int(room), 'the host', memory='host',
+                  detail=" (the copies of the input, the host outputs and the least blocks of the steps: the page-"
+                         "locked staging and result pieces, the exact filter, the analytic p-values and the heavy-tail "
+                         "rule)")
+
+
+def cpu_target_block(plan: dict, n_vars: int, what: str) -> int:
+    """The target block of the CPU compute: CPU_TARGET_BLOCK (at most the variables) when the available host memory
+    (tenex._memory_plan.host_room) holds the plan with it, else the largest block that it holds; a MemoryRefusal
+    (ValueError) before any work when it does not hold blocks of one target. The small inputs of the initialization
+    of a route take CPU_TARGET_BLOCK unchecked (the bound of the runtime counts them: check_runtime_room)."""
+    from tenex._memory_plan import host_room
+    top = max(1, min(int(CPU_TARGET_BLOCK), int(n_vars)))
+    if _SMALL_INPUT.get():
+        return top
+    room = host_room()
+    if room is None or plan['need'](top) <= room:
+        return top
+    if plan['least'] > room:
+        from tenex._memory_plan import refusal
+        raise refusal(what, plan['least'], int(room), 'the host', memory='host',
+                      detail=" (the copies of the input, the native work space of one target, the float64 outputs "
+                             "and the least blocks of the later steps)")
+    low, high = 1, top
+    while low < high:
+        middle = (low + high + 1) // 2
+        if plan['need'](middle) <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return low
+
+
+_RESERVING = threading.local()
+
+
+def _reserving_runtime(fn):
+    """compute() with the kernels that cuBLAS may load for the shapes of its products and a runtime that it may still
+    load (its argument runtime) counted as pending host memory while a GPU call runs (pending_host): the staging and
+    result pieces and the blocks of rows that the call sizes against the available memory (call_host_room) leave
+    those bytes free, as its host plan counts them (gpu_host_plan). Once for a call (not again in the call at the
+    float64 level that a call of a lower level makes)."""
+    import functools
+
+    @functools.wraps(fn)
+    def call(data, source_index, device, *args, **options):
+        on_cpu = (isinstance(device, torch.device) and device.type == 'cpu') or \
+            (isinstance(device, (list, tuple, np.ndarray)) and len(device) == 0)
+        if on_cpu or getattr(_RESERVING, 'on', False):
+            return fn(data, source_index, device, *args, **options)
+        try:
+            devices = [_cuda_index(device)] if isinstance(device, torch.device) else [int(d) for d in device]
+            size = shape_kernel_bytes(devices, options.get('gemm_path', 'auto'),
+                                      options.get('gemm_precision', 'float64')) + int(options.get('runtime', 0))
+        except (TypeError, ValueError, RuntimeError, KeyError):
+            size = 0                        # (arguments that compute refuses: no work, nothing to reserve)
+        _RESERVING.on = True
+        try:
+            with pending_host(size):
+                return fn(data, source_index, device, *args, **options)
+        finally:
+            _RESERVING.on = False
+    return call
+
+
 @default_host_arithmetic(pool=device_on_host(2))
 @scoped
 @_in_call_stage
 @counts_call_code
+@_reserving_runtime
 def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1, history: int = 1,
             conditions: np.ndarray | None = None, segments=None, segment_standardize: bool = True,
             gemm_path: str = 'auto', n_gpus: int | None = None, split: str = 'auto', max_gpu_memory=None,
             target_tile: int | None = None, out=None, out_rows=None, profile: bool = False,
             sample_major: bool = False, history_step: int = 1, source_lags=None,
             gemm_precision: str = 'float64', outputs=OUTPUTS, te_dtype: str = 'float64', sparse='auto',
+            materialized: int = 0, runtime: int = 0,
             check_values: bool = True) -> dict:
     """Gaussian TE of every (source, target) pair.
 
@@ -4792,6 +5551,10 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
     te_dtype      'float64' (default) or 'float32': the TE output (rounded once to float32 on the device; with
                   outputs=('te',) a pair takes 4 bytes on the host instead of 24 for three float64 outputs). Given out
                   arrays set their own types (a float32 TE array is written in float32).
+    materialized  host bytes that the caller makes from the outputs at the end (the (n, n) arrays of a call with
+                  sources on the CPU), counted in the host plan of the CPU route (cpu_host_plan); 0 by default.
+    runtime       host bytes of a runtime that the call may still load (the bound of a route that its initialization
+                  left uninitialized, initialize_route), counted in the host plans; 0 by default.
     The p-value tests the partial correlation (R for several source lags) against the t law (F law) at the effective
     number of samples of the pair, N / f with f the Bartlett factor of the residual of the target future and the
     source series given the conditions, with the Satterthwaite degrees of freedom of f (analytic_p_values,
@@ -4820,6 +5583,43 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
                            n_gpus=n_gpus, split=split, target_tile=target_tile, sample_major=sample_major,
                            history_step=history_step, source_lags=source_lags, gemm_precision=gemm_precision,
                            outputs=outputs, te_dtype=te_dtype, sparse=sparse, gpu=bool(devices))
+    target_block = cpu_plan = None
+    if not devices:
+        # the host plan of the CPU route, before any work on the data: the block of targets, or a refusal
+        cpu_plan = cpu_host_plan(np.shape(data), getattr(data, 'dtype', np.float64), sample_major=sample_major,
+                                 sparse_rows=sparse_rows, n_sources=len(args['src']), n_conditions=args['n_conditions'],
+                                 starts=args['starts'], tau=args['tau'], history=args['history'],
+                                 history_step=args['history_step'], lags=args['lags'], lead=args['lead'],
+                                 want=args['want'], segment_standardize=segment_standardize, te_dtype=te_dtype,
+                                 out=out, materialized=materialized, runtime=runtime)
+        target_block = cpu_target_block(
+            cpu_plan,
+            int(np.shape(data)[1 if sample_major else 0]),
+            f"the Gaussian TE on the CPU ({int(np.shape(data)[1 if sample_major else 0]):,} variables, "
+            f"{len(args['src']):,} sources)")
+    gpu_plan = None
+    if devices:
+        # the host plan of the GPU routes beside the runtime of the route, before any work on the data: the copies,
+        # the outputs that the call makes and the least parts of its steps, or a refusal
+        n_vars_call, rows_n, want_args = int(np.shape(data)[1 if sample_major else 0]), len(args['src']), args['want']
+        if out is None:
+            made = rows_n * n_vars_call * ((4 if te_dtype == 'float32' else 8) + 8 * bool(want_args[1]) +
+                                           8 * bool(want_args[2]) + 8 * bool(want_args[2] and not want_args[1]))
+            host_out = made
+        else:
+            # (given outputs exist; the buffer of the partial correlation of the p-values is made when it is not one)
+            made = int(np.asarray(out[2]).nbytes) if out[2] is not None and out[1] is None and \
+                not torch.is_tensor(out[2]) else 0
+            host_out = made + sum(int(np.asarray(o).nbytes) for o in out if o is not None and not torch.is_tensor(o))
+        gpu_plan = gpu_host_plan(np.shape(data), getattr(data, 'dtype', np.float64), sample_major=sample_major,
+                                 sparse_rows=sparse_rows,
+                                 contiguous=sparse_rows or bool(np.asarray(data).flags.c_contiguous),
+                                 n_sources=rows_n, n_conditions=args['n_conditions'], starts=args['starts'],
+                                 tau=args['tau'], lead=args['lead'], lags=args['lags'], want=want_args,
+                                 outputs=made, host_writes=host_out > RESULT_INLINE_BYTES or len(devices) > 1,
+                                 n_devices=len(devices),
+                                 kernels=shape_kernel_bytes(devices, gemm_path, gemm_precision) + int(runtime))
+        check_gpu_host(gpu_plan, f"the Gaussian TE on a GPU ({n_vars_call:,} variables, {rows_n:,} sources)")
     if check_values and not _all_finite(data):
         raise ValueError("data contains NaN or infinite values")
     # the GPUs of the call are held from the checks to its end, the memory plans, the path rates, the exact filter
@@ -4842,11 +5642,31 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
         else:
             x = np.ascontiguousarray(np.asarray(data).T if sample_major else data, dtype=np.float64)
         x, c, info = read_values(x, c, starts, segment_standardize, False, 'float64', cpu=True)
-        te, pc, pv, n_samples = _module(False).compute(torch.from_numpy(x), torch.from_numpy(c),
-                                                       torch.from_numpy(starts), torch.from_numpy(src), int(tau),
-                                                       int(history), bool(segment_standardize), int(history_step),
-                                                       torch.tensor(lags, dtype=torch.int64), cpu_library_math())
-        te, pc, pv = (blk.numpy() for blk in (te, pc, pv))
+        native = _module(False)
+        arguments = (torch.from_numpy(x), torch.from_numpy(c), torch.from_numpy(starts))
+        options = (int(tau), int(history), bool(segment_standardize), int(history_step),
+                   torch.tensor(lags, dtype=torch.int64), cpu_library_math(), int(target_block))
+        mapped = mapped_outputs(out)
+        if mapped:
+            workspace = current_storage.get()
+            canonical = np.array_equal(out_rows, np.arange(len(src)))
+            te, pc, pv = (a if canonical and a is not None and a.dtype == np.float64
+                          else workspace.array((len(src), x.shape[0]), np.float64) for a in out)
+            # A write across all sources at once can dirty one page of each row for a single target: the compute
+            # works through consecutive source rows, as many as the room holds as dirty pages beside the native work
+            # space of its block of targets (the plan of the call)
+            step = workspace.write_rows(24 * x.shape[0], len(src),
+                                        held=cpu_plan['fixed'] + cpu_plan['work'](int(target_block)))
+            for start in range(0, len(src), step):
+                part = slice(start, start + step)
+                buffers = [torch.from_numpy(a[part]) for a in (te, pc, pv)]
+                n_samples = native.compute(*arguments, torch.from_numpy(src[part]), *options, buffers)[3]
+                for a in (te, pc, pv):
+                    a.flush()
+            del buffers
+        else:
+            te, pc, pv, n_samples = native.compute(*arguments, torch.from_numpy(src), *options)
+            te, pc, pv = (blk.numpy() for blk in (te, pc, pv))
         # pairs with |r| = 1 exactly: TE +inf, partial correlation +-1, p-value 0 (gaussian_te_degenerate)
         degenerate = gaussian_te_degenerate.find(src, degenerate_args)
         gaussian_te_degenerate.write((te, pc, None), np.arange(len(src)), degenerate, p_value=False)
@@ -4860,12 +5680,16 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
             gaussian_te_degenerate.write((None, None, pv), np.arange(len(src)), degenerate)
             above = limit_p_values(pv, np.arange(len(src)), src, source_factor, n_samples, target_factor)
         te, pc, pv = (blk if w else None for blk, w in zip((te, pc, pv), want))
-        if te_dtype == 'float32':
+        if te_dtype == 'float32' and not mapped:
             te = te.astype(np.float32)
         if out is not None:
             for dst, blk in zip(out, (te, pc, pv)):
                 if dst is not None and blk is not None:
-                    dst[out_rows] = blk
+                    if mapped:
+                        if not np.shares_memory(dst, blk):
+                            workspace.copy(dst, blk, None if canonical else out_rows)
+                    else:
+                        dst[out_rows] = blk
             te, pc, pv = out
         return dict(te_bits=te, partial_correlation=pc, p_value=pv, n_samples=int(n_samples), kernel='Gaussian-CPU',
                     source_lags=lags, pairs_above_bound=above, degenerate_pairs=len(degenerate[0]))
@@ -4895,8 +5719,9 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
                 ) from None
             level_note = (f"{shifted} rows with segment_standardize=False have levels between segments that the "
                           f"{gemm_precision} level cannot hold: the float64 level")
-            warn(f"Gaussian TE: {level_note} is taken (gemm_precision={gemm_precision!r} requested)",
-                 UserWarning)
+            if not _SMALL_INPUT.get():
+                warn(f"Gaussian TE: {level_note} is taken (gemm_precision={gemm_precision!r} requested)",
+                     UserWarning)
             requested_precision, gemm_precision, gemm_path = gemm_precision, 'float64', level_path
     # the values every route reads (scaled and centered where read_values says so), the conditions with them
     x, c, info = read_values(x, _conditions(conditions, n_time), starts, segment_standardize, sample_major,
@@ -4929,8 +5754,9 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
         except ValueError:
             raise ValueError(f"gemm_path={given['gemm_path']!r} at gemm_precision={gemm_precision!r} "
                              f"cannot hold this input: {reason}. Use gemm_precision='float64'.") from None
-        warn(f"Gaussian TE: {reason}: the float64 level is taken (gemm_precision={gemm_precision!r} requested)",
-             UserWarning)
+        if not _SMALL_INPUT.get():
+            warn(f"Gaussian TE: {reason}: the float64 level is taken (gemm_precision={gemm_precision!r} "
+                 f"requested)", UserWarning)
         given_out, given_rows = given['out'], given['out_rows']
         if given_out is None:
             given_out, given_rows = out, out_rows
@@ -4963,7 +5789,15 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
     out_rows = np.asarray(out_rows, dtype=np.int64)
     if getattr(_HANDOFF, 'box', None) is not None:
         _HANDOFF.box.clear()
-    writer = ResultWriter(out)          # one set of host write threads for the sparse and the dense rows
+    # (the host outputs count as pending until the writes have reached them: call_host_room)
+    pending = pending_host(0 if mapped_outputs(out) else sum(
+        int(o.nbytes) for o in out if o is not None and not torch.is_tensor(o)))
+    pending.__enter__()
+    try:
+        writer = ResultWriter(out)      # one set of host write threads for the sparse and the dense rows
+    except BaseException:
+        pending.__exit__(None, None, None)
+        raise
     split_job = None
     device_rows = None
     filter_csr = None           # the device CSR of the data by variable for the filter of the pairs with |r| = 1
@@ -5042,7 +5876,20 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
                 filter_csr = device_rows.get(int(choice['devices'][0]))
             for d in list(device_rows):
                 del device_rows[d]
-        writer.close()
+        try:
+            writer.close()
+        finally:
+            pending.__exit__(None, None, None)
+    # the steps after the products plan their blocks against the available host memory, and the exact filter, the
+    # analytic p-values and the heavy-tail rule need their least parts there: the page-locked pieces that the writes and
+    # the staging keep for later calls (a cache) go back to the system first when the memory does not hold those parts
+    later = max(gpu_plan['exact_filter'], gpu_plan['analytic'], gpu_plan['heavy'])
+    from tenex._memory_plan import host_room
+    room = host_room()
+    if room is not None and room < later:
+        release_host_pieces()
+        from tenex.inference.surrogate_testing import _release_free_heap
+        _release_free_heap()
     marks = int(out_d.get('level_marks', 0)) if dense.any() else 0
     if marks:
         # pairs below the residual or the coupling share of the level (TE NaN): the call takes the float64 level
@@ -5054,9 +5901,8 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
                             f"gemm_path {gaussian_te_paths.PATH_LABEL[choice['path']]!r} at the {gemm_precision} level "
                             f"does not resolve over {plan.n_samples} samples")
     # pairs with |r| = 1 exactly: TE +inf, partial correlation +-1, p-value 0 (gaussian_te_degenerate)
-    # (in a thread of its own: the cuBLAS handle and workspace that PyTorch makes for the products of the filter go back
-    # to the pool of PyTorch when it ends, so that a later thread of the process takes them, such as a worker of the
-    # surrogate test, instead of a second workspace beside the one of this thread)
+    # (in a thread of its own, whose state of PyTorch goes back to its pools when it ends; the products of the filter
+    # are kernels of the module, which take no cuBLAS handle or workspace)
     found = []
     run_threads(_carrying_counts(lambda: found.append(_find_degenerate(src, degenerate_args, int(choice['devices'][0]),
                                                                        filter_csr, max_gpu_memory,
@@ -5160,8 +6006,10 @@ def _carrying_counts(fn, local=None):
     counts = getattr(local, 'counts', None)
     box = getattr(_HANDOFF, 'box', None) if own else None
     stages = list(_open_stages())
+    workspace = current_storage.get()
 
     def run(*args):
+        token = current_storage.set(workspace)
         previous = getattr(local, 'counts', None)
         previous_box = getattr(_HANDOFF, 'box', None)
         local.counts = counts
@@ -5173,6 +6021,7 @@ def _carrying_counts(fn, local=None):
                     entered.enter_context(launch_stage(module, groups))
                 return fn(*args)
         finally:
+            current_storage.reset(token)
             local.counts = previous
             if own:
                 _HANDOFF.box = previous_box

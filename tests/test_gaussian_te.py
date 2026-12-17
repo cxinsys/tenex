@@ -1872,6 +1872,59 @@ FIXED_MATH_REFERENCES = {   # x: correctly rounded value (mpmath, 200 bits)
         ('0x1.0000000000000p+0', '0x1.5bf0a8b145769p+1'),
         ('0x1.5e00000000000p+9', '0x1.d945df4f8ec8ep+1009'),
     ],
+    'expm1': [
+        ('-0x0.0p+0', '0x0.0p+0'),
+        ('0x1.0000000000000p-60', '0x1.0000000000000p-60'),
+        ('-0x1.0000000000000p-60', '-0x1.0000000000000p-60'),
+        ('0x1.b7cdfd9d7bdbbp-34', '0x1.b7cdfd9dda4e3p-34'),
+        ('-0x1.01b2b29a4692bp-25', '-0x1.01b2b2596c80ep-25'),
+        ('0x1.0624dd2f1a9fcp-10', '0x1.06466dfb8cf3ap-10'),
+        ('-0x1.0624dd2f1a9fcp-8', '-0x1.059ed3367cb0ep-8'),
+        ('0x1.62e42fefa39eep-2', '0x1.a827999fcef31p-2'),
+        ('0x1.62e42fefa39efp-2', '0x1.a827999fcef32p-2'),
+        ('0x1.62e42fefa39f0p-2', '0x1.a827999fcef33p-2'),
+        ('-0x1.62e42fefa39eep-2', '-0x1.2bec333018866p-2'),
+        ('-0x1.62e42fefa39efp-2', '-0x1.2bec333018867p-2'),
+        ('-0x1.62e42fefa39f0p-2', '-0x1.2bec333018867p-2'),
+        ('0x1.0000000000000p-1', '0x1.4c2531c3c0d38p-1'),
+        ('-0x1.0000000000000p-1', '-0x1.92e9a0720d3ecp-2'),
+        ('-0x1.62e42fefa39efp-1', '-0x1.0000000000000p-1'),
+        ('-0x1.62e42fefa39f0p-1', '-0x1.0000000000000p-1'),
+        ('0x1.0000000000000p+0', '0x1.b7e151628aed3p+0'),
+        ('-0x1.0000000000000p+0', '-0x1.43a54e4e98864p-1'),
+        ('0x1.4000000000000p+1', '0x1.65d6fd931e0bbp+3'),
+        ('-0x1.4000000000000p+1', '-0x1.d5f8f47ed617bp-1'),
+        ('-0x1.4000000000000p+3', '-0x1.fffa0ca192a6ep-1'),
+        ('-0x1.2c00000000000p+5', '-0x1.0000000000000p+0'),
+        ('0x1.2f33333333333p+5', '0x1.999eb2c75f6f5p+54'),
+        ('0x1.3000000000000p+5', '0x1.c4b334617cc67p+54'),
+        ('0x1.3000000000001p+5', '0x1.c4b334617cc9fp+54'),
+        ('0x1.9000000000000p+6', '0x1.3494a9b171bf5p+144'),
+        ('-0x1.5e00000000000p+9', '-0x1.0000000000000p+0'),
+        ('0x1.62d999999999ap+9', '0x1.d75ae7a50ee14p+1023'),
+        ('-0x1.56e1fc2f8f359p-997', '-0x1.56e1fc2f8f359p-997'),
+        # (53 ln 2, 38] and above, where 2^m high >= 2^53
+        ('0x1.2a88e65f63b66p+5', '0x1.c93f176a37d41p+53'),
+        ('0x1.25e4f7b2737fap+5', '0x1.ffffffffffff9p+52'),
+        ('0x1.25e4f7b2737fbp+5', '0x1.000000000001cp+53'),
+        ('0x1.2800000000000p+5', '0x1.4d13fbb1a0019p+53'),
+        ('0x1.2c00000000000p+5', '0x1.1293919c201e5p+54'),
+        ('0x1.5e00000000000p+9', '0x1.d945df4f8ec8ep+1009'),
+        ('0x1.6280000000000p+9', '0x1.d422d2be5dc9bp+1022'),
+        # (53 ln 2, 38], where (e - 1) + l, rounded twice, is one step from these values
+        ('0x1.25f011378f330p+5', '0x1.0164277d8af3cp+53'),
+        ('0x1.27801a1a12404p+5', '0x1.38e9d86136057p+53'),
+        ('0x1.290cafd53ed21p+5', '0x1.7bc5af879e626p+53'),
+        ('0x1.2a9ae52625b54p+5', '0x1.cd48279eed5d5p+53'),
+        ('0x1.2ce27f3941281p+5', '0x1.32af938542119p+54'),
+        ('0x1.2ffff2c3cc74dp+5', '0x1.c4b047720e699p+54'),
+    ],
+}
+# The references of expm1 where its value is not the correctly rounded one, with the exact value (mpmath, 256 bits,
+# 40 digits): there it lies within 0.76 ulp of the exact value (the largest measured error, gaussian_te_fixed_math.h).
+# At the other references of expm1 its value is the correctly rounded one.
+EXPM1_NOT_CORRECTLY_ROUNDED = {
+    '0x1.62e42fefa39eep-2': '4.142135623730949538989285104231923735232e-1',
 }
 
 
@@ -1883,22 +1936,43 @@ def ulp_distance(a, b):
     return abs(int(ia) - int(ib))
 
 
+def ulp_error(value, exact):
+    """|value - exact| in units in the last place of the finite nonzero float64 ``value`` (``exact`` a decimal
+    string), in exact rational arithmetic."""
+    from decimal import Decimal
+    from fractions import Fraction
+    return abs(Fraction(float(value)) - Fraction(Decimal(exact))) / Fraction(float(np.spacing(abs(float(value)))))
+
+
 def test_cpu_fixed_math_is_within_one_ulp_of_the_exact_values():
-    """The host-independent log1p (the CPU pair values and the analytic p-values) and exp (the analytic p-values)
-    stay within 1 ulp of the correctly rounded values, keep the sign of zero (log1p), and give the limits at the ends
-    of their ranges. The binding has no other name (erfc is not part of the package)."""
+    """The host-independent log1p (the pair values and the analytic p-values) and exp (the analytic p-values) stay
+    within 1 ulp of the correctly rounded values (largest measured errors 0.78 and 0.73 ulp, gaussian_te_fixed_math.h).
+    expm1 (the R^2 of the Gaussian surrogate test, also at the bounds of its series and of its forms, and where 2^m
+    high reaches 2^53) gives the correctly rounded value at its references, and at the one where it does not
+    (EXPM1_NOT_CORRECTLY_ROUNDED) lies within 0.76 ulp of the exact value. All keep the sign of zero (log1p, expm1)
+    and give the limits at the ends of their ranges. The binding has no other name (erfc is not part of the
+    package)."""
     from tenex import gaussian_te
     module = gaussian_te._module(False)
     for name, pairs in FIXED_MATH_REFERENCES.items():
         x = torch.tensor([float.fromhex(a) for a, _ in pairs], dtype=torch.float64)
         got = module.fixed_math(name, x).numpy()
         for (a, want), g in zip(pairs, got):
-            assert ulp_distance(g, float.fromhex(want)) <= 1, (name, a, g.hex(), want)
+            if name != 'expm1':
+                assert ulp_distance(g, float.fromhex(want)) <= 1, (name, a, g.hex(), want)
+            elif a in EXPM1_NOT_CORRECTLY_ROUNDED:
+                assert ulp_error(g, EXPM1_NOT_CORRECTLY_ROUNDED[a]) <= 0.76, (name, a, g.hex())
+            else:
+                assert g == float.fromhex(want), (name, a, g.hex(), want)
+    assert set(EXPM1_NOT_CORRECTLY_ROUNDED) <= {a for a, _ in FIXED_MATH_REFERENCES['expm1']}
     f = lambda name, v: module.fixed_math(name, torch.tensor(v, dtype=torch.float64)).numpy()
     assert np.signbit(f('log1p', [-0.0])[0]) and not np.signbit(f('log1p', [0.0])[0])
     assert np.array_equal(f('log1p', [-1.0, np.inf]), [-np.inf, np.inf]) and np.isnan(f('log1p', [-2.0, np.nan])).all()
     assert np.array_equal(f('exp', [-np.inf, -746.0, 710.0, np.inf]), [0.0, 0.0, np.inf, np.inf])
     assert np.isnan(f('exp', [np.nan])[0])
+    assert np.signbit(f('expm1', [-0.0])[0]) and not np.signbit(f('expm1', [0.0])[0])
+    assert np.array_equal(f('expm1', [-np.inf, -746.0, 710.0, np.inf]), [-1.0, -1.0, np.inf, np.inf])
+    assert np.isnan(f('expm1', [np.nan])[0])
     for name in ('log', 'erfc'):
         with pytest.raises(RuntimeError, match='name must be'):
             f(name, [1.0])
@@ -3051,44 +3125,71 @@ _FIRST_STEP_MEMORY = textwrap.dedent("""
     rng = np.random.default_rng(1)
     x = rng.standard_normal((200, 12001), dtype=np.float32)
     cond = rng.standard_normal((1, 12001))
-    need = G.analytic_host_need(np.array([0]), 12001, 1, 0, (0,), True)
-    S._available_host_bytes = lambda: need - 1                 # a host bound just below the need: refused
+    # the runtime of the route first, as the engine initializes it before its checks
+    G.initialize_route([0], data=x, src=np.arange(20), tau=1, history=1, history_step=1, lags=(0,), n_conditions=1,
+                       starts=None, segment_standardize=True, gemm_path='auto', gemm_precision='float64',
+                       outputs=G.OUTPUTS, te_dtype='float64', sparse='auto', sample_major=False)
+    analytic = G.analytic_host_need(np.array([0]), 12001, 1, 0, (0,), True)
+    S._available_host_bytes = lambda: analytic - 1             # below the smallest blocks of the p-value step: refused
     try:
         G.compute(x, np.arange(20), [0], max_gpu_memory='0.5G', conditions=cond)
         print('not refused')
         sys.exit(0)
     except ValueError as error:
         assert 'host bound' in str(error), error
-    S._available_host_bytes = lambda: need                     # the smallest bound that runs
-    def status(key):
-        for line in open('/proc/self/status'):
-            if line.startswith(key):
-                return int(line.split()[1]) * 1024
+    # the host plan of the call (gpu_host_plan: its least parts, the p-value step among them), read at its check
+    plans = []
+    real_check = G.check_gpu_host
+    G.check_gpu_host = lambda plan, what: plans.append(plan) or real_check(plan, what)
+    S._available_host_bytes = lambda: analytic
+    try:
+        G.compute(x, np.arange(20), [0], max_gpu_memory='0.5G', conditions=cond)
+        print('not refused')
+        sys.exit(0)
+    except ValueError as error:
+        assert 'the least blocks of the steps' in str(error), error
+    need = plans[-1]['need']
+    assert plans[-1]['analytic'] == analytic
+    S._available_host_bytes = lambda: need - 1                 # a host just below the plan: refused before any work
+    try:
+        G.compute(x, np.arange(20), [0], max_gpu_memory='0.5G', conditions=cond)
+        print('not refused')
+        sys.exit(0)
+    except ValueError as error:
+        assert 'the least blocks of the steps' in str(error), error
+    S._available_host_bytes = lambda: need                     # the smallest host that runs
     inner, rec = G.analytic_stream, {}
     def stream(*args, **kwargs):
-        open('/proc/self/clear_refs', 'w').write('5')
-        rec['start'] = status('VmRSS:')
-        out = inner(*args, **kwargs)
-        rec['peak'] = status('VmHWM:')
+        with CgroupPeak() as peak:
+            out = inner(*args, **kwargs)
+        rec['peak'] = peak.value
         return out
     G.analytic_stream = stream
     G.compute(x, np.arange(20), [0], max_gpu_memory='0.5G', conditions=cond)
-    print(rec['peak'] - rec['start'], G.analytic_host_bound())
+    print(rec['peak'], G.analytic_host_bound())
 """)
 
 
 @GPU
-@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='reads /proc/self')
+@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='reads the cgroup of a systemd scope')
 def test_the_p_value_step_refuses_a_host_bound_below_its_need_and_stays_within_it_above():
-    """The first p-value step of a process on a GPU takes about 32 MB of host memory beyond its blocks (the first use
-    of the PyTorch strided device copies and of the series code). A call whose host bound is below
-    ANALYTIC_HOST_RESERVE and the smallest blocks raises a ValueError before any work, and at that bound the peak of
-    the first step stays within it (fresh process)."""
-    run = subprocess.run([sys.executable, '-c', _FIRST_STEP_MEMORY], capture_output=True, text=True, timeout=900)
+    """After the runtime of the route is initialized (initialize_route: the first use of the PyTorch strided device
+    copies and of the series code, about 32 MB of host memory, which the first step of a process took beyond its blocks
+    before), a call whose host memory is below its host plan (gpu_host_plan, with the smallest blocks of the p-value
+    step) raises a ValueError before any work, and at that plan the peak of the step stays within its bound and the
+    charge batches that the room of a cgroup
+    leaves for the CPUs (the peak of the cgroup counts the pages that the CPUs charge in batches before pages hold
+    them, surrogate_testing._charge_batches; fresh process)."""
+    import child_hooks
+    from tenex.inference.surrogate_testing import _charge_batches
+    reason = child_hooks.cgroup_scope_reason()
+    if reason:
+        pytest.skip(reason)
+    run = child_hooks.run_in_scope(_FIRST_STEP_MEMORY, timeout=900)
     assert run.returncode == 0, run.stderr[-2000:]
     assert 'not refused' not in run.stdout
     peak, bound = (int(v) for v in run.stdout.split()[-2:])
-    assert peak <= bound, (peak, bound)
+    assert peak <= bound + _charge_batches(), (peak, bound)
 
 
 @GPU
@@ -3165,3 +3266,105 @@ def test_add_in_order_gives_the_bits_of_the_plain_loop(monkeypatch):
     got = np.zeros(10_007)
     gaussian_te.add_in_order(got, rows)
     assert np.array_equal(got.view(np.int64), expected.view(np.int64))
+
+
+def test_the_target_block_of_the_cpu_route_changes_no_bit(monkeypatch):
+    """The CPU route computes its targets in blocks whose size the host plan sets (CPU_TARGET_BLOCK, fewer when the host
+    is short): blocks of 1, 7 and 256 targets give the same bits, with and without standardized segments."""
+    from tenex import gaussian_te
+    rng = np.random.default_rng(9)
+    x = rng.normal(size=(40, 300))
+    x[7, 1:] += 0.6 * x[3, :-1]
+    results = {}
+    for block in (1, 7, 256):
+        monkeypatch.setattr(gaussian_te, "CPU_TARGET_BLOCK", block)
+        for standardize in (True, False):
+            out = gaussian_te.compute(x, np.arange(0, 40, 3), [], segments=[0, 120], history=2,
+                                      segment_standardize=standardize)
+            results[(block, standardize)] = [np.asarray(out[k]) for k in ('te_bits', 'partial_correlation', 'p_value')]
+    for standardize in (True, False):
+        for block in (7, 256):
+            for a, b in zip(results[(1, standardize)], results[(block, standardize)]):
+                assert np.array_equal(a, b), (block, standardize)
+
+
+_CPU_CGROUP_SCRIPT = r"""
+import gc, hashlib, json, sys
+import numpy as np, torch
+import tenex as tnx
+from tenex import gaussian_te
+from tenex._memory_plan import MemoryRefusal
+
+n, T, s = (int(v) for v in sys.argv[1:4])
+rng = np.random.default_rng(6)
+x = rng.normal(size=(n, T)).astype(np.float32)
+names = np.array([f"g{i}" for i in range(n)])
+estimator = tnx.GaussianTE(outputs=("te", "p_values"))
+native = []                                         # the native computes on the data (not the small input of the runtime)
+real_module = gaussian_te._module
+class Counted:
+    def __init__(self, module):
+        self.module = module
+    def __getattr__(self, name):
+        return getattr(self.module, name)
+    def compute(self, data, *args, **kwargs):
+        if data.shape[0] == n:
+            native.append(kwargs.get("target_block", args[10] if len(args) > 10 else None))
+        return self.module.compute(data, *args, **kwargs)
+gaussian_te._module = lambda gpu=False, *a, **k: real_module(gpu, *a, **k) if gpu else Counted(real_module(gpu))
+real_initialize = gaussian_te.initialize_route
+def initialize(*args, **kwargs):
+    real_initialize(*args, **kwargs)
+    print("runtime ready", flush=True)
+gaussian_te.initialize_route = initialize
+expr = tnx.ExpressionData(x, variable_names=names, sources=None if s == n else names[:s])
+gc.collect()
+out = {"current": cgroup_current()}
+try:
+    scores = estimator(expr, device="cpu")
+    out["outcome"] = "ran"
+    out["bits"] = [hashlib.sha256(np.ascontiguousarray(v.cpu().numpy()).tobytes()).hexdigest()[:16]
+                   for v in (scores.matrix, scores.p_values)]
+    out["block"] = native[-1]
+except MemoryRefusal as error:
+    out["outcome"] = "refused after work" if native else "refused before work"
+    out["text"] = str(error)[:300]
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="runs children in cgroups of systemd scopes")
+@pytest.mark.parametrize("n,T,s", [(400, 300, 400), (300, 2000, 300), (500, 300, 40)])
+def test_cpu_route_refuses_before_work_or_runs_in_a_cgroup(n, T, s):
+    """GaussianTE on the CPU in fresh processes in cgroups whose memory limits lie from 1 MiB to 256 MiB above the
+    memory of the process before the call: once the runtime of the route is initialized (its imports and the first use
+    of its extensions, before its checks; a cgroup that cannot hold even that ends the process there, before any
+    check, as an import that does not fit), the call refuses before its native compute or runs with the bits of a run
+    without a limit and its blocks of targets as large as the cgroup holds; it never refuses after its work and is
+    never ended by the out-of-memory killer after its runtime is ready (the cgroup counts every page exactly)."""
+    import json
+    import child_hooks
+    reason = child_hooks.cgroup_scope_reason()
+    if reason:
+        pytest.skip(reason)
+
+    def run(limit):
+        done = child_hooks.run_in_scope(_CPU_CGROUP_SCRIPT, n, T, s, memory_max=limit, timeout=600)
+        last = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else ""
+        return done, (json.loads(last) if last.startswith("{") else {})
+
+    done, reference = run(None)
+    assert done.returncode == 0 and reference["outcome"] == "ran", done.stderr[-3000:]
+    outcomes = {}
+    for mib in (1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 96, 128, 192, 256):
+        done, out = run(reference["current"] + (mib << 20))
+        ready = "runtime ready" in done.stdout
+        outcomes[mib] = out.get("outcome", "killed before the runtime" if not ready else "killed")
+        assert not (child_hooks.killed(done.returncode) and ready), (mib, done.stdout[-500:])
+        if not child_hooks.killed(done.returncode):
+            assert done.returncode == 0, (mib, done.stderr[-3000:])
+            assert out["outcome"] in ("ran", "refused before work"), (mib, out)
+            assert out["outcome"] != "ran" or out["bits"] == reference["bits"], (mib, out)
+    assert outcomes[256] == "ran", outcomes
+    assert "refused before work" in outcomes.values(), outcomes

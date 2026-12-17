@@ -60,7 +60,7 @@ def check_build(name, path):
 def prepare_code(module):
     """The preload of the code of the kernels of an extension (tenex._kernel_code): its refusal is typed, and an
     extension whose plans live in Python preloads it before every first call on a device. Also for the modules of the
-    development builds (the hook kernel_jit, tenex._hooks) that compile the native sources. The hooks of tenex._hooks
+    JIT builds (the hook kernel_jit, tenex._hooks) that compile the native sources. The hooks of tenex._hooks
     are pushed into the module (tenex._hooks.register). Returns the module."""
     from tenex import _hooks
     _hooks.register(module)
@@ -111,7 +111,7 @@ def import_compiled(name, required=()):
 
 
 def selected_aot(name, required=()):
-    """Return AOT, or None only when JIT was explicitly selected beforehand (development builds:
+    """Return AOT, or None only when JIT was explicitly selected beforehand (JIT builds:
     tenex._hooks.override(kernel_jit="1"))."""
     from tenex import _hooks
     from tenex._device_calls import hold_pending

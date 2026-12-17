@@ -434,6 +434,41 @@ def test_a_call_refuses_its_p_values_before_the_scores(monkeypatch):
     assert _digest(result.p_values) == _digest(alone)
 
 
+_HANDLE_SCRIPT = """
+import json
+import numpy as np
+import tenex.multivariate as mv
+from tenex import _hooks
+
+counts = np.random.default_rng(3).poisson(2.0, (4, 60, 30)).astype(np.int32)
+with _hooks.override(multivariate_device_bytes=1):
+    try:
+        mv.multivariate_gaussian_te(counts, [0, 1, 2], p_values=True, device=0)
+        print(json.dumps({"outcome": "ran"}))
+    except ValueError as error:
+        print(json.dumps({"outcome": "refused", "text": str(error)}))
+"""
+
+
+@pytest.mark.cuda
+def test_a_scores_refusal_counts_no_handle_that_the_check_of_the_p_values_made():
+    """The check of the p-values before the scores puts a cuBLAS handle in the pool of the device, which the scores then
+    take: when the scores refuse (an emulated device of 1 byte for the scores, hook multivariate_device_bytes), the need
+    that the refusal names holds no new handle. A new process makes the first call."""
+    import json
+    import os
+    import subprocess
+    import sys
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    done = subprocess.run([sys.executable, "-c", _HANDLE_SCRIPT], capture_output=True, text=True, timeout=600,
+                          env=dict(os.environ))
+    assert done.returncode == 0, done.stderr[-2000:]
+    outcome = json.loads(done.stdout.strip().splitlines()[-1])
+    assert outcome["outcome"] == "refused" and "multivariate Gaussian TE needs" in outcome["text"], outcome
+    assert "a new one of" not in outcome["text"] and "a new cuBLAS handle" not in outcome["text"], outcome
+
+
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.cuda)])
 def test_blocks_of_genes_change_no_bit(device):
     """Few cells with long series take the Bartlett spectra, whose arrays grow with the genes: plans down to the least
@@ -442,14 +477,14 @@ def test_blocks_of_genes_change_no_bit(device):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("no CUDA device")
     rng = np.random.default_rng(33)
-    lat, to_counts = _ar_counts(rng, 2, 400, 40)
+    lat, to_counts = _ar_counts(rng, 2, 3000, 40)
     lat[:, 1:, 30] += 0.5 * lat[:, :-1, 0]
     counts = to_counts(lat)
     sources = [0, 1, 2, 3]
     r = np.random.default_rng(2).uniform(-0.5, 0.5, (len(sources), 40))
 
     def run(report):
-        return _p_values(counts, sources, r, n_components=2, rows=mv._default_pca_rows(2 * 400).numpy(),
+        return _p_values(counts, sources, r, n_components=2, rows=mv._default_pca_rows(2 * 3000).numpy(),
                          report=report, device=device)
 
     whole = {}
@@ -537,8 +572,12 @@ if sys.argv[1] == "least":
     print(json.dumps({"least": plan["least_bytes"]}))
     raise SystemExit
 leave = int(sys.argv[1])
+from exclusive_gpu import OthersWatch, check_alone, check_free
+check_alone("before the filler")
 free = torch.cuda.mem_get_info(0)[0]
+watch = OthersWatch(0).__enter__()
 filler = torch.empty(max(0, free - leave), dtype=torch.uint8, device=0)
+check_free(min(free, leave), "after the filler")
 calls = []
 real = mv.selected_aot
 
@@ -557,36 +596,184 @@ try:
     outcome = "ran"
 except ValueError as error:
     outcome = "p_values refused" if "TNX-mGTE p-values" in str(error) else "scores refused"
+except Exception as error:
+    outcome = f"error {type(error).__name__}: {str(error)[:300]}"
+watch.__exit__(None, None, None)
+watch.check("during the call")
 print(json.dumps({"outcome": outcome, "scores": len(calls)}))
 """
 
 
 @pytest.mark.cuda
+@pytest.mark.exclusive_gpu
 def test_the_p_values_refuse_before_the_scores_on_a_nearly_full_device():
     """The first call of a process makes the setup that its scores keep (their kernels and a cuBLAS handle with its
     workspace) before the plan of its p-values reads the free memory: with a device filled to a little more than the
     least unit of the p-values, a call refuses before its scores (no native scores run) or runs both stages, never
-    the scores and then a refusal of the p-values. New processes run the calls (the first call of each)."""
-    import json
-    import os
-    import subprocess
-    import sys
+    the scores and then a refusal of the p-values. New processes run the calls (the first call of each); a process of
+    another program on the GPU before the filler, after it or during the call skips the test (exclusive_gpu)."""
     if not torch.cuda.is_available():
         pytest.skip("no CUDA device")
+    from exclusive_gpu import run_child
 
     def run(argument):
-        done = subprocess.run([sys.executable, "-c", _FILL_SCRIPT, str(argument)], capture_output=True, text=True,
-                              timeout=600, env=dict(os.environ))
-        assert done.returncode == 0, done.stderr[-2000:]
-        return json.loads(done.stdout.strip().splitlines()[-1])
+        return run_child(_FILL_SCRIPT, str(argument), timeout=600)
 
     least = run("least")["least"]
     mib = 1 << 20
     outcomes = [run(least + extra * mib) for extra in (8, 30, 50, 90, 400)]
     for outcome in outcomes:
         assert outcome["outcome"] != "p_values refused" or outcome["scores"] == 0, outcomes
+    assert all(outcome["outcome"] in ("ran", "p_values refused", "scores refused") for outcome in outcomes), outcomes
     assert outcomes[-1]["outcome"] == "ran", outcomes
     assert any(outcome["outcome"] != "ran" for outcome in outcomes), outcomes
+
+
+_REAL_FILL_SCRIPT = """
+import hashlib, json, sys
+import numpy as np, torch
+import tenex.multivariate as mv
+
+spec = json.loads(sys.argv[1])
+mode = sys.argv[2]
+rng = np.random.default_rng(spec["seed"])
+counts = rng.poisson(spec["rate"], (spec["cells"], spec["steps"], spec["genes"])).astype(spec["dtype"])
+sources = list(range(spec["sources"]))
+kw = dict(p_values=True, half_life=spec.get("half_life"), deconvolve=spec.get("deconvolve", False), device=0)
+if mode == "least":
+    plan = mv._p_value_shape(torch.from_numpy(counts), len(sources), tau=1, burn_in=0, n_components=0,
+                             pca_rows=torch.empty(0, dtype=torch.int64), batch_cells=None,
+                             dev=torch.device("cuda", 0))
+    print(json.dumps({"least": plan["least_bytes"]}))
+    raise SystemExit
+watch = None
+if mode != "reference":
+    from exclusive_gpu import OthersWatch, check_alone, check_free
+    check_alone("before the filler")
+    free = torch.cuda.mem_get_info(0)[0]
+    watch = OthersWatch(0).__enter__()
+    filler = torch.empty(max(0, free - int(mode)), dtype=torch.uint8, device=0)
+    check_free(min(free, int(mode)), "after the filler")
+calls = []
+real = mv.selected_aot
+
+class Spy:
+    def __init__(self, module):
+        self._module = module
+
+    def __getattr__(self, name):
+        if name == "multivariate":
+            calls.append(name)
+        return getattr(self._module, name)
+
+mv.selected_aot = lambda *args, **kwargs: Spy(real(*args, **kwargs))
+out = {"scores": 0}
+try:
+    result = mv.multivariate_gaussian_te(counts, sources, **kw)
+    out["outcome"] = "ran"
+    out["p"] = hashlib.sha256(np.ascontiguousarray(result.p_values).tobytes()).hexdigest()
+    if mode == "reference":
+        np.save(sys.argv[3], result.partial_correlation.astype(np.float64))
+except ValueError as error:
+    out["outcome"] = "p_values refused" if "TNX-mGTE p-values" in str(error) else "scores refused"
+except Exception as error:
+    out["outcome"] = f"error {type(error).__name__}: {str(error)[:300]}"
+if watch is not None:
+    watch.__exit__(None, None, None)
+    watch.check("during the call")
+out["scores"] = len(calls)
+print(json.dumps(out))
+"""
+
+_REAL_FILL_CASES = {
+    # one long cell (the device copy of host counts, then the series and the design of the launch)
+    "long_cell_int32": dict(seed=5, rate=2.0, cells=1, steps=4000, genes=8000, sources=100, dtype="int32",
+                            half_life=30.0),
+    "long_cell_float64": dict(seed=5, rate=2.0, cells=1, steps=4000, genes=8000, sources=100, dtype="float64",
+                              half_life=30.0),
+    # outputs of 1.12 MB each (three with the deconvolution): rounded by the caching allocator to one 20 MiB segment
+    "outputs_1mb": dict(seed=6, rate=2.0, cells=1, steps=2000, genes=4000, sources=70, dtype="int32",
+                        deconvolve=True),
+}
+
+
+@pytest.mark.cuda
+@pytest.mark.exclusive_gpu
+@pytest.mark.parametrize("case", sorted(_REAL_FILL_CASES))
+def test_real_device_fill_refuses_before_the_scores_or_completes(case, tmp_path):
+    """Filler tensors leave a range of free device memory (no hook) before the first call of a new process: every call
+    either refuses before its scores run (a ValueError of the p-values with no native scores, or a refusal of the
+    scores themselves) or completes with the p-values of the CPU module; never an out-of-memory error, and never the
+    scores and then a refusal of the p-values. The free amounts run from the least unit of the p-values over the
+    setup of the scores and, near the boundary of the check before the scores, in steps of 2 MiB. A process of
+    another program on the GPU before the filler, after it or during a call skips the test (exclusive_gpu), as its
+    memory would move the boundary."""
+    import json
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    from exclusive_gpu import run_child
+    spec = _REAL_FILL_CASES[case]
+
+    def run(mode, *extra):
+        return run_child(_REAL_FILL_SCRIPT, json.dumps(spec), str(mode), *extra, timeout=900)
+
+    correlation_file = str(tmp_path / "correlation.npy")
+    reference = run("reference", correlation_file)
+    assert reference["outcome"] == "ran"
+    rng = np.random.default_rng(spec["seed"])
+    counts = rng.poisson(spec["rate"], (spec["cells"], spec["steps"], spec["genes"])).astype(spec["dtype"])
+    cpu = _p_values(counts, list(range(spec["sources"])), np.load(correlation_file), half_life=spec.get("half_life"))
+    assert reference["p"] == _digest(cpu)
+    least = run("least")["least"]
+    mib = 1 << 20
+    outcomes = {}
+
+    def check(leave):
+        outcome = run(leave)
+        outcomes[leave] = outcome
+        assert outcome["outcome"] in ("ran", "p_values refused", "scores refused"), (leave, outcome)
+        assert outcome["outcome"] != "p_values refused" or outcome["scores"] == 0, (leave, outcome)
+        assert outcome["outcome"] != "ran" or outcome["p"] == reference["p"], (leave, outcome)
+        return outcome["outcome"] == "p_values refused"
+
+    # coarse: from the least unit up; then the boundary of the check before the scores in steps of 2 MiB
+    levels = [least + step * mib for step in (0, 40, 80, 120, 200, 300, 400, 600, 900, 1300, 1800)]
+    refused = [check(level) for level in levels]
+    assert not refused[-1], outcomes
+    low = max([level for level, r in zip(levels, refused) if r], default=levels[0])
+    high = min(level for level, r in zip(levels, refused) if not r and level > low)
+    while high - low > 2 * mib:
+        middle = (low + high) // 2
+        if check(middle):
+            low = middle
+        else:
+            high = middle
+    for leave in range(high - 4 * mib, high + 24 * mib, 2 * mib):
+        check(leave)
+
+
+def test_the_native_entry_checks_its_inputs_before_any_work():
+    """The native entry of the p-values (reachable directly) refuses sources outside the genes or given twice, PCA
+    rows outside the rows or unsorted, counts of a 2-byte float, and a correlation of another shape, with a
+    ValueError before any work."""
+    from tenex.kernels._loader import load_compiled
+    module = load_compiled("histogram_te_cpu", ("multivariate_gaussian_p_values",))
+    counts = torch.from_numpy(np.random.default_rng(1).poisson(3.0, (4, 30, 6)).astype(np.int32))
+    good = torch.zeros((2, 6), dtype=torch.float64)
+    rows = torch.arange(0, 120, 7, dtype=torch.int64)
+
+    def call(counts=counts, sources=(0, 1), correlation=good, pcs=0, pca_rows=torch.empty(0, dtype=torch.int64)):
+        return module.multivariate_gaussian_p_values(counts, list(sources), correlation, 1, 0, 0.0, pcs, pca_rows,
+                                                     4, 6, 6, False, 6)
+
+    call()
+    call(pcs=2, pca_rows=rows)
+    for bad in (dict(sources=(0, 6)), dict(sources=(1, 1)), dict(sources=(-1, 2)),
+                dict(pcs=2, pca_rows=torch.tensor([3, 1])), dict(pcs=2, pca_rows=torch.tensor([0, 120])),
+                dict(counts=counts.to(torch.float16)), dict(correlation=torch.zeros((2, 5), dtype=torch.float64)),
+                dict(correlation=torch.zeros((2, 6), dtype=torch.float16))):
+        with pytest.raises(ValueError):
+            call(**bad)
 
 
 def test_flags_accept_numpy_bools():

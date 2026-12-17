@@ -466,7 +466,7 @@ CurveProjection project_onto_curve(const Tensor& x_input, const Tensor& curve_in
                 "least one finite positive-length segment, x, the curve and the "
                 "stretch must be finite (stretch non-negative), and every cell "
                 "requires at least one finite projection candidate");
-    bridge::check(status, diagnostics, "Slingshot curve projection");
+    bridge::check(status, diagnostics, "Slingshot curve projection", x.is_cuda() ? x.device().index() : -1);
     return {projected, order, lambda, squared_distance};
 }
 
@@ -717,7 +717,7 @@ Tensor smoothing_spline_df5(const Tensor& lambda_input, const Tensor& y_input,
                 "smoothing-spline input outside the supported reference scope "
                 "(the reference fallback after a failed factorization is not reproduced): ",
                 diagnostics.message);
-    bridge::check(status, diagnostics, "Slingshot smoothing spline");
+    bridge::check(status, diagnostics, "Slingshot smoothing spline", lambda.is_cuda() ? lambda.device().index() : -1);
     return fitted.to(y_input.scalar_type());
 }
 
@@ -3626,6 +3626,8 @@ std::vector<Tensor> slingshot_nvidia_linalg_diagnostic_native(
         int64_t points, int64_t iterations, double threshold, int64_t policy) {
     TORCH_CHECK(x.is_cuda() && labels.is_cuda(), "the NVIDIA linear algebra diagnostic requires CUDA inputs");
 #ifdef TENEX_WITH_CUDA
+    // (the device of the cells for the whole call, its plans included)
+    const c10::cuda::CUDAGuard device_guard(x.device());
     SlingshotCurveOptions options;
     options.nvidia_linalg_diagnostic = true;
     return slingshot_native_impl(x, labels, clusters, root, {}, points,

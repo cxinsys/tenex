@@ -46,9 +46,9 @@ Refusal refused_on(int device, Refusal refusal) {
     return refusal;
 }
 
-// Set by the Python module: releases the unused device memory cached by PyTorch in this process (the class
-// execution plans its position lists from the free memory and this cache).
-extern void (*release_cached_device_memory)();
+// Set by the Python module: releases the unused device memory cached by PyTorch in this process on `device` (the
+// class execution plans its position lists from the free memory and this cache).
+extern void (*release_cached_device_memory)(int device);
 
 // A device allocation of a native stage failed for memory (cudaMalloc, or a launch that the driver could not give its
 // local memory), or a stage declined a piece that its plan had sized: retry_device_memory runs the call again with
@@ -237,7 +237,8 @@ auto retry_device_memory(F&& call) -> decltype(call()) {
             set_plan_share(lowered, next);
             count_memory_retry();
         }
-        if (release_cached_device_memory != nullptr) release_cached_device_memory();
+        // (the cache of the device that ran out of memory or refused, whatever the current device of the caller)
+        if (release_cached_device_memory != nullptr && lowered >= 0) release_cached_device_memory(lowered);
     }
     throw RetryRefusal(final_message, final_device);
 }

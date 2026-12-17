@@ -444,11 +444,14 @@ def _sequence_applies(n):
     return True
 
 
+_SEQUENCE_SEED = 0          # (the random matrix of the self-check of the device sequence)
+
+
 def _sequence_checked(device):
     """Once for each device: the device sequence of "svd" equals reference_deconvolution on a 96 x 96 matrix."""
     key = (device.type, device.index)
     if key not in _SEQUENCE_CHECKED:
-        g = torch.Generator(device='cpu').manual_seed(20261113)
+        g = torch.Generator(device='cpu').manual_seed(_SEQUENCE_SEED)
         M = torch.rand(96, 96, generator=g)
         M[torch.rand(96, 96, generator=g) < 0.25] = 0.0
         M = M.to(device)

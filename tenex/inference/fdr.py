@@ -1689,13 +1689,30 @@ def _trim(te_matrix, variable_names, pairs, te_values, device, batch_size, dpi_t
     +inf is never removed). With NaN values the full evaluation is used.
 
     ``edges`` optionally gives the same edges on the device (sources, targets, values, row-major flag), so
-    that the sparse evaluation does not copy them from the host again."""
+    that the sparse evaluation does not copy them from the host again.
+
+    On the CPU every value (zero, negative, infinite and NaN values included) goes to the native existence test of
+    _trim_native_any, whose host arrays follow the number of the edges (the selection from p-values plans its trim
+    for the edges only); on a CUDA device values that are not all positive go there when the dense matrix of
+    _trim_dense does not fit the device. The dense evaluation remains for a device that holds its matrix, a
+    threshold that is not finite and the hook fdr_dpi='torch' (the reference of the tests); every route keeps the
+    same edges in the same order."""
     n = te_matrix.shape[0]
     te_values = np.asarray(te_values)
     if len(te_values) == 0:
         return make_grn(variable_names, pairs, te_values)       # no edge, no mediator (as below)
+    finite_threshold = bool(np.isfinite(float(dpi_trim_threshold)))
+    if device.type != 'cuda' and finite_threshold:
+        native = _native_dpi(device)
+        if native is not None:
+            # the CPU route of every value: host arrays of the order of the edges (the plan of the selection)
+            return _trim_native_any(native, n, variable_names, pairs, te_values, device, dpi_trim_threshold)
     if np.all(te_values.astype(np.float32) > 0):            # positive values, +inf included (no NaN)
         return _trim_sparse(n, variable_names, pairs, te_values, device, batch_size, dpi_trim_threshold, edges)
+    if device.type == 'cuda' and finite_threshold and not _dense_dpi_fits(n, len(te_values), device):
+        native = _native_dpi(device)
+        if native is not None:
+            return _trim_native_any(native, n, variable_names, pairs, te_values, device, dpi_trim_threshold)
     return _trim_dense(n, variable_names, pairs, te_values, device, batch_size, dpi_trim_threshold)
 
 
@@ -1742,18 +1759,11 @@ def _trim_dense(n, variable_names, pairs, te_values, device, batch_size, dpi_tri
 
     The edges are the given pairs, also those with the value 0: such an edge is kept when no indirect path
     with two positive values exists and dpi_trim_threshold is at most 0. A variable is a mediator when its row
-    holds a positive value (and its row sum is not NaN).
+    holds a positive value and the float64 sum of its row is not NaN (a row without a NaN, or without both +inf
+    and -inf; a float64 sum of float32 values cannot overflow, so this does not depend on the order of the sum).
 
-    When the dense matrix and the arrays of the edges do not fit the device and no value is NaN or -inf, the
-    native existence test of _trim_sparse evaluates the edges in planned passes (_trim_native_planned): with
-    such values it removes an edge exactly when this evaluation does (a mediator that can remove an edge of
-    value v needs fl(TE(i -> k) + t) > v and fl(TE(k -> j) + t) > v; when fl(0 + t) <= v both values are
-    positive, and when fl(0 + t) > v the edge goes in both), so the kept edges and their order are the same."""
-    if device.type == 'cuda' and not _dense_dpi_fits(n, len(te_values), device):
-        values32 = np.asarray(te_values).astype(np.float32)
-        native = _native_dpi(device)
-        if native is not None and not bool(np.isnan(values32).any()) and not bool(np.isneginf(values32).any()):
-            return _trim_native_planned(native, n, variable_names, pairs, te_values, device, dpi_trim_threshold)
+    _trim sends such values to the native existence test of _trim_native_any instead where the matrix does not fit
+    (and on the CPU); that test keeps the same edges in the same order."""
     pairs_t = torch.as_tensor(np.asarray(pairs), dtype=torch.long, device=device)
     values_t = torch.as_tensor(te_values.astype(np.float32), device=device)
     arr = torch.zeros((n, n), dtype=torch.float32, device=device)
@@ -1764,8 +1774,9 @@ def _trim_dense(n, variable_names, pairs, te_values, device, batch_size, dpi_tri
     del pairs_t
 
     # A row sum is positive exactly when the row holds a positive value as long as no value is negative. With
-    # negative values a row can hold a positive value although its sum is not positive.
-    row_sums = arr.sum(dim=1)
+    # negative values a row can hold a positive value although its sum is not positive. The sums are float64, so
+    # that a sum is NaN exactly when its row holds a NaN or both +inf and -inf (float32 values cannot overflow it).
+    row_sums = arr.sum(dim=1, dtype=torch.float64)
     has_outgoing = row_sums > 0
     if bool((values_t < 0).any()):
         has_outgoing |= (row_sums <= 0) & (arr > 0).any(dim=1)
@@ -2064,6 +2075,123 @@ def _trim_native_planned(native, n, variable_names, pairs, te_values, device, dp
     if not bool(keep.any()):
         return make_grn(variable_names, np.empty((0, 2), dtype=np.int32), np.empty(0, dtype=np.float32))
     return make_grn(variable_names, np.stack((rows[keep], cols[keep]), axis=1), values[keep])
+
+
+def _trim_native_any(native, n, variable_names, pairs, te_values, device, dpi_trim_threshold):
+    """_trim_dense for any values (zero, negative, infinite and NaN values included) with the native existence test
+    (native.dpi_removed of the CPU extension, or the planned passes of the native pipeline on a CUDA device), in
+    host memory of the order of the edges: no n x n matrix.
+
+    The existence test removes an edge of value v when fl(0 + t) > v or some k has fl(TE(i -> k) + t) > v and
+    fl(TE(k -> j) + t) > v. For a finite threshold t this is the dense rule for values without NaN wherever every
+    variable with an out-edge of a positive value is a mediator: rounded addition is monotone, and a term with a
+    value <= 0 can only meet the condition when fl(0 + t) > v. The dense rule differs in two places, which are
+    handled here first:
+      - an edge whose value is NaN is always removed there (v >= x is false); it does not go to the test, and as an
+        out-edge it can never meet the condition (its row is no mediator, below)
+      - a variable whose row holds a NaN or both +inf and -inf (its float64 row sum is NaN) is no mediator there. Its
+        out-edges go to the test from a new variable n + r of their own, which has no in-edge: they are tested with
+        the same out-edges, and neither variable can be the mediator k of another edge.
+    The kept edges are given in the order of _trim_dense: in row-major order, with their values, or, when no
+    variable is a mediator, in the given order (every edge then keeps v >= fl(0 + t)).
+
+    Host memory (the plan of the selection from p-values, tenex.inference.selectors._FDR_TRIM_EDGE_BYTES): at most
+    45 bytes for each edge at once beside the given pairs and values, in steps that free their arrays and give the
+    freed heap of the C library back to the system before the next (_release_free_heap): the float32 values (4) with
+    the int64 keys of the edges (8), their order and sorted copies (8 + 8 + 4); the rows and columns (16) for the
+    native test, whose lists take 24 and its result 1; then the kept pairs (16) and values (4) with the mask (1)."""
+    from tenex.inference.surrogate_testing import _release_free_heap
+    pairs = np.asarray(pairs)
+    values = np.asarray(te_values).astype(np.float32)
+    count = len(values)
+    hidden = np.zeros(n, dtype=bool)                          # rows that are no mediators of the dense rule
+    mediators = np.zeros(n, dtype=bool)
+    positive_inf = np.zeros(n, dtype=bool)
+    negative_inf = np.zeros(n, dtype=bool)
+    for lo in range(0, count, _ANY_STEP):                  # (in steps, so that the masks of the edges stay small)
+        hi = min(count, lo + _ANY_STEP)
+        rows, part = pairs[lo:hi, 0], values[lo:hi]
+        hidden[rows[np.isnan(part)]] = True
+        mediators[rows[part > 0]] = True
+        positive_inf[rows[part == np.inf]] = True
+        negative_inf[rows[part == -np.inf]] = True
+        del rows, part
+    hidden |= positive_inf & negative_inf
+    del positive_inf, negative_inf
+    if not bool((mediators & ~hidden).any()):
+        # no mediator: the indirect TE of every edge is 0, and the rule keeps v >= fl(0 + t) in the given order
+        keep = values >= np.float32(dpi_trim_threshold)
+        if bool(keep.all()):
+            return make_grn(variable_names, pairs, values)
+        return make_grn(variable_names, pairs[keep], values[keep])
+    del mediators
+    keys = pairs[:, 0].astype(np.int64)
+    keys *= n
+    keys += pairs[:, 1]
+    if count > 1 and not bool(np.all(keys[1:] > keys[:-1])):
+        order = np.argsort(keys, kind='stable')            # distinct keys: the row-major order of the edges
+        keys = keys[order]
+        values = values[order]
+        del order
+        _release_free_heap()
+    rows, cols = np.divmod(keys, n)
+    del keys
+    _release_free_heap()
+    nan = np.isnan(values)
+    tested = None
+    sources, n_test = rows, n
+    if bool(hidden.any()):
+        rank = np.cumsum(hidden) - 1                          # (n + the rank of a hidden row among them)
+        moved = hidden[rows]
+        sources = rows.copy()
+        sources[moved] = n + rank[rows[moved]]
+        n_test = n + int(hidden.sum())
+        del rank, moved
+    if bool(nan.any()):
+        tested = ~nan
+        sources, targets, test_values = sources[tested], cols[tested], values[tested]
+    else:
+        targets, test_values = cols, values
+    del hidden, nan
+    if device.type == 'cuda':
+        removed = native.dpi_removed(torch.from_numpy(sources.astype(np.int32)),
+                                     torch.from_numpy(targets.astype(np.int32)), torch.from_numpy(test_values), n_test,
+                                     float(dpi_trim_threshold), False, int(device.index if device.index is not None
+                                                                           else torch.cuda.current_device()))
+    else:
+        removed = native.dpi_removed(torch.from_numpy(sources), torch.from_numpy(targets),
+                                     torch.from_numpy(test_values), n_test, float(dpi_trim_threshold))
+    del sources, targets, test_values
+    _release_free_heap()
+    gone = removed.cpu().numpy() if isinstance(removed, torch.Tensor) else np.asarray(removed)
+    del removed
+    if tested is None:
+        keep = ~gone
+    else:
+        keep = np.zeros(count, dtype=bool)
+        keep[tested] = ~gone
+        del tested
+    del gone
+    kept = int(keep.sum())
+    if not kept:
+        return make_grn(variable_names, np.empty((0, 2), dtype=np.int64), np.empty(0, dtype=np.float32))
+    out = np.empty((kept, 2), dtype=np.int64)
+    at = 0
+    for lo in range(0, count, _ANY_STEP):                  # (in steps: no copy of the kept rows and columns)
+        hi = min(count, lo + _ANY_STEP)
+        part = keep[lo:hi]
+        size = int(part.sum())
+        out[at:at + size, 0] = rows[lo:hi][part]
+        out[at:at + size, 1] = cols[lo:hi][part]
+        at += size
+        del part
+    del rows, cols
+    _release_free_heap()
+    return make_grn(variable_names, out, values[keep])
+
+
+# Edges of one step of the masks of _trim_native_any.
+_ANY_STEP = 1 << 20
 
 
 def _native_dpi(device):

@@ -132,3 +132,55 @@ def test_pooled_two_gpus_match_one():
     a = _NetWeaver(res, fdr=0.05).infer('surrogate_test', devices=[0], **kw)
     b = _NetWeaver(res, fdr=0.05).infer('surrogate_test', devices=[0, 1], **kw)
     np.testing.assert_array_equal(a.p_values, b.p_values)
+
+
+# Arguments of the fitted tail where the fixed exp of the native routes and the exp of glibc (2.28 and later) differ
+# in the last bit, with the fixed exp of each: lead * exp lies between the two bounds of the p-values for the pool of
+# the test below, so the p-values of the two differ too.
+_TAIL_EXP_ARGUMENTS = (
+    ('-0x1.1f419a9c50400p+3', '0x1.08e50cf2dc148p-13'),
+    ('-0x1.3ffd9f882d600p+4', '0x1.1b727d8813b7cp-29'),
+    ('-0x1.17e26f766ba80p+5', '0x1.70c00e226f99cp-51'),
+    ('-0x1.8fe7567915f80p+5', '0x1.d7fe27de9c39ep-73'),
+    ('-0x1.17fdbc46bc9c0p+6', '0x1.0297b9bc7009ep-101'),
+    ('-0x1.7bf8ccbacfd00p+6', '0x1.eff8e2329cb4ap-138'),
+)
+
+
+def test_the_fitted_tail_takes_the_fixed_exp_of_the_native_routes():
+    """The Python routes of the pooled p-values take the exponential of the fitted tail from the fixed exp of the
+    native routes (the binding fixed_math of the CPU Gaussian extension), not from the C library: every value is
+    min(1 / (1 + n_pool), max(m, lead * exp(-(z - u) / e))) with that exp. Every pool value lies in the first cell, so
+    u = 0 and e = 1 / (2 grid), a power of two, and the arguments are exact. The arguments of _TAIL_EXP_ARGUMENTS give
+    fitted values between m and 1 / (1 + n_pool), where neither bound hides the exp, and there the exp of glibc gives
+    other p-values, which the test checks on glibc hosts."""
+    import math
+    import platform
+    from tenex import gaussian_te
+    from tenex.inference.surrogate_testing import _TAIL_CELLS
+    from tenex.inference.surrogate_testing import _TAIL_GRID
+    from tenex.inference.surrogate_testing import _TAIL_SMALLEST
+    from tenex.inference.surrogate_testing import _tail_p_values
+    counts = np.zeros(_TAIL_CELLS + 1, dtype=np.int64)
+    counts[0] = 2000
+    n_pool = 10_000
+    scale = 1.0 / (2.0 * _TAIL_GRID)
+    lead = 2000.0 / (1.0 + n_pool)
+    floor_p = 1.0 / (1.0 + n_pool)
+    special = np.array([float.fromhex(a) for a, _ in _TAIL_EXP_ARGUMENTS])
+    special_exp = np.array([float.fromhex(e) for _, e in _TAIL_EXP_ARGUMENTS])
+    argument = np.concatenate([-np.linspace(0.01, 30.0, 999), special])
+    z = -argument * scale
+    assert np.array_equal(-(z - 0.0) / scale, argument)
+    got = _tail_p_values(z, counts, n_pool)
+    fixed = gaussian_te._module(False).fixed_math('exp', torch.from_numpy(argument)).numpy()
+    assert np.array_equal(fixed[-len(special):], special_exp)
+    want = np.minimum(floor_p, np.maximum(_TAIL_SMALLEST, lead * fixed))
+    assert np.array_equal(got, want)
+    # the special arguments lie inside both bounds, so the p-values there are lead * exp itself
+    assert np.all((lead * special_exp > _TAIL_SMALLEST) & (lead * special_exp < floor_p))
+    assert np.array_equal(got[-len(special):], lead * special_exp)
+    library, version = platform.libc_ver()
+    if library == 'glibc' and tuple(int(v) for v in version.split('.')[:2]) >= (2, 28):
+        with_library_exp = np.array([lead * math.exp(float(a)) for a in special])
+        assert np.all(with_library_exp != got[-len(special):])

@@ -1228,6 +1228,41 @@ for name in ("long_values", "more_values", "fewer_values", "long_arrays", "float
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr[-2000:])
     lines = result.stdout.strip().splitlines()
     assert len(lines) == 6 and all(" ValueError " in line for line in lines), result.stdout
+    # LIL and DOK: indices that are not integers (floats, bools, strings), negative, beyond the genes (also as
+    # NumPy integers, which a conversion to 32 bits would wrap) or beyond 64 bits raise ValueError; the same counts
+    # with NumPy integer indices give the bits of their CSR
+    def lil_with(index):
+        m = sp.lil_matrix(np.ones((3, 3)))
+        m.rows[1] = list(index)
+        m.data[1] = [1.0] * len(index)
+        return m
+
+    for index in ([0, 1.0], [0, True], [0, "1"], [0, -1], [0, 3], [0, np.int64(2**32 + 1)], [0, np.uint64(2**63)],
+                  [0, 2**70]):
+        with pytest.raises(ValueError, match="an index of a stored value is outside the matrix"):
+            steps.preprocess_cds(lil_with(index))
+    for rows, values in (((0, 1), [1.0, 1.0]), ([0, 1], (1.0, 1.0)), ([0, 1], [1.0])):
+        bad = lil_with([0])
+        bad.rows[1], bad.data[1] = rows, values
+        with pytest.raises(ValueError, match="must be lists of the same length"):
+            steps.preprocess_cds(bad)
+    from tenex.pseudotime._monocle3_preprocess import counts_of
+    numpy_index = lil_with([np.int32(0), np.int64(1), np.uint8(2)])
+    numpy_index.data[1] = [2.0, 5.0, 7.0]
+    read, expected_read = counts_of(numpy_index), counts_of(numpy_index.tocsr())
+    assert all(np.array_equal(getattr(read, part), getattr(expected_read, part)) for part in ("row_ptr", "col", "value"))
+
+    def dok_with(key):
+        m = sp.dok_matrix((3, 3))
+        m[2, 2] = 1.0
+        # (stored without the checks of item assignment, as a dict entry; no stored key equals it)
+        dict.__setitem__(getattr(m, "_dict", m), key, 1.0)
+        return m
+
+    for key in ((0, 1.5), (0.0, 1), (0, True), (-1, 0), (3, 0), (0, 3), (np.int64(2**32), 0), (np.uint64(2**63), 0),
+                (2**70, 0), (0, 1, 2), (0,), "ab"):
+        with pytest.raises(ValueError, match="a coordinate of a stored value is outside the matrix"):
+            steps.preprocess_cds(dok_with(key))
     # DIA: the diagonals that lie wholly outside the matrix hold no entries and are dropped before the conversion
     # (SciPy would cast an offset beyond 32 bits and write outside its arrays), each case in a child process
     code = r"""
@@ -1361,6 +1396,30 @@ def test_cuda_host_memory_keeps_the_forms_on_the_device_when_the_host_is_short()
     assert torch.equal(gpu.pca.cpu(), expected)
 
 
+@pytest.mark.cuda
+def test_cuda_svd_keeps_its_placement_when_smaller_batches_of_pass_2_fit_the_host():
+    """The kept matrix in batches with both forms on the host (the sort-key limit of the hook preprocess_sort_keys at
+    half the stored entries) and both SVD products on the host (the hook preprocess_svd_products): the batches of pass
+    2 are the largest host term of the plan. A host room just below that plan, which smaller batches of pass 2 fit,
+    runs the call with smaller batches and the same placement of the SVD (both forms stay on the host), with the bits
+    of the CPU; only a room that the host arrays of the SVD themselves exceed moves the forms to the device."""
+    from tenex.pseudotime._ext import ext
+    counts = _synthetic_counts(50000, 400)
+    sf = steps.estimate_size_factors(counts)
+    expected = steps.preprocess_cds(counts, size_factors=sf).pca
+    native = ext("cuda")
+    with _hooks.override(preprocess_svd_products="host", preprocess_sort_keys=str(counts.nnz // 2)):
+        steps.preprocess_cds(counts, size_factors=sf, device="cuda")
+        first = native.last_preprocess_plan()
+        room = first["host_bytes"] - 1
+        with _hooks.override(native_host_bytes=str(room)):
+            gpu = steps.preprocess_cds(counts, size_factors=sf, device="cuda")
+            plan = native.last_preprocess_plan()
+    assert first["svd_on_device"][:2] == (False, False) and first["batches"] > 1, first
+    assert plan["svd_on_device"][:2] == (False, False) and plan["host_bytes"] <= room, plan
+    assert torch.equal(gpu.pca.cpu(), expected)
+
+
 _WIDE_ROOM_SCRIPT = r"""
 import ctypes, json, re, sys
 import numpy as np, scipy.sparse as sp, torch
@@ -1401,6 +1460,8 @@ def test_cuda_host_check_reads_the_room_after_the_plan_gave_its_vectors_back():
     the C library would keep after the plan frees them; the call gives them back before it reads the host memory that
     is available, so a call refused there holds almost no memory of the plan."""
     import json
+    if not Path("/proc/self/status").exists():
+        pytest.skip("needs /proc/self/status (Linux)")
     tests = str(Path(__file__).resolve().parent)
     result = child_hooks.run(_WIDE_ROOM_SCRIPT, tests, timeout=1200)
     assert result.returncode == 0, result.stderr[-3000:]

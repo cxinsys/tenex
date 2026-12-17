@@ -45,7 +45,7 @@ GPUs relative to single-GPU FastTENET.
 ## Features
 
 - **Composable, PyTorch-style modular API**: `HistogramTE`, `GaussianTE`, `MultivariateGaussianTE`, `MultivariateHistogramTE`, `NetworkDeconvolution`, `CLR`, `FDR`, `SurrogateTest`, `TRACE`, `POINT`, and unified `Pipeline` (`|`)
-- **Device-native results** include PyTorch tensors with explicit NumPy export. Some selectors, including `FDR(use_p_values=True)`, use host memory during selection.
+- **Device-native results** include PyTorch tensors with explicit NumPy export. For limited host RAM, `GaussianTE` and `FDR(use_p_values=True)` support [optional disk storage](docs/pipeline.md#disk-backed-gaussian-scores-and-fdr).
 - **Native C++/CUDA execution** fuses compatible pipelines into a single call.
 - **Device selection** uses `device` throughout. Available choices depend on the operation. For example, `MultivariateGaussianTE` requires one CUDA GPU.
 - **FastTENET-complete discretization**: FSBW, FSBW-L, FSBW-R, FSBW-B, FSBW-I, FSBW-T, FSBN, FSBQ, k-means, and log with matching boundary and tie rules
@@ -253,7 +253,7 @@ discretizer and its random draws), PyTorch (the batched draws of
 `randint` in POINT and in the surrogate tests), MATE (the discretizers) and
 FastTENET (the data loading, the cell alignment and the source indices).
 Methods and software whose behavior TENEX reproduces without including their
-code, such as Slingshot and statsmodels, are cited in [docs/references.md](https://github.com/cxinsys/tenex/blob/main/docs/references.md). On Linux the extension modules link the system OpenMP
+code, such as Slingshot and statsmodels, are cited in [docs/references.md](https://github.com/cxinsys/tenex/blob/main/docs/references.md). On Linux the pseudotime extension modules link the system OpenMP
 runtime (libgomp, GPL-3.0 with the GCC Runtime Library Exception), which the
 wheels do not bundle. The spectral start of the Monocle 3 UMAP step compiles
 the headers of Eigen and Spectra, which keep their Mozilla Public License 2.0

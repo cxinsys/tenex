@@ -164,6 +164,18 @@ def test_tail_is_the_f_distribution():
     assert p[0] == 1.0 and p[1] == gaussian_te.SMALLEST_P_VALUE and 0.0 < p[2] < 1.0
 
 
+def test_invalid_degrees_of_freedom_give_no_p_value():
+    """Degrees of freedom that are NaN, infinite, at most 0 or so large that the tail overflows give NaN, never the
+    smallest p-value; Q <= 0 or NaN gives 1, and a valid tiny tail is clamped to the smallest p-value."""
+    module = gaussian_te._module(False)
+    df = torch.tensor([np.nan, np.inf, -np.inf, 0.0, -1.0, 1e308])
+    p, it = (v.numpy() for v in module.bartlett_tail(torch.ones(6, dtype=torch.float64), df, 1))
+    assert np.isnan(p).all() and (it == 0)[:5].all()
+    p, _ = (v.numpy() for v in module.bartlett_tail(torch.tensor([0.0, -2.0, np.nan, 1e300]),
+                                                    torch.full((4,), 10.0), 1))
+    assert p.tolist()[:3] == [1.0, 1.0, 1.0] and p[3] == gaussian_te.SMALLEST_P_VALUE
+
+
 def test_largest_eigenvalue_of_several_lags():
     """Cholesky of S and six Jacobi sweeps: the largest eigenvalue of S^-1 G within 1e-13 of NumPy, for unit-diagonal
     S and symmetric positive G with condition numbers up to 1e8."""
@@ -413,9 +425,8 @@ def _series_rows(monkeypatch):
 
 
 def _block_rules_only(monkeypatch):
-    """The blocks of the given host bound on a GPU without the first-use reserve and its refusal (tested in
+    """The blocks of the given host bound on a GPU without the refusal of a bound below the smallest blocks (tested in
     test_gaussian_te.py), so that a test of the block rules sees the bound it sets."""
-    monkeypatch.setattr(gaussian_te, 'ANALYTIC_HOST_RESERVE', 0)
     monkeypatch.setattr(gaussian_te, 'check_analytic_host', lambda *args, **kwargs: None)
 
 
@@ -676,39 +687,28 @@ def test_the_fill_of_a_host_store_stays_within_the_host_bound(monkeypatch):
     assert max(fill) * (N * 8 + row) + kept * row <= host, (fill, N, row, host)
 
 def _tail_60_digits(Q, df, m):
-    """The upper tail of F(m, df) at Q / m, I_x(df / 2, m / 2) with x = df / (df + Q), at 60 digits (mpmath): the
-    continued fraction on the side where it converges fast."""
+    """The upper tail of F(m, df) at Q / m, I_x(df / 2, m / 2) with x = df / (df + Q), at 60 digits: the regularized
+    incomplete beta function of mpmath (betainc), independent of the continued fraction of the native code."""
     import mpmath as mp
     with mp.workdps(60):
-        a, b = mp.mpf(float(df)) / 2, mp.mpf(m) / 2
-        x = mp.mpf(float(df)) / (mp.mpf(float(df)) + mp.mpf(float(Q)))
-
-        def fraction(a, b, x):
-            tiny = mp.mpf(10) ** -300
-            c, d = mp.mpf(1), 1 - (a + b) * x / (a + 1)
-            d = 1 / (d if abs(d) > tiny else tiny)
-            h = d
-            for k in range(1, 100000):
-                for aa in (k * (b - k) * x / ((a - 1 + 2 * k) * (a + 2 * k)),
-                           -(a + k) * (a + b + k) * x / ((a + 2 * k) * (a + 1 + 2 * k))):
-                    d = 1 + aa * d
-                    d = 1 / (d if abs(d) > tiny else tiny)
-                    c = 1 + aa / c
-                    c = c if abs(c) > tiny else tiny
-                    h *= d * c
-                if abs(d * c - 1) < mp.mpf(10) ** -58:
-                    return h
-            raise ValueError('no convergence')
-        log_beta = mp.loggamma(a) + mp.loggamma(b) - mp.loggamma(a + b)
-        if x < (a + 1) / (a + b + 2):
-            return float(mp.exp(a * mp.log(x) + b * mp.log(1 - x) - log_beta) * fraction(a, b, x) / a)
-        y = 1 - x
-        return float(1 - mp.exp(b * mp.log(y) + a * mp.log(1 - y) - log_beta) * fraction(b, a, y) / b)
+        df_mp = mp.mpf(float(df))
+        x = df_mp / (df_mp + mp.mpf(float(Q)))
+        return float(mp.betainc(df_mp / 2, mp.mpf(m) / 2, 0, x, regularized=True))
 
 
-def test_tail_is_within_1e_10_of_60_digit_values():
+TAIL_ERROR_FLOOR = 1e-13
+
+
+def tail_error_bound(df):
+    """The relative error bound of the tail: 1e-13 + df 2^-52. Near the switch point x = (a + 1) / (a + b + 2) the
+    fraction cancels to about 1 / a, so its rounding error grows with df; 0.64 of this bound measured against 60-digit
+    values over 1,395,360 points (m 1 to 4, df 1 to 1e8, Q 1e-12 to 1e6 and 1e300, Q on both sides of the switch)."""
+    return TAIL_ERROR_FLOOR + np.asarray(df) * 2.0 ** -52
+
+
+def test_tail_is_within_its_bound_of_60_digit_values():
     """The tail of the p-values against 60-digit values (mpmath) for one to four source lags, df from 1 to 2e6 and
-    p-values from 1 down to 2^-149: within 1e-10 relative (7.1e-11 measured over 4,608 points)."""
+    p-values from 1 down to 2^-149: within tail_error_bound(df) relative (0.18 of it at most on these 480 points)."""
     pytest.importorskip('mpmath')
     module = gaussian_te._module(False)
     rng = np.random.default_rng(12)
@@ -719,4 +719,28 @@ def test_tail_is_within_1e_10_of_60_digit_values():
         p, _ = (v.numpy() for v in module.bartlett_tail(torch.from_numpy(Q), torch.from_numpy(df), m))
         exact = np.array([min(1.0, max(gaussian_te.SMALLEST_P_VALUE, _tail_60_digits(q, d, m)))
                           for q, d in zip(Q, df)])
-        assert np.max(np.abs(p - exact) / exact) < 1e-10, m
+        assert np.all(np.abs(p - exact) / exact < tail_error_bound(df)), m
+
+
+def test_the_fraction_of_two_and_four_lags_ends_at_its_zero_term():
+    """For m = 2 and 4 (b = 1 and 2) the term c_(2b) of the fraction of I_x(df / 2, m / 2) is zero, so on the side
+    where x < (a + 1) / (a + b + 2) the fraction ends after 2b terms, and the tail is the closed form
+    I_x(a, 1) = x^a and I_x(a, 2) = x^a (1 + a (1 - x)) (40-digit values), within tail_error_bound(df) relative for df
+    from 1 to 2e6 (0.14 of it at most on these 800 points)."""
+    mp = pytest.importorskip('mpmath')
+    module = gaussian_te._module(False)
+    rng = np.random.default_rng(23)
+    df = np.concatenate([[1.0, 2.0, 3.0, 1.98e6, 2e6], np.exp(rng.uniform(0.0, np.log(2e6), 395))])
+    Q = np.exp(rng.uniform(np.log(1e-6), np.log(4000.0), len(df)))
+    for m in (2, 4):
+        p, it = (v.numpy() for v in module.bartlett_tail(torch.from_numpy(Q), torch.from_numpy(df), m))
+        exact = []
+        with mp.workdps(40):
+            for q, d in zip(Q, df):
+                a, x = mp.mpf(float(d)) / 2, mp.mpf(float(d)) / (mp.mpf(float(d)) + mp.mpf(float(q)))
+                value = x ** a if m == 2 else x ** a * (1 + a * (1 - x))
+                exact.append(min(1.0, max(gaussian_te.SMALLEST_P_VALUE, float(value))))
+        exact = np.array(exact)
+        assert np.all(np.abs(p - exact) / exact < tail_error_bound(df)), m
+        direct = df / (df + Q) < (0.5 * df + 1.0) / (0.5 * df + 0.5 * m + 2.0)
+        assert direct.any() and (~direct).any() and it[direct].max() <= m, m

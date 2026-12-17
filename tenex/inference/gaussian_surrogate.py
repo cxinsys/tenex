@@ -1623,8 +1623,10 @@ class _Run:
         """Adds to acc ([rows x G x len(deltas) x m] int64 for each prime, values below p) the part of the projections
         at each delta that reads the columns c0 .. c0 + P - 1 of the series of the rows, from their residues res (for
         each prime: rows x P, values below p, any integer or float type) and the projection rows of proj
-        (gaussian_te_degenerate.Projector). Each product sums at most _SUM_CHUNK products of two residues (below 2^53:
-        exact in float64)."""
+        (gaussian_te_degenerate.Projector). For each segment and prime the projection rows of every delta are placed at
+        the columns of their samples (int64), and one kernel of the module adds the product of the residues (as int64)
+        and those rows to acc in place mod p (gaussian_te_degenerate._modp_product: exact integer sums, no tensor
+        beyond its operands)."""
         from tenex import gaussian_te_degenerate as gd
         smp = proj.samples
         width = int(res[0].shape[1])
@@ -1637,21 +1639,20 @@ class _Run:
                 continue
             firsts = [int(smp.starts[g]) + smp.lead + int(delta) for delta in deltas]
             lo, hi = max(c0, min(firsts)), min(c1, max(firsts) + count)
+            if lo >= hi:
+                continue
             gi = g if several else 0
-            for a in range(lo, hi, gd._SUM_CHUNK):
-                b = min(hi, a + gd._SUM_CHUNK)
-                for pi, p in enumerate(gd.PRIMES):
-                    placed = torch.zeros((b - a, nd * m), dtype=torch.float64, device=proj.device)
-                    for di, t0 in enumerate(firsts):
-                        u0, u1 = max(a, t0), min(b, t0 + count)
-                        if u0 < u1:
-                            k0 = int(smp.offsets[g]) + u0 - t0
-                            placed[u0 - a:u1 - a, di * m:(di + 1) * m] = \
-                                proj.R[pi][:, k0:k0 + u1 - u0].t().to(torch.float64)
-                    r = res[pi][:, a - c0:b - c0]
-                    block = (r if r.dtype == torch.float64 else r.to(torch.float64)) @ placed
-                    acc[pi][:, gi] = (acc[pi][:, gi] + block.to(torch.int64).reshape(-1, nd, m)) % p
-                    del placed, block
+            for pi, p in enumerate(gd.PRIMES):
+                placed = torch.zeros((hi - lo, nd * m), dtype=torch.int64, device=proj.device)
+                for di, t0 in enumerate(firsts):
+                    u0, u1 = max(lo, t0), min(hi, t0 + count)
+                    if u0 < u1:
+                        k0 = int(smp.offsets[g]) + u0 - t0
+                        placed[u0 - lo:u1 - lo, di * m:(di + 1) * m] = proj.R[pi][:, k0:k0 + u1 - u0].t()
+                r = res[pi][:, lo - c0:hi - c0]
+                gd._modp_product(r if r.dtype == torch.int64 else r.to(torch.int64), placed, p,
+                                 acc[pi][:, gi].view(acc[pi].shape[0], nd * m))
+                del placed, r
 
     @staticmethod
     def _span_bounds(proj, n_rows: int, deltas: list, by_segment: bool, dtype, device) -> tuple:
@@ -1702,10 +1703,11 @@ class _Run:
 
     def filter_shift_sizes(self, nd: int) -> tuple:
         """(per_value, per_column, per_row) of a part of the shifts of row_parts in the exact filter, nd deltas: the
-        tensors of a gathered value, of a column (its projection rows at each delta) and of a row (the products of the
-        part, their int64 copy, their sum and its residue)."""
+        tensors of a gathered value, of a column (its projection rows at each delta) and of a row (none: the products
+        of _project_piece are added to the projections in place, by a kernel of the module with no tensor of its
+        own)."""
         _, m, _, _, _, _, itemsize = self.filter_shape()
-        return _gather_tensors(itemsize), (nd * m * 8,), (nd * m * 8,) * 4
+        return _gather_tensors(itemsize), (nd * m * 8,), ()
 
     def filter_row_sizes(self, kind: str, n_c: int) -> tuple:
         """The tensors of a row of the exact filter for n_c surrogates: of a target of the block (kind 'target',
@@ -2062,10 +2064,9 @@ class _Run:
             groups = group_deltas is not None and G > 1
             if groups:
                 g_low, g_high = gd.group_bounds(B, G, len(group_deltas), raw.dtype, dev)
-            # the tensors of a value of a part: those of the gather (_gather_tensors), or without offsets the float64
+            # the tensors of a value of a part: those of the gather (_gather_tensors), or without offsets the int64
             # copy of the residues of one prime (the values and the residues are then views of the rows); of a column:
-            # its projection rows at each delta (placed); of a row: the products of the part (float64), their int64
-            # copy, their sum and its residue (_project_piece)
+            # its projection rows at each delta (placed); of a row: none (_project_piece adds its products in place)
             per_value, per_column, per_row = self.filter_shift_sizes(nd)   # (exact_filter_bound counts the same)
             if offsets is None:
                 per_value = (8,)

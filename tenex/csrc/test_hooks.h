@@ -1,19 +1,20 @@
-// The developer and test switches of an extension module (tenex._hooks on the Python side). They replace the
-// environment variables that the native code read: the package reads no environment variable at run time.
+// The developer and test switches of an extension module (tenex._hooks on the Python side). No option of TENEX is an
+// environment variable: the switches of the tests and of the JIT builds are these hooks. (The package reads the
+// variables of its libraries only to plan with them: CUDA_MODULE_LOADING, CUBLAS_WORKSPACE_CONFIG, PYTORCH_CUDA_ALLOC_CONF
+// or PYTORCH_ALLOC_CONF, and XDG_CACHE_HOME.)
 //
-// A hook is a name (the former variable without the TENEX_ prefix, lower case: TENEX_NATIVE_PLAN_BYTES ->
-// "native_plan_bytes") and a string value, the same text that the variable took. Each extension module has its own
-// table (hidden visibility, as each shared object read getenv for itself); tenex._hooks pushes its values into a module
-// when the module loads and on every later change, through the binding `_set_hook` that TENEX_EXPORT_HOOKS adds.
+// A hook is a lower-case name ("native_plan_bytes") and a string value. Each extension module has its own table
+// (hidden visibility, one table for each shared object); tenex._hooks pushes its values into a module when the module
+// loads and on every later change, through the binding `_set_hook` that TENEX_EXPORT_HOOKS adds.
 //
-// Reading a hook (at the place of the former getenv, with the same parsing after it):
+// Reading a hook (then parsing its text):
 //
-//     const char* value = tenex_hooks::get("native_plan_bytes");      // nullptr: not set (as an unset variable)
+//     const char* value = tenex_hooks::get("native_plan_bytes");      // nullptr: not set
 //     if (value == nullptr || value[0] == '\0') return -1;
 //
 // The pointer stays valid for the life of the process (a value that is replaced or removed is kept), so a caller may
-// hold it like the result of getenv. While no hook was ever set in the module, get() returns nullptr after one atomic
-// load, so the default path runs the same instructions after the lookup as with an unset variable.
+// hold it. While no hook was ever set in the module, get() returns nullptr after one atomic load, so the default path
+// runs the same instructions after the lookup as without hooks.
 //
 // Exporting the switches from a binding (once per extension module, inside PYBIND11_MODULE, after including this
 // header):

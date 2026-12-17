@@ -277,6 +277,9 @@ gte(
     total_counts_over_given_genes=None,
     device="auto",
     profile=False,
+    storage="inmem",
+    storage_dir=None,
+    max_host_memory=None,
     verbose=None,
 ) -> ScoreMatrix
 ```
@@ -318,7 +321,7 @@ sources, and optional top principal components.
 | `pca_sample_indices` | `None` | Optional sample indices used to fit the PCA covariance. |
 | `deconvolve` | `False` | If `True`, also compute deconvolved TF-by-gene scores (`.deconvolved`). |
 | `nd_scale` | `0.99` | Deconvolution scaling factor strictly in `(0, 1)` when `deconvolve=True`. |
-| `batch_cells` | `None` | Maximum cells per launch. The [native p-value calculation](compute.md#precision-and-memory) preserves the summation order across batch sizes. |
+| `batch_cells` | `None` | At most this many cells per launch. In the default form a regression launch still holds the cells of one segment of 16,384 lagged rows. The [native p-value calculation](compute.md#precision-and-memory) keeps its summation order for every batch size, so the p-values do not depend on it. |
 | `gemm_precision` | `"float64"` | Regression cross-product precision (`"float64"` or `"float32"`). |
 | `output_dtype` | `"float32"` | Storage dtype for `.matrix` and `.partial_correlation` (`"float32"` or `"float64"`). |
 | `exact_form` | `False` | With the default `gemm_precision="float64"`, set this to `True` for reproducible scores across GPU models. Explicit float32 regression products remain float32. |
@@ -490,11 +493,15 @@ Data Processing Inequality (DPI) trimming.
 **Call signature:**
 
 ```python
-fdr(scores, *, sources=None, device=None, keep_scores=False, verbose=None) -> NetworkResult
+fdr(scores, *, sources=None, device=None, keep_scores=False, storage="inmem",
+    storage_dir=None, max_host_memory=None, verbose=None) -> NetworkResult
 ```
 
 Always returns `NetworkResult` with `.grn` (final) and `.pre_trim_grn` (before
-DPI when `dpi_trim=True`). `sources` must be a subset of the sources of
+DPI when `dpi_trim=True`). The `plan["storage"]` entry records `"inmem"` or
+`"mmap"`. Only `FDR(use_p_values=True)` supports `"mmap"`.
+
+`sources` must be a subset of the sources of
 `scores` (a `ScoreMatrix` computed with sources holds only their rows;
 `ValueError` otherwise). FDR also reads the `(n_sources, n)` rows of a
 multivariate `ScoreMatrix` (`source_indices`); `CLR` and
@@ -692,6 +699,9 @@ tenex.Pipeline(steps=())
 Immutable workflow composing
 `[Estimator?, *ScoreTransforms, Selector?, *EdgeTransforms]`.
 
+- `pipe.run(data, ...)` is an alias for `pipe(data, ...)`.
+- See [disk-backed Gaussian scores and FDR](pipeline.md#disk-backed-gaussian-scores-and-fdr)
+  for `storage="mmap"`, the scratch directory and the host memory of the working blocks.
 - `pipe | step` or `pipe.add(*steps)` returns a new validated `Pipeline`.
 - `pipe.explain(*, device="auto", trajectory=False) -> dict` inspects the
   planned execution mode (`"native_workflow"`, `"native_surrogate"`,
@@ -713,6 +723,9 @@ pipe(
     keep_statistics=False,
     return_intermediates=False,
     profile=False,
+    storage="inmem",
+    storage_dir=None,
+    max_host_memory=None,
     verbose=None,
 ) -> ScoreMatrix | NetworkResult
 ```

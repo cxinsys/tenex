@@ -201,6 +201,84 @@ the last place of the exact values). The CPU results are therefore the same
 bits on every host, whatever its C library or instruction set (see
 [Reproducibility across devices](#reproducibility-across-devices)).
 
+On the CPU a call plans its host memory before any work. The plan counts the
+float64 copies of the input, the native work space of a block of targets, the
+float64 outputs, the requested outputs, and the least blocks of the later steps.
+The later steps are the exact test of pairs with `|r| = 1`, the analytic
+p-values and the heavy-tail rule. Each of them sizes its blocks to the memory
+available when it runs, so on a host with more room its blocks, and the peak of
+the call, grow beyond the plan while they stay within the memory that was
+available. The plan is the least requirement of the call. When the host cannot
+hold a block of 256 targets, the call takes the largest block that it holds.
+When it cannot hold a block of one target, the call raises `ValueError` before
+any work. The block changes no value.
+
+On a GPU a call plans its host memory before any work as well. The plan counts
+the copy of an input that is not float32 or float64 in C order, the copies of
+the conditions, the host outputs (when they do not stay on the device) and the
+least parts of the steps. These are two page-locked staging pieces of one row
+on each GPU and one page-locked result piece for the writes to host outputs,
+the host copy of one row of the exact test of pairs with `|r| = 1`, the
+smallest blocks of the analytic p-values, and the heavy-tail rule with its bound
+over 1024 x 1024 cells of factors (up to 160 MB). The plan also counts the
+kernels that cuBLAS may load after the checks for the shapes of the products of
+the call, from the measured bounds of each GEMM path and level (see below).
+When the host cannot hold the plan, the call raises `ValueError` before any
+work. While the call runs, those kernels and the outputs that the writes have
+not reached yet count as taken when the staging and result pieces are sized
+(each piece a power of two bytes, the size that the page-locked allocator of
+PyTorch takes). The pieces that a call keeps for the next calls go back to the
+system before the later steps when those steps need the memory.
+
+The first call of a route in a process keeps host memory for the rest of the
+process. On the CPU these are the modules it imports and the extensions it
+loads. On a GPU they are mostly the kernels of PyTorch, cuBLAS and the TENEX
+extensions, which the CUDA driver loads at their first launch. So before its
+first memory check, a call runs its route once on a small input of its own: 8
+variables of independent values at the sample count and segment starts of the
+call, centered within each segment, with the device, the input type, the
+outputs and the options that choose the kernels. Every GEMM path resolves this
+input at its level, whatever the segments and their standardization. The exact
+test of pairs with `|r| = 1` then runs on a second small input with a constant
+variable and a copy of another variable at the lag of the call, so that the
+filter finds a degenerate pair and decides it. On a GPU the steps of that
+filter are kernels of the TENEX extension with exact integer arithmetic (the
+residues, the projections, the null spaces and the determinants of the pairs),
+so cuBLAS picks no kernel for them. Every check reads the available memory
+with that runtime already in place. Nothing of the small inputs reaches the
+caller: their notes are not issued. A small input that fails leaves its route
+uninitialized (a later call runs it again), and the plans of the call then
+count the bound of that runtime as taken.
+
+Before the runtime of a route is loaded, on a GPU or on the CPU, a call checks
+the available host memory against an upper bound of that runtime and raises
+`ValueError` when the host cannot hold it. The bounds are measured readings
+in the state of a first call: an empty kernel cache of the CUDA driver (the
+kernels that the libraries hold as PTX are compiled at their first launch)
+and, for the probes of the GEMM paths, no probe file in the cache folder of
+TENEX. Each part is the largest reading over many option sets (outputs,
+conditions, lags, segments, input layouts and types, every GEMM path at every
+level, three processes or more each) plus the largest range of the readings
+of one set between processes on that build and GPU. The parts are the first
+route of a process, the probes of the GEMM paths (counted when the process
+holds no probes of the device and no fresh probe file of it exists, as after
+an installation or an upgrade, on a new GPU model or driver, or with a cache
+folder that cannot be written), a route on a further GPU and a later route,
+with terms for the samples and conditions of the small inputs, and the
+kernels of the shapes of each GEMM path family. The small inputs of a route
+check no plan of their own, since its bound counts them. They were measured
+for the builds pt215cu132, pt212cu132 and pt211cu128 (the wheels of the
+release workflow) on an RTX PRO 6000 Blackwell Max-Q (compute capability
+12.0), a GeForce RTX 4090 (8.9) and a GeForce RTX 2080 Ti (7.5). There the
+first GPU route of a process read 0.52 to 1.67 GB of host memory with the
+probe file present and up to 2.01 GB without it (the most on the RTX PRO
+6000, whose kernel cache varies by up to about 140 MB between processes of
+the same options), a later route up to 0.45 GB, the kernels of the shapes of
+a call up to 80 MB, and the first CPU route up to 63 MB. A build
+or a GPU architecture without a reading takes the largest value of each part
+over these readings. The exact test of a call copies the rows of its blocks
+into memory of their own, which goes back to the system after each block.
+
 ```python
 # X: cells x time points x genes
 # total_counts: cells x time points, total counts (UMIs) of each cell over all genes
@@ -371,14 +449,21 @@ rows and splits wide inputs into column tiles. Available memory and
 shapes unchanged on a given GPU model.
 
 With the 0.2.0 wheels, keep `batch_cells` fixed when comparing p-values.
-In 0.2.1, the native test sums rows within each cell and
-then sums across cells in input order. Changing available memory or
-`batch_cells` changes how much work runs together while preserving this
-order. TENEX checks the memory required for the test before computing the
-scores. It raises `ValueError` if the GPU cannot hold one cell and one
-target, the PCA covariance and eigensolver workspace, or a single target fit.
-`memory_plan["p_value_planned_bytes"]` records the planned peak device memory
-of the p-values.
+From 0.2.1, the native test sums rows within each cell and then sums across
+cells in input order. Changing available memory or `batch_cells` changes how much
+work runs together while preserving this order, so the p-values have the
+same bits for every `batch_cells`, free memory and GPU model. TENEX checks
+the memory required for the test before computing the scores. It raises
+`ValueError` if the GPU cannot hold one cell and one target, the PCA
+covariance and eigensolver workspace, a single target fit or one fallback
+target. It also raises `ValueError` if the host memory cannot hold the arrays
+of the fallback fits and their groups.
+The function `tenex.multivariate.multivariate_gaussian_te` returns a
+`memory_plan` dict with the planned peak device memory of the p-values
+(`p_value_planned_bytes`), the cells of one launch
+(`p_value_cells_per_launch`) and the genes of one block
+(`p_value_genes_per_block`). The `ScoreMatrix` of `tnx.MultivariateGaussianTE`
+does not carry it.
 
 #### Preprocessing and outputs
 
@@ -1091,6 +1176,13 @@ scores = tnx.HistogramTE(coarsening=False, bin_max_fix=24)(data, device="cuda")
   basic operations only, so the CPU results are the same on every CPU, C
   library and compiler. The CPU and the GPU do not compute the same bits,
   because the CUDA kernels evaluate log2 in float32.
+- **Gaussian TE and its tests on CUDA.** The TE of each pair, the `log1p`
+  series and the TE of TNX-mGTE, the analytic p-values, and the `R^2` and
+  F tail of the Gaussian surrogate test use these fixed functions on the GPU
+  too. Their bits therefore do not depend on the CUDA version. The extrapolated
+  tail of the pooled null uses the same fixed exponential on every route: the
+  native histogram test on the CPU and on the GPU host, and the Python routes of
+  the pooled p-values of the histogram and Gaussian surrogate tests.
 - **FDR.** The z-score p-values equal `1.0 - scipy.stats.norm.cdf(z)` of the
   running host. The native conversion is checked against SciPy once per
   process and device, and SciPy converts them when the check fails. A host

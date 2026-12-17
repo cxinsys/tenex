@@ -95,3 +95,83 @@ def test_netweaver_fdr_on_cpu_same_grns(hooks):
         out[path] = (_key(grn), _key(trimmed), len(trimmed))
     assert out['torch'] == out['native']
     assert out['native'][2] > 0
+
+
+def _special_edges(seed):
+    """Edges whose values are not all positive: zero and negative values, NaN, +inf and -inf (in some rows together),
+    with repeated values."""
+    rng = np.random.default_rng(1000 + seed)
+    n = int(rng.integers(2, 45))
+    mask = rng.random((n, n)) < float(rng.choice([0.1, 0.3, 0.8]))
+    np.fill_diagonal(mask, False)
+    src, tgt = np.nonzero(mask)
+    order = rng.permutation(len(src))
+    pairs = np.stack([src, tgt], 1)[order].astype(np.int64)
+    values = rng.choice([0.0, 0.1, 0.2, 0.3, 0.5, -0.1], size=len(src)).astype(np.float32)
+    kind = seed % 5
+    if kind >= 1:
+        values[rng.random(len(src)) < 0.1] = np.nan
+    if kind >= 2:
+        values[rng.random(len(src)) < 0.05] = np.inf
+    if kind >= 3:
+        values[rng.random(len(src)) < 0.05] = -np.inf
+    if kind == 4:
+        values = np.abs(values)                            # zeros and positive values
+    return n, pairs, values, np.array([f"g{i}" for i in range(n)])
+
+
+def _special_cases():
+    return [(seed, threshold) for seed in range(60) for threshold in (0.0, 0.05, -0.05)]
+
+
+@pytest.mark.parametrize('seed,threshold', _special_cases())
+def test_the_cpu_trim_of_any_values_keeps_the_edges_of_the_dense_evaluation(seed, threshold):
+    """_trim on the CPU sends edges whose values are not all positive (zero, negative, NaN, +inf and -inf values) to
+    the native existence test (_trim_native_any), with host arrays of the order of the edges instead of the n x n
+    matrix of the dense evaluation: it keeps the edges of the dense evaluation, with their values, in its order (the
+    reference _trim_dense_reference, which builds that matrix)."""
+    n, pairs, values, names = _special_edges(seed)
+    device = torch.device('cpu')
+    want = _key(fdr_module._trim_dense_reference(n, names, pairs, values, device, 7, threshold))
+
+    def dense(*args, **kwargs):
+        raise AssertionError('the CPU trim made the n x n matrix of the dense evaluation')
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fdr_module, '_trim_dense', dense)
+        got = fdr_module._trim(np.empty((n, 0), np.float32), names, pairs, values, device, 7, threshold)
+    assert _key(got) == want
+    assert got.pairs.dtype == torch.int64 and got.edge_scores.dtype == torch.float32
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason='needs CUDA')
+@pytest.mark.parametrize('seed,threshold', _special_cases()[::3])
+def test_the_cuda_trim_of_any_values_keeps_the_edges_of_the_dense_evaluation(seed, threshold, monkeypatch):
+    """On a CUDA device whose memory does not hold the dense matrix (_DEVICE_EDGE_LIMIT 0), edges whose values are
+    not all positive (NaN and infinite values included) go to the planned native evaluation (_trim_native_any): the
+    edges of the dense evaluation on the device, with their values, in its order."""
+    n, pairs, values, names = _special_edges(seed)
+    device = torch.device('cuda', torch.cuda.current_device())
+    want = _key(fdr_module._trim_dense_reference(n, names, pairs, values, device, 7, threshold))
+
+    def dense(*args, **kwargs):
+        raise AssertionError('the trim made the dense matrix on a device that does not hold it')
+
+    monkeypatch.setattr(fdr_module, '_DEVICE_EDGE_LIMIT', 0)
+    monkeypatch.setattr(fdr_module, '_trim_dense', dense)
+    assert _key(fdr_module._trim(np.empty((n, 0), np.float32), names, pairs, values, device, 7, threshold)) == want
+
+
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), -float('inf'), 1e400])
+def test_the_selectors_refuse_a_threshold_that_is_not_finite(value):
+    """dpi_trim_threshold must be a finite number (the native and the dense evaluations of the trim keep the same
+    edges for such thresholds), as infer_network requires: FDR and SurrogateTest raise when they are made."""
+    from tenex.inference.selectors import FDR
+    from tenex.inference.selectors import SurrogateTest
+    with pytest.raises(ValueError, match='dpi_trim_threshold must be a finite number'):
+        FDR(dpi_trim_threshold=value)
+    with pytest.raises(ValueError, match='dpi_trim_threshold must be a finite number'):
+        SurrogateTest(dpi_trim_threshold=value)
+    with pytest.raises(TypeError, match='dpi_trim_threshold must be a number'):
+        FDR(dpi_trim_threshold='0.1')

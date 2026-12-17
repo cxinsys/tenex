@@ -36,6 +36,18 @@ pytest -k "not cuda"      # CPU-only tests (no GPU required)
 pytest -m cuda            # GPU tests (require a CUDA device)
 ```
 
+Tests marked `exclusive_gpu` set the free memory of GPU 0 to exact amounts.
+Run them by themselves, one at a time, on a GPU that no other program uses
+(`pytest -m exclusive_gpu` after `pytest -m "not exclusive_gpu"`). When
+another process holds memory on that GPU, they are skipped with a message
+naming the process count or the change of free memory. Release runs pass
+`--require-exclusive-gpu`, which turns that skip into a failure:
+
+```bash
+pytest -m "not exclusive_gpu"
+pytest -m exclusive_gpu --require-exclusive-gpu
+```
+
 Please make sure the CPU test selection passes before opening a pull request.
 
 ## Building release wheels

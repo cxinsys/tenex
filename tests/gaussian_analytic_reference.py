@@ -116,52 +116,57 @@ def log_beta_difference(a, b):
     return (z - 0.5) * np.log1p(b / z) + b * np.log1p((z + b) - 1.0) - b + (phi(z + b) - phi(z)) - shift
 
 
-def beta_continued_fraction(a, b, x):
-    a, b, x = np.broadcast_arrays(np.asarray(a, float), np.asarray(b, float), np.asarray(x, float))
-    tiny = H('0x1p-1000')
-    qab, qap, qam = a + b, a + 1.0, a - 1.0
-    c = np.ones_like(x)
-    d = 1.0 - qab * x / qap
-    d = 1.0 / np.where(np.abs(d) < tiny, tiny, d)
-    h = d.copy()
-    done = np.zeros(x.shape, dtype=bool)
-    for m in range(1, 100001):
-        m2 = 2.0 * m
-        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
-        d1 = 1.0 + aa * d
-        c1 = 1.0 + aa / c
-        d1 = 1.0 / np.where(np.abs(d1) < tiny, tiny, d1)
-        c1 = np.where(np.abs(c1) < tiny, tiny, c1)
-        h1 = h * (d1 * c1)
-        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
-        d2 = 1.0 + aa * d1
-        c2 = 1.0 + aa / c1
-        d2 = 1.0 / np.where(np.abs(d2) < tiny, tiny, d2)
-        c2 = np.where(np.abs(c2) < tiny, tiny, c2)
-        delta = d2 * c2
-        live = ~done
-        h = np.where(live, h1 * delta, h)
-        c = np.where(live, c2, c)
-        d = np.where(live, d2, d)
-        done = done | (np.abs(delta - 1.0) < H('0x1p-52'))
-        if done.all():
-            break
-    return h
+FRACTION_TOLERANCE = 2.0 ** -52
+FRACTION_FLOOR = 2.0 ** -1000
+FRACTION_MAX_TERMS = 1 << 18
+
+
+def incomplete_beta_fraction(a, b, x):
+    """S of I_x(a, b) = x^a (1 - x)^b / (a B(a, b) S), S = 1 + c_1 / (1 + c_2 / (1 + ...)) (DLMF 8.17.22 and 8.17.23),
+    by the modified Lentz method with the operations of the native code in its order (gaussian_te_bartlett.h,
+    incomplete_beta_fraction), element by element."""
+    a, b, x = (np.atleast_1d(np.array(v, dtype=np.float64)) for v in np.broadcast_arrays(a, b, x))
+    value = np.ones_like(x)
+    numerator_ratio = np.ones_like(x)
+    denominator_ratio = np.zeros_like(x)
+    active = np.flatnonzero(np.ones(x.shape, dtype=bool))
+    flat = [v.reshape(-1) for v in (a, b, x, value, numerator_ratio, denominator_ratio)]
+    av, bv, xv, value_f, numerator_f, denominator_f = flat
+    n = 0
+    while active.size and n < FRACTION_MAX_TERMS:
+        n += 1
+        k = float(n // 2)
+        ai, bi = av[active], bv[active]
+        e = k * (bi - k) if n % 2 == 0 else -((ai + k) * ((ai + bi) + k))
+        c = (e * xv[active]) / ((ai + float(n - 1)) * (ai + float(n)))
+        numerator = 1.0 + c / numerator_f[active]
+        numerator = np.where(numerator == 0.0, FRACTION_FLOOR, numerator)
+        inverse = 1.0 + c * denominator_f[active]
+        inverse = np.where(inverse == 0.0, FRACTION_FLOOR, inverse)
+        denominator = 1.0 / inverse
+        step = numerator * denominator
+        value_f[active] = value_f[active] * step
+        numerator_f[active] = numerator
+        denominator_f[active] = denominator
+        change = step - 1.0
+        active = active[(change >= FRACTION_TOLERANCE) | (change <= -FRACTION_TOLERANCE)]
+    return value_f.reshape(x.shape)
 
 
 def f_tail(Q, df, m):
-    """Upper tail of F(m, df) at Q / m."""
+    """Upper tail of F(m, df) at Q / m: I_x(df / 2, m / 2), x = df / (df + Q), on the side where the fraction converges
+    fast (DLMF 8.17(v)), with I_x(a, b) = 1 - I_(1-x)(b, a) on the other (DLMF 8.17.4)."""
     Q, df = np.asarray(Q, dtype=np.float64), np.asarray(df, dtype=np.float64)
     a, b = 0.5 * df, 0.5 * float(m)
     pos = Q > 0.0
     Qs = np.where(pos, Q, 1.0)
     x = df / (df + Qs)
     log_beta = LGAMMA_HALF[int(m)] - log_beta_difference(a, b)
-    front = np.exp((a * -np.log1p(Qs / df) + b * -np.log1p(df / Qs)) - log_beta)
+    factor = np.exp((a * -np.log1p(Qs / df) + b * -np.log1p(df / Qs)) - log_beta)
     direct = x < (a + 1.0) / (a + b + 2.0)
-    cf1 = beta_continued_fraction(a, b, np.where(direct, x, 0.0))
-    cf2 = beta_continued_fraction(b, a, np.where(direct, 0.0, Q / (df + Qs)))
-    p = np.where(direct, front * cf1 / a, 1.0 - front * cf2 / b)
+    s_direct = incomplete_beta_fraction(a, b, np.where(direct, x, 0.0))
+    s_other = incomplete_beta_fraction(b, a, np.where(direct, 0.0, Qs / (df + Qs)))
+    p = np.where(direct, factor / (a * s_direct), 1.0 - factor / (b * s_other))
     return np.where(pos, np.clip(p, SMALLEST_P, 1.0), 1.0)
 
 

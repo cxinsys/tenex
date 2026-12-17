@@ -25,6 +25,7 @@ from tenex.pseudotime._ext import ext
 
 # family (bit 0: 0 SkylakeX, 1 Haswell) | tail << 1 (0 scalar FMA, 1 scalar, 2 GCC-vectorized)
 _CODES = (0, 4, 2, 1, 5, 3)
+_PROFILE_SEED = 1           # (the random vectors on which blas_profile tells the ddot code apart)
 _LENGTHS = (2, 3, 4, 5, 7, 8, 9, 12, 13, 15, 16, 17, 20, 21, 24, 28, 29, 31, 33, 36, 37, 44, 45, 47, 48, 50,
             63, 64, 65, 100, 127, 129, 255, 1000)
 
@@ -69,7 +70,7 @@ def blas_profile(which: str = 'numpy'):
     else:
         def ref(x, y):
             return float(np.dot(x, y))
-    rng = np.random.default_rng(20261004)
+    rng = np.random.default_rng(_PROFILE_SEED)
     vecs = [(rng.standard_normal(n) * 10.0 ** rng.integers(-2, 3), rng.standard_normal(n)) for n in _LENGTHS]
     refs = [ref(x, y) for x, y in vecs]
     code = None

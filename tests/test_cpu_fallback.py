@@ -119,9 +119,22 @@ def test_unsigned_dtypes_of_every_pytorch_version():
     held = _Resident(values.copy())
     held.restore_device(torch.device("cpu"))
     assert held.device.to(torch.int64).tolist() == [0, 7, 65535]
-    for dtype in (torch.uint8, torch.int16, torch.int32, torch.int64):
-        labels = torch.tensor([2, 0, 1, 2], dtype=dtype)
-        assert _numeric_labels(labels).tolist() == [2, 0, 1, 2]
-        assert _cluster_codes(labels, torch.device("cpu")) is not None
+    # every integer label type of this PyTorch (torch.uint16, uint32 and uint64 where they exist), on the CPU and on a
+    # CUDA device (the coding through the signed view of the same width): the labels and codes of int64 labels
+    wide = [getattr(torch, name) for name in ("uint16", "uint32", "uint64") if hasattr(torch, name)]
+    devices = ["cpu"] + (["cuda"] if torch.cuda.is_available() else [])
+    expected = _cluster_codes(torch.tensor([2, 0, 1, 2], dtype=torch.int64), torch.device("cpu"))
+    for device in devices:
+        for dtype in (torch.uint8, torch.int16, torch.int32, torch.int64, *wide):
+            labels = torch.tensor([2, 0, 1, 2], dtype=torch.int64, device=device).to(dtype)
+            assert _numeric_labels(labels).cpu().tolist() == [2, 0, 1, 2], (device, dtype)
+            codes, coded = _cluster_codes(labels, torch.device(device))
+            assert codes.device.type == device and codes.dtype == torch.int64, (device, dtype)
+            assert codes.cpu().tolist() == expected[0].tolist(), (device, dtype)
+            assert torch.as_tensor(coded).cpu().to(torch.int64).tolist() == expected[1].tolist(), (device, dtype)
+    if hasattr(torch, "uint64"):
+        top = torch.tensor([2 ** 63, 1], dtype=torch.uint64)
+        with pytest.raises(ValueError, match="above 2\\*\\*63 - 1"):
+            _numeric_labels(top)
     with pytest.raises(ValueError, match="requires a CUDA device"):
         multivariate_gaussian_te(np.ones((2, 6, 3), dtype=np.int32), [0], device="cpu")
