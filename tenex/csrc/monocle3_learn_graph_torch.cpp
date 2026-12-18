@@ -351,7 +351,7 @@ pybind11::dict monocle3_cuda_native(
         int64_t minimal_branch_len, double euclidean_distance_ratio,
         double geodesic_distance_ratio, int64_t maxiter, double eps, double gamma,
         double sigma, double partition_qval, bool return_details, int64_t device, bool exact_search,
-        bool louvain_draws) {
+        bool louvain_draws, bool reference_simpleppt) {
     // (the stage of the entry point for the launch reserve of the plans, kernel_stack_stage.h: the kernels of the
     // engine belong to no group, their frames are below the default stack limit)
     const tenex_stack::StageEntry stage;
@@ -378,6 +378,7 @@ pybind11::dict monocle3_cuda_native(
     // only and not without the Louvain draws
     settings.exact_search = exact_search;
     settings.louvain_draws = louvain_draws;
+    settings.reference_simpleppt = reference_simpleppt;
     // (without loop closure no Louvain draw runs: the state is the state after learn_graph)
     settings.final_state = return_details && (louvain_draws || !close_loop);
     // the host threads of the call (the Annoy builds, the Louvain draws and the next k-means beside the
@@ -718,7 +719,8 @@ void register_monocle3_exact_bindings(pybind11::module& m) {
           "Monocle 3 1.4.27 learn_graph + order_cells with the stages that work on every cell on a CUDA "
           "device (the main results of the exact path, not its bits); the arguments of "
           "monocle3_exact_cpu_native, then the GPU index, whether the exact nearest cells replace the "
-          "Annoy index, and whether the Louvain draws of connect_tips run");
+          "Annoy index, whether the Louvain draws of connect_tips run, and whether to use "
+          "the reference CPU arithmetic for SimplePPT");
     // The plans of the last CUDA Monocle 3 call of this thread (monocle3_plan_report.h; for the tests and the edge
     // gates): for each step that runs in batches, the most pieces of a run (<step>_pieces) and the least rows that
     // its plan gave a piece (<step>_rows), 0 for a step that did not run; "split", whether any step did not run

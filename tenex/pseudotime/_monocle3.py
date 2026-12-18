@@ -10,11 +10,11 @@ native C++ implementations (``tenex/csrc/trajectory/reference_rng``,
 Mersenne-Twister random number stream of the reference. Their results equal
 Monocle 3 1.4.27 with OpenBLAS 0.3.33 at one thread on the Cooperlake/SkylakeX
 dispatch, whose BLAS and LAPACK routines the extension reproduces natively.
-With ``device`` a CUDA device the same steps run with the same arguments and the same
-random stream, the stages that work on every cell on the GPU
-(``tenex/csrc/monocle3_cuda.cu``, ``trajectory/monocle3_graph/monocle3_device_pipeline.cpp``);
-their arithmetic differs, so this path gives the main results of the exact path, not
-its bits.
+The default CUDA path accelerates cell-level work including SimplePPT
+(``tenex/csrc/monocle3_cuda.cu``, ``trajectory/monocle3_graph/monocle3_device_pipeline.cpp``).
+Rounding in SimplePPT can change the graph and cell order. On CUDA,
+``reference=True`` selects the reference CPU arithmetic for SimplePPT and
+retains GPU searches and nearest-point assignments.
 
 ``monocle3_simpleppt_approximate`` is a SimplePPT-style approximation
 (linspace-seeded Lloyd initialization, projection on every tree edge,
@@ -181,8 +181,9 @@ def monocle3(
     return_details: bool = False,
     neighbor_search: str | None = None,
     louvain_draws: bool = True,
+    reference: bool = False,
 ):
-    """Monocle 3 1.4.27 ``learn_graph`` + ``order_cells`` (exact on the CPU; on a GPU, the main results), from the
+    """Monocle 3 1.4.27 ``learn_graph`` + ``order_cells`` (see ``reference`` for CUDA arithmetic), from the
     UMAP coordinates, from the principal components or from raw counts.
 
     Three starting points, in the order of the Monocle 3 pathway:
@@ -247,8 +248,9 @@ def monocle3(
         Monocle. Omitted: ``"c0"``, ``"c1"``, ... Names must be distinct, non-empty,
         without newlines and different from ``"Y_<k>"``.
     random_seed : int, optional
-        The integer seed of the random-number state at ``learn_graph`` entry (default
-        0), from ``-2**31 + 1`` to ``2**31 - 1``.
+        The integer seed at ``learn_graph`` entry, from ``-2**31 + 1`` to ``2**31 - 1``.
+        If omitted with no ``rng_state``, use the state after UMAP when it runs here,
+        or seed 0 for a supplied UMAP. Set the Leiden seed in ``cluster_options``.
     rng_state : int32 tensor or array, optional
         The int32[626] generator state at ``learn_graph`` entry instead (word 0 the kind
         code 10403, word 1 the position, then the 624 Mersenne-Twister words, not all
@@ -292,7 +294,7 @@ def monocle3(
         (the CUDA path for inputs on a GPU, the exact path otherwise), and ``"auto"``
         keeps inputs on their GPU and runs inputs on the CPU on the current GPU when
         CUDA is available (the CUDA path), else on the CPU (the rule of :func:`dpt`).
-        A CUDA device (``"cuda"``, ``"cuda:1"``, a
+        By default a CUDA device (``"cuda"``, ``"cuda:1"``, a
         ``torch.device`` or an index) runs the CUDA path: the same steps, arguments
         and random stream (its draws in the same order), with the nearest-cell search
         (by default the search of the Annoy index, see ``neighbor_search``), the soft
@@ -307,7 +309,7 @@ def monocle3(
         when there are at least two and the call has Louvain draws or a k-means to run
         ahead, and the others (at most one for each index to build) for the Annoy
         builds.
-        Its results are the main results of the
+        With the default ``reference=False`` its results are the main results of the
         exact path, not its bits: the summation order and types differ, the linear
         system of the center update is solved along its spanning tree (no pivoting is
         needed: the matrix is diagonally dominant). The Annoy index, the k-means, the
@@ -388,6 +390,13 @@ def monocle3(
         3 with another seed would, and ``rng_state_after`` of the details is None (with
         loop closure; without it no draw is skipped). On the 40 data sets of the
         acceptance set it gave the bits of ``True``.
+    reference : bool
+        Select the arithmetic of the CPU reference before the call. On CUDA this
+        keeps the GPU neighbor searches and nearest-point assignments, uses Annoy
+        and the serial UMAP layout at every size, and runs SimplePPT in native CPU
+        code with the reference reduction order and linear solve. This can use
+        substantially more host time and memory. Requires ``louvain_draws=True``.
+        On the CPU the reference arithmetic is already the default.
 
     Raises
     ------
@@ -460,6 +469,7 @@ def monocle3(
         neighbor_search = "annoy"
     neighbor_search = choice(neighbor_search, "neighbor_search", ("annoy", "exact"))
     louvain_draws = flag(louvain_draws, "louvain_draws")
+    reference = flag(reference, "reference")
     euclidean_distance_ratio = real(euclidean_distance_ratio, "euclidean_distance_ratio", 0.0)
     geodesic_distance_ratio = real(geodesic_distance_ratio, "geodesic_distance_ratio", 0.0)
     partition_qval = real(partition_qval, "partition_qval", 0.0, 1.0)
@@ -478,6 +488,14 @@ def monocle3(
         for key in ("device", "return_details"):
             if options and key in options:
                 raise ValueError(f"{name} must not set {key!r}: the step takes that of this call")
+    if reference:
+        if neighbor_search != "annoy" or not louvain_draws:
+            raise ValueError("reference=True requires neighbor_search='annoy' and louvain_draws=True")
+        umap_options = _reference_options("umap_options", umap_options, neighbor_search="annoy", layout="serial")
+        cluster_options = _reference_options("cluster_options", cluster_options, neighbor_search="annoy")
+    if clusters is None and cluster_options and "random_seed" in cluster_options:
+        # Check before an expensive preprocess_cds or UMAP run.
+        integer(cluster_options["random_seed"], "cluster_options['random_seed']", 1, 2**31 - 1)
     # The binding is checked before the UMAP and cluster_cells steps, so that an installation
     # without it fails at once with this error instead of after those steps have run.
     native = ext("cpu")
@@ -563,7 +581,7 @@ def monocle3(
                                partition_codes, roots, state, seed, names, use_partition, close_loop, prune_graph,
                                ncenter_value, minimal_branch_len, euclidean_distance_ratio,
                                geodesic_distance_ratio, maxiter_value, eps, gamma, sigma, partition_qval,
-                               return_details, neighbor_search == "exact", louvain_draws)
+                               return_details, neighbor_search == "exact", louvain_draws, reference)
         return (value[0], _with_upstream(value[1], upstream)) if return_details else value
     if neighbor_search != "annoy" or not louvain_draws:
         # (the scope rules first, as on every device)
@@ -580,6 +598,16 @@ def monocle3(
         float(partition_qval), bool(return_details))
     pseudotime = result.pop("pseudotime")
     return (pseudotime, _with_upstream(dict(result), upstream)) if return_details else pseudotime
+
+
+def _reference_options(name, options, **required):
+    """Resolve size-dependent defaults without changing the caller's options."""
+    result = dict(options or {})
+    for key, value in required.items():
+        if result.get(key) is not None and result[key] != value:
+            raise ValueError(f"reference=True requires {name}[{key!r}]={value!r}")
+        result[key] = value
+    return result
 
 
 def _upstream_steps(embedding, clusters, partitions, reduce_dimension, umap_options, cluster_options, device,
@@ -625,7 +653,7 @@ def _monocle3_cuda(device, embedding, clusters, partitions, rng_state, root_cell
                    roots,
                    state, seed, names, use_partition, close_loop, prune_graph, ncenter_value,
                    minimal_branch_len, euclidean_distance_ratio, geodesic_distance_ratio, maxiter_value,
-                   eps, gamma, sigma, partition_qval, return_details, exact_search, louvain_draws):
+                   eps, gamma, sigma, partition_qval, return_details, exact_search, louvain_draws, reference):
     """The CUDA path of :func:`monocle3` (the checked arguments of the call)."""
     from tenex.pseudotime._arguments import device as checked_device
 
@@ -644,7 +672,8 @@ def _monocle3_cuda(device, embedding, clusters, partitions, rng_state, root_cell
         ncenter_value, minimal_branch_len,
         float(euclidean_distance_ratio), float(geodesic_distance_ratio),
         maxiter_value, eps, gamma, sigma,
-        float(partition_qval), bool(return_details), int(index), bool(exact_search), bool(louvain_draws))
+        float(partition_qval), bool(return_details), int(index), bool(exact_search), bool(louvain_draws),
+        bool(reference))
     target = torch.device("cuda", index)
 
     def sizes(value):

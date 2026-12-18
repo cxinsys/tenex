@@ -100,6 +100,31 @@ def test_cuda_path_agrees_with_the_exact_path_on_the_fixture():
     assert torch.equal(gpu["rng_state_after"].cpu(), cpu["rng_state_after"])
 
 
+def test_reference_preserves_the_graph_and_cell_order_above_the_small_partition_limit():
+    from tenex.pseudotime._ext import ext
+
+    # Separated clouds produce close distances and make the order sensitive to
+    # rounding. K=160 exercises a partition that normally runs SimplePPT on CUDA.
+    rng = np.random.RandomState(54)
+    centers = rng.normal(0, 8, (6, 2))
+    x = centers[rng.randint(0, 6, 400)] + rng.normal(0, 1.2, (400, 2))
+    args = dict(clusters=np.ones(len(x), np.int64), use_partition=False, ncenter=160)
+    cpu_pt, cpu = _monocle3.monocle3(x, [0], device="cpu", return_details=True, **args)
+    gpu_pt, gpu = _monocle3.monocle3(x, [0], device="cuda", reference=True, return_details=True, **args)
+    plan = ext("cuda").last_monocle3_plan()
+    assert plan["annoy_search_pieces"] > 0 and plan["nearest_points_pieces"] > 0
+    assert plan["soft_assign_pieces"] == 0
+    assert gpu_pt.is_cuda
+    assert gpu_pt.cpu().numpy().tobytes() == cpu_pt.numpy().tobytes()
+    assert gpu["principal_graph_edges"] == cpu["principal_graph_edges"]
+    for key in ("principal_points", "projection", "closest_vertex", "rng_state_after"):
+        assert torch.equal(gpu[key].cpu(), cpu[key]), key
+    plain = _monocle3.monocle3(x, [0], device="cuda", reference=True, **args)
+    assert torch.equal(plain, gpu_pt)
+    _monocle3.monocle3(x, [0], device="cuda", **args)
+    assert ext("cuda").last_monocle3_plan()["soft_assign_pieces"] > 0
+
+
 @pytest.mark.parametrize("options", _OPT_INS)
 def test_cuda_path_agrees_with_the_exact_path_on_a_tree(options):
     X, clusters, partitions, root = _tree()

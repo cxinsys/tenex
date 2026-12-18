@@ -658,7 +658,7 @@ closure and pruning, from the random-number state at `learn_graph` entry
 (`random_seed` or the 626-word generator state as `rng_state`). It returns the
 pseudotime and, on request, the principal graph, the cell projections and the
 generator state after `learn_graph`. Its stages are native C++
-implementations (`tenex/csrc/trajectory/`). On 188 Monocle 3 runs
+implementations (`tenex/csrc/trajectory/`). On the CPU, in 188 Monocle 3 runs
 over the 11 real datasets, synthetic edge cases and a 62,500-cell Tabula
 Sapiens subset (default settings, no partitions, no loop closure, no pruning,
 other node counts and core parameters, several seeds and root policies) every
@@ -809,7 +809,7 @@ eigensolver of Spectra 0.9.0 on Eigen 3.4.0 (MPL-2.0, vendored in
 `tenex/csrc/third_party`). The principal-component start of a disconnected
 graph needs at least six input dimensions.
 
-With a CUDA device the stages over every cell run on the GPU. The results are
+By default the CUDA path accelerates cell-level work. The results are
 deterministic for a fixed seed on one GPU model whatever the memory plan: a
 stage splits into batches when the device memory is short, and a device
 without room for the least unit of a stage raises an error before it.
@@ -831,6 +831,42 @@ without room for the least unit of a stage raises an error before it.
 - `cluster_cells` searches the same two-dimensional Annoy index on the GPU up
   to 200,000 cells and takes the exact nearest cells above
   (`neighbor_search`). The communities and the partitions run on the host.
+
+### Comparing cell order with Monocle 3 in R
+
+Use the same principal components in the same cell order, the same root and
+the same graph settings. For a single graph over all cells, run Monocle 3
+1.4.27 with one OpenBLAS thread (`OPENBLAS_NUM_THREADS=1` before starting R).
+
+```r
+cds <- reduce_dimension(cds, reduction_method = "UMAP", preprocess_method = "PCA",
+                        umap.fast_sgd = FALSE, cores = 1)
+cds <- cluster_cells(cds, reduction_method = "UMAP", random_seed = 42)
+cds <- learn_graph(cds, use_partition = FALSE, close_loop = TRUE)
+cds <- order_cells(cds, root_cells = colnames(cds)[1])
+```
+
+```python
+pt = tnx.pseudotime.monocle3(
+    pcs, root_cells=[0], device="cuda", reference=True,
+    cluster_options={"random_seed": 42}, use_partition=False, close_loop=True,
+)
+```
+
+The Leiden seed defaults to 42. In R a seed of zero leaves Leiden unseeded.
+Leave the top-level `random_seed` and `rng_state` unset so graph learning
+continues from the generator state after UMAP. When supplying UMAP coordinates
+directly, pass the R generator state at graph entry as `rng_state` for a replay.
+
+Small rounding differences can change the tree when two principal points
+nearly coincide. On CUDA, `reference=True` selects the serial UMAP layout,
+Annoy searches and Louvain draws at every input size. SimplePPT runs on the
+CPU using the reference summation order and linear solve. The GPU still
+searches the Annoy indices and finds the nearest principal points. Allow
+extra CPU time and host memory for large graphs. Explicitly incompatible
+options raise an error before processing. On CPU these settings are already
+the defaults. The reference covers the same inputs and R arithmetic described
+above. Different seeds or BLAS configurations can change the R result.
 
 ### From raw counts: the size factors and `preprocess_cds`
 

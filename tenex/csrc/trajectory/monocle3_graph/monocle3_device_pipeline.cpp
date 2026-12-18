@@ -60,6 +60,7 @@
 #include "../reference_rng/graph_initialization.h"
 #include "../../thread_group.h"
 #include "../common/host_arithmetic.h"
+#include "../common/host_loops.h"
 #include "annoy_build.h"
 #include "binary32.h"
 #include "monocle3_scope.h"
@@ -1750,14 +1751,21 @@ Status run_device(Engine& engine, const double* embedding, int64_t cells,
         // it (ExactReason: sigma or gamma not positive, norms that are not finite or come near the overflow, a
         // status of its own quantities, a center update at a zero pivot, the condition threshold or a non-finite
         // product, the test switch): the exact path decides from the start
-        bool exact_decides = host_simpleppt(m, K);
+        // In reference mode the host owns SimplePPT from C0 onward. Even an ulp
+        // in a center update can change the next tree when points coincide.
+        bool exact_decides = device_settings.reference_simpleppt || host_simpleppt(m, K);
         if (!exact_decides) {
             st = simpleppt_device(engine, X.data(), m, pt.C0.data(), K, pp, &ppt, diagnostics, &tree_edges,
                                   &exact_decides, device_settings.exact_decides_at, *device_settings.blas);
             if (st != Status::ok) return st;
         }
         if (exact_decides) {
-            pp.threads = 1;
+            // Reserve the threads already assigned to index builds and the helper.
+            pp.threads = device_settings.reference_simpleppt
+                ? std::max<int64_t>(1, device_settings.host_threads - static_cast<int64_t>(threads.size())
+                                       - static_cast<int64_t>(use_helper))
+                : 1;
+            const tnx_traj::HostThreads ppt_threads(pp.threads);
             pp.keep_assignment = false;
             ppt = tnx_traj::ppt::PptResult();
             tree_edges.clear();

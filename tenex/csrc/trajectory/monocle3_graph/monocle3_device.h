@@ -183,6 +183,9 @@ struct DeviceSettings {
     //     from another state, and *state is not the state after learn_graph).
     bool exact_search = false;
     bool louvain_draws = true;
+    // Select the reference arithmetic before learning any partition. The device still
+    // searches the Annoy indices, assigns cells and finds the nearest graph points.
+    bool reference_simpleppt = false;
     // Asked on the calling thread before each partition, before each build on the calling thread,
     // while it waits for an index and after the search of each partition (nullable): true ends the
     // call (*stopped is set, the status is internal_error) after the indices that are being built.

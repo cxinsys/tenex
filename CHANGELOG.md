@@ -5,6 +5,10 @@
 Build from the current source to use these changes. The published 0.2.1
 wheels contain the features listed under 0.2.1 below.
 
+- `monocle3(..., device="cuda", reference=True)` keeps GPU neighbor searches
+  and uses the CPU reference arithmetic for SimplePPT. This preserves cell
+  order when small rounding differences would change the principal graph.
+  The default CUDA computation is unchanged.
 - The default `storage="inmem"` keeps scores and sorting buffers in memory.
   `storage="mmap"` (with `storage_dir` and `max_host_memory`) on
   `GaussianTE`, `FDR(use_p_values=True)` and their pipeline keeps the score

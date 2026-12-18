@@ -273,6 +273,8 @@ def cluster_cells(
         The UMAP coordinates (:attr:`UMAPEmbedding.embedding`); real values, read as float64.
     k, resolution, num_iter, random_seed, partition_qval
         ``cluster_cells`` arguments with Monocle's defaults (``num_iter`` 2 is the default of its code).
+        Use a positive Leiden seed (default 42). Monocle 3 passes zero to Leiden as
+        ``NULL``, which does not fix the seed.
     device : ``"cpu"`` (default), a CUDA device, ``None`` or ``"auto"``
         ``None`` and ``"auto"`` select the device by the rule of :func:`tenex.pseudotime.dpt` (``None`` the device of
         the input, ``"auto"`` its GPU or the current GPU when CUDA is available).

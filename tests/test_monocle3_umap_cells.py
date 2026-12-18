@@ -16,6 +16,7 @@ quality, clusters, partitions), its determinism for every memory plan, and the n
 path.
 """
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -103,6 +104,57 @@ def test_existing_inputs_keep_working():
     np.testing.assert_array_equal(computed.numpy(), ref["pseudotime"])
     with pytest.raises(ValueError, match="without clusters"):
         tnx.pseudotime.monocle3(umap.embedding, roots, partitions=clusters.partitions)
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.cuda)])
+@pytest.mark.parametrize("seed, n_clusters, expected", [
+    (42, 6, "34cf8f805e593e97b18fe6a73347d3346f264c476dfcb656cca8b2da741d8bd3"),
+    (17, 4, "fee934d34b6ed69dfc1d9a14f78ea07c4f41013725109467a65f2c191a3337a5"),
+])
+def test_leiden_seed_is_independent_of_graph_seed(device, seed, n_clusters, expected):
+    # SHA-256 of little-endian int32 cluster labels from Monocle 3 1.4.27
+    # cluster_cells(cds, k=10, resolution=0.01, random_seed=seed) on these coordinates.
+    embedding = np.random.Generator(np.random.PCG64(2016)).normal(size=(500, 2))
+    _, details = tnx.pseudotime.monocle3(
+        embedding, [0], reference=True, device=device, use_partition=False, return_details=True,
+        random_seed=0, cluster_options={"k": 10, "resolution": 0.01, "random_seed": seed})
+    grouped = details["cluster_cells"]
+    assert grouped.n_clusters == n_clusters
+    assert hashlib.sha256(grouped.clusters.cpu().numpy().astype("<i4").tobytes()).hexdigest() == expected
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"cluster_options": {"random_seed": 0}}, "random_seed"),
+    ({"cluster_options": {"random_seed": 2**31}}, "random_seed"),
+    ({"cluster_options": {"neighbor_search": "exact"}}, "cluster_options"),
+    ({"umap_options": {"neighbor_search": "exact"}}, "umap_options"),
+    ({"umap_options": {"layout": "parallel"}}, "layout"),
+    ({"neighbor_search": "exact"}, "neighbor_search"),
+    ({"louvain_draws": False}, "louvain_draws"),
+])
+def test_reference_settings_checked_before_umap(options, message):
+    # Too few cells for the default UMAP neighborhood if validation runs late.
+    with pytest.raises(ValueError, match=message):
+        tnx.pseudotime.monocle3(np.ones((5, 3)), [0], reference=True, **options)
+
+
+@pytest.mark.cuda
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("name", SETS)
+def test_reference_from_pcs_matches_r_on_cuda(name):
+    ref = _fixture(name)
+    umap_options = {"layout": None}
+    cluster_options = {"random_seed": 42}
+    pt, details = tnx.pseudotime.monocle3(
+        ref["pcs"], ref["roots"].astype(np.int64), device="cuda", reference=True,
+        umap_options=umap_options, cluster_options=cluster_options, return_details=True)
+    assert umap_options == {"layout": None}
+    assert cluster_options == {"random_seed": 42}
+    assert pt.is_cuda
+    np.testing.assert_array_equal(details["reduce_dimension"].embedding.cpu().numpy(), ref["umap"])
+    np.testing.assert_array_equal(details["cluster_cells"].clusters.cpu().numpy(), ref["clusters"])
+    np.testing.assert_array_equal(details["cluster_cells"].partitions.cpu().numpy(), ref["partitions"])
+    np.testing.assert_array_equal(pt.cpu().numpy(), ref["pseudotime"])
 
 
 def test_thread_counts_and_processes_give_the_same_bits():
