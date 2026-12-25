@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1280,10 +1280,45 @@ workflow a data-driven global TE cutoff.</p>
 tests the requested source rows and excludes self-pairs. It uses
 <code>source_indices</code> to identify each multivariate source, even when every gene
 is a source and the rows are reordered.</p>
-<p>In 0.2.1, the selector copies only the requested rows of
-scores and p-values to host memory. It checks for space to hold these rows,
-the tested p-values and at least one row of working memory. If that check
-fails, the selector raises <code>ValueError</code> before copying the rows.</p>
+<p>For limited host RAM, <a href="../pipeline/#disk-backed-gaussian-scores-and-fdr">disk-backed selection</a>
+supports both selection rules and optional DPI trimming.</p>
+<p>With the default <code>storage="inmem"</code>, the selector copies only the requested rows of scores and p-values to host
+memory, a block of rows per transfer. Its host plan holds these rows, the
+tested p-values, one block of rows and the selected edges at their largest
+number, with their DPI trim when <code>dpi_trim=True</code> (the default). With
+<code>top_k=0</code> that number is every tested pair. With <code>top_k &gt; 0</code> it is <code>top_k</code>.
+The selection never holds more than this plan. Selected pairs whose TE is 0
+or negative (for example the pairs of a constant gene that <code>top_k</code> reaches)
+go through the same trim, which holds arrays of the selected edges and no
+n x n matrix. Before its first check the selector runs a small selection of
+its own, so that the modules and extensions that a first selection keeps are
+already in place when the check reads the available memory. A pipeline checks
+the plan before its estimator works, after the runtime of a Gaussian estimator
+is initialized (see <a href="../compute/">Compute</a>). This check counts the host outputs
+that the estimator keeps while the selection runs, on the CPU and on a GPU whose
+outputs go to the host. The selector checks the plan again before it copies a
+row. If the host cannot hold the plan with a block of one row, either check
+raises <code>ValueError</code>, so a call refuses before its scores rather than after
+them. The check of the selector plans for the edges that the p-values can
+select: with <code>top_k=0</code> the tested pairs whose p-value is at most <code>alpha</code>,
+counted in one pass over the rows where they lie, at most every tested pair. On
+a GPU the check of the pipeline also counts the kernels that cuBLAS can load for
+the shapes of the products of the estimator, from the measured bound of its GEMM
+path and level, and the bound of a runtime that a failed small input left
+uninitialized (see <a href="../compute/">Compute</a>). The
+pipeline also raises <code>ValueError</code> before
+its estimator for an estimator without p-values or a score transform before
+FDR. The check reads the available memory on Linux (<code>MemAvailable</code>, or the
+room under a cgroup memory limit). Under a limit the room leaves one charge
+batch of 64 pages for each CPU on which the process can run (the smallest of the
+configured and online CPUs, the CPUs of its affinity mask and those of the
+cpuset of its cgroup; 16 MiB on 64 CPUs), and the check of the pipeline counts
+the batches that the CPUs can take before the check of the selector. The kernel
+charges pages to a cgroup in such batches on each CPU, and it gives the unused
+part back only after an allocation at the limit has failed. Without a limit no
+batch is counted. Where the available host memory is unknown
+(Windows and macOS), the selector skips the check and copies all rows as one
+block.</p>
 <ul>
 <li>With <code>top_k=0</code>, apply Benjamini-Hochberg to the tested p-values at <code>alpha</code>.</li>
 <li>With <code>top_k &gt; 0</code>, keep the smallest p-values without a multiple-testing
@@ -1310,9 +1345,13 @@ path <code>i -&gt; k -&gt; j</code> exists.</p>
 <p>The rule keeps <code>i -&gt; j</code> with TE <code>v</code> when
 <code>v &gt;= max(0, max_k min(TE(i -&gt; k), TE(k -&gt; j))) + dpi_trim_threshold</code> in float32.
 <code>dpi_trim_threshold</code> defaults to <code>0.0</code>. A positive value requires the direct
-edge to exceed the strongest two-hop bottleneck by that margin in bits.
-TENEX evaluates it in native code on the GPU and on the CPU as an existence
-test over the mediators. The developer hook <code>fdr_dpi</code> set to <code>torch</code> selects the PyTorch evaluation
+edge to exceed the strongest two-hop bottleneck by that margin in bits. It
+must be a finite number (<code>FDR</code> and <code>SurrogateTest</code> raise <code>ValueError</code>
+otherwise). TENEX evaluates it in native code on the GPU and on the CPU as an
+existence test over the mediators. On the CPU the test also takes edges whose
+TE is 0, negative, infinite or NaN, without an n x n matrix. An edge whose TE
+is NaN is removed. A variable whose edges hold a NaN, or both <code>+inf</code> and
+<code>-inf</code>, is no mediator. The developer hook <code>fdr_dpi</code> set to <code>torch</code> selects the PyTorch evaluation
 of the same rule, which the tests use as the reference.</p>
 <h2 id="inspecting-and-exporting-the-network">Inspecting and exporting the network<a class="headerlink" href="#inspecting-and-exporting-the-network" title="Permanent link">&para;</a></h2>
 <p>A <code>GRN</code> holds the retained directed edges as device-native tensors (<code>.pairs</code>,

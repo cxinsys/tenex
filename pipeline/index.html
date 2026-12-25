@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -698,6 +698,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#disk-backed-gaussian-scores-and-fdr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk-backed Gaussian scores and FDR
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#pre-selection-vs-post-selection-transforms" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1064,6 +1075,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#disk-backed-gaussian-scores-and-fdr" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk-backed Gaussian scores and FDR
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#pre-selection-vs-post-selection-transforms" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1163,6 +1185,72 @@ operator (<code>|</code>):</p>
 <p>Structural incompatibilities (such as placing <code>CLR</code> after a selector, or placing
 <code>SurrogateTest</code> / <code>TRACE</code> / <code>POINT</code> after score transforms) are rejected
 immediately at pipeline construction time, before any GPU work runs.</p>
+<h2 id="disk-backed-gaussian-scores-and-fdr">Disk-backed Gaussian scores and FDR<a class="headerlink" href="#disk-backed-gaussian-scores-and-fdr" title="Permanent link">&para;</a></h2>
+<p>By default, TENEX keeps scores and sorting buffers in memory (<code>storage="inmem"</code>).
+Use memory-mapped files (<code>storage="mmap"</code>) when the pairwise score arrays or
+the sorting workspace would exceed available host RAM. Choose a local SSD directory with enough
+free space. TENEX refuses a <code>storage_dir</code> on a file system that keeps its
+files in host memory (<code>tmpfs</code>, <code>ramfs</code> or a compressed RAM disk), before it
+makes any file.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">tenex</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">tnx</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">()</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.05</span><span class="p">,</span> <span class="n">use_p_values</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">result</span> <span class="o">=</span> <span class="n">pipe</span><span class="o">.</span><span class="n">run</span><span class="p">(</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">storage</span><span class="o">=</span><span class="s2">"mmap"</span><span class="p">,</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="n">storage_dir</span><span class="o">=</span><span class="s2">"/scratch/tenex"</span><span class="p">,</span> <span class="n">max_host_memory</span><span class="o">=</span><span class="s2">"4GB"</span><span class="p">,</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="p">)</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">edges</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">grn</span>
+</code></pre></div>
+<p><code>pipe(data, ...)</code> and <code>pipe.run(data, ...)</code> accept the same arguments.
+You can also pass the three storage options when calling a <code>GaussianTE</code>
+estimator or calling <code>FDR(use_p_values=True)</code> on an existing <code>ScoreMatrix</code>.
+Only <code>storage="mmap"</code> accepts <code>storage_dir</code> and <code>max_host_memory</code>. Other estimators,
+selectors, transforms and trajectory pipelines reject <code>storage="mmap"</code>.</p>
+<ul>
+<li>Gaussian TE runs on the requested device. Mapped score tensors live on
+  the host. Native CPU code sorts p-values in runs, merges them for a
+  single global Benjamini–Hochberg cutoff or top-k selection, and applies
+  optional DPI trimming. Self-pairs, tie ordering and precision follow the
+  in-memory rules. Disk I/O can increase runtime.</li>
+<li>Each sort forms runs in memory and merges them through buffers that the
+  available host memory sizes. Every pass reads and writes the files in
+  order and writes each buffer back to its file before the next one. On
+  Linux the passes go through the file descriptors without read-ahead and
+  drop the pages they are done with from the file cache. The DPI trim holds
+  the selected network in host memory: 16 bytes for each selected edge, or
+  8 bytes for each selected edge and 4 bytes for each tested pair when that
+  is less.</li>
+<li>The working blocks take the host memory that is available when each step
+  starts, less the file cache that the process maps (the code of the
+  libraries in use). <code>max_host_memory</code> limits them further and accepts positive
+  integer bytes or binary sizes such as <code>"4GB"</code> or <code>"4GiB"</code>. Each write into
+  a mapped file is flushed before the next, so its pages are clean file cache
+  again. The OS manages the file cache. The kernels that the estimator may
+  still load after the check of a pipeline are checked against the available
+  host memory, outside <code>max_host_memory</code>, as the initialization of the
+  runtime is. Process memory also
+  includes inputs, the Python and CUDA runtimes, allocator overhead and
+  cached pages. Initialization and the smallest calculation blocks still
+  need RAM. CUDA runs also need device memory for the final network and,
+  with DPI, the network before trimming.</li>
+<li><code>storage_dir</code> defaults to the system temporary directory, or to the
+  <code>storage</code> folder of the TENEX cache folder (<code>$XDG_CACHE_HOME/tenex</code> or
+  <code>~/.cache/tenex</code>) when the temporary directory is held in memory. TENEX
+  creates the directory if needed and checks free space before scoring.
+  With <code>s</code> sources, <code>n</code> variables and default output types, the score files
+  occupy <code>20 × s × n</code> bytes. The selection needs up to another 44 bytes for
+  each tested pair (64 with the DPI trim) for its sorts and networks. With
+  <code>top_k</code>, it needs 40 bytes for each tested pair and 20 bytes for each of
+  the <code>top_k</code> edges, or 64 bytes for each of those edges with the DPI trim
+  when that is more. The pipeline checks the worst case before it knows the
+  selected edge count. Dtype conversion and reordering may require temporary
+  files.</li>
+<li>Private temporary files are released with the last array or tensor that
+  references them. Keeping scores, intermediates or tensor views extends
+  their lifetime. With a source subset the selector reads compact rows.
+  Accessing a full score property later creates an additional mapped
+  <code>n × n</code> array. Export a network explicitly for permanent storage.</li>
+</ul>
 <h2 id="pre-selection-vs-post-selection-transforms">Pre-selection vs. post-selection transforms<a class="headerlink" href="#pre-selection-vs-post-selection-transforms" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Placing <code>NetworkDeconvolution</code> <strong>before</strong> a selector deconvolves the full
@@ -1171,19 +1259,19 @@ immediately at pipeline construction time, before any GPU work runs.</p>
   selected directed edges on the GPU without copying data to the host.
   The original selected graph is preserved on <code>result.raw_grn</code>.</li>
 </ul>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">weighted</span> <span class="o">=</span> <span class="p">(</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">)</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">weighted</span><span class="o">.</span><span class="n">grn</span>       <span class="c1"># deconvolved edge weights</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">weighted</span><span class="o">.</span><span class="n">raw_grn</span>   <span class="c1"># original effective-TE edge weights</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">weighted</span> <span class="o">=</span> <span class="p">(</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">)</span>
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">weighted</span><span class="o">.</span><span class="n">grn</span>       <span class="c1"># deconvolved edge weights</span>
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="n">weighted</span><span class="o">.</span><span class="n">raw_grn</span>   <span class="c1"># original effective-TE edge weights</span>
 </code></pre></div>
 <h2 id="automatic-native-fusion-explain">Automatic native fusion &amp; <code>explain()</code><a class="headerlink" href="#automatic-native-fusion-explain" title="Permanent link">&para;</a></h2>
 <p>Inspect how TENEX will execute a pipeline before running it:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">pipe</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># {'mode': 'staged_device', 'device': 'cuda:0', 'estimator': 'histogram', ...}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">pipe</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="c1"># {'mode': 'staged_device', 'device': 'cuda:0', 'estimator': 'histogram', ...}</span>
 </code></pre></div>
 <p>Execution modes chosen deterministically before execution:</p>
 <table>
@@ -1231,22 +1319,22 @@ genes). Pass <code>spectral_norm="svd"</code> explicitly when you want exact cuS
 <h2 id="retaining-scores-and-intermediates">Retaining scores and intermediates<a class="headerlink" href="#retaining-scores-and-intermediates" title="Permanent link">&para;</a></h2>
 <p>Pass <code>keep_scores=True</code>, <code>keep_statistics=True</code>, or <code>return_intermediates=True</code>
 to inspect intermediate GPU-resident stages without copying them to the host:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">return_intermediates</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">te_tensor</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">intermediates</span><span class="p">[</span><span class="s2">"te"</span><span class="p">]</span><span class="o">.</span><span class="n">to_torch</span><span class="p">()</span>
-<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">clr_cupy</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">intermediates</span><span class="p">[</span><span class="s2">"clr"</span><span class="p">]</span><span class="o">.</span><span class="n">to_cupy</span><span class="p">()</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">return_intermediates</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">te_tensor</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">intermediates</span><span class="p">[</span><span class="s2">"te"</span><span class="p">]</span><span class="o">.</span><span class="n">to_torch</span><span class="p">()</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">clr_cupy</span> <span class="o">=</span> <span class="n">res</span><span class="o">.</span><span class="n">intermediates</span><span class="p">[</span><span class="s2">"clr"</span><span class="p">]</span><span class="o">.</span><span class="n">to_cupy</span><span class="p">()</span>
 </code></pre></div>
 <h2 id="reusing-one-te-matrix-across-multiple-methods">Reusing one TE matrix across multiple methods<a class="headerlink" href="#reusing-one-te-matrix-across-multiple-methods" title="Permanent link">&para;</a></h2>
 <p>In eager mode, compute <code>ScoreMatrix</code> once and pass it to as many transforms and
 selectors as needed. Analytic p-value selection uses host copies. <code>TRACE</code> reads the TE of every pair, so this example assumes that <code>data</code>
 carries no source list (a <code>ScoreMatrix</code> computed with sources raises
 <code>ValueError</code> in <code>TRACE</code>):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">r_fdr</span>   <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">r_clr</span>   <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">CLR</span><span class="p">()</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">))(</span><span class="n">scores</span><span class="p">)</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">r_nd</span>    <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">()</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">))(</span><span class="n">scores</span><span class="p">)</span>
-<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">r_surr</span>  <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="n">r_trace</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TRACE</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)(</span><span class="n">data</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">r_fdr</span>   <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">r_clr</span>   <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">CLR</span><span class="p">()</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">))(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">r_nd</span>    <span class="o">=</span> <span class="p">(</span><span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">()</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">False</span><span class="p">))(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="n">r_surr</span>  <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">SurrogateTest</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">,</span> <span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
+<a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="n">r_trace</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">TRACE</span><span class="p">(</span><span class="n">n_surrogates</span><span class="o">=</span><span class="mi">100</span><span class="p">)(</span><span class="n">scores</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="end-to-end-trajectory-to-grn">End-to-end trajectory to GRN<a class="headerlink" href="#end-to-end-trajectory-to-grn" title="Permanent link">&para;</a></h2>
 <p>The fused trajectory pipeline computes histogram TE. Use the default
@@ -1254,9 +1342,9 @@ carries no source list (a <code>ScoreMatrix</code> computed with sources raises
 through <code>FDR(use_p_values=True)</code> raises <code>ValueError</code>.</p>
 <p>Pass a <code>PseudotimeResult</code> (or method specification) directly to any compatible
 <code>Pipeline</code> or to <code>tnx.trajectory_grn</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">pt</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"slingshot"</span><span class="p">,</span> <span class="n">adata</span><span class="p">,</span> <span class="n">basis</span><span class="o">=</span><span class="s2">"X_pca"</span><span class="p">,</span> <span class="n">cluster_key</span><span class="o">=</span><span class="s2">"leiden"</span><span class="p">,</span> <span class="n">start_cluster</span><span class="o">=</span><span class="s2">"0"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">()</span>
-<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="n">trajectory</span><span class="o">=</span><span class="n">pt</span><span class="p">,</span> <span class="n">lineage</span><span class="o">=</span><span class="s2">"Lineage1"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">pt</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">pseudotime</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="s2">"slingshot"</span><span class="p">,</span> <span class="n">adata</span><span class="p">,</span> <span class="n">basis</span><span class="o">=</span><span class="s2">"X_pca"</span><span class="p">,</span> <span class="n">cluster_key</span><span class="o">=</span><span class="s2">"leiden"</span><span class="p">,</span> <span class="n">start_cluster</span><span class="o">=</span><span class="s2">"0"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span> <span class="n">dpi_trim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">()</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">res</span> <span class="o">=</span> <span class="n">pipe</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="n">trajectory</span><span class="o">=</span><span class="n">pt</span><span class="p">,</span> <span class="n">lineage</span><span class="o">=</span><span class="s2">"Lineage1"</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
 </code></pre></div>
 
 

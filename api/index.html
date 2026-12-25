@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -2355,8 +2355,11 @@ holds the first sample of each series.</p>
 <a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>    <span class="n">total_counts_over_given_genes</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>    <span class="n">device</span><span class="o">=</span><span class="s2">"auto"</span><span class="p">,</span>
 <a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>    <span class="n">profile</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="n">verbose</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ScoreMatrix</span>
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>    <span class="n">storage</span><span class="o">=</span><span class="s2">"inmem"</span><span class="p">,</span>
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>    <span class="n">storage_dir</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>    <span class="n">max_host_memory</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>    <span class="n">verbose</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ScoreMatrix</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">gte</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">GaussianTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">conditions</span><span class="o">=</span><span class="s2">"log_total_counts"</span><span class="p">,</span> <span class="n">gemm_precision</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">)</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">scores</span> <span class="o">=</span> <span class="n">gte</span><span class="p">(</span><span class="n">adata</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
@@ -2427,7 +2430,7 @@ sources, and optional top principal components.</p>
 <tr>
 <td><code>batch_cells</code></td>
 <td><code>None</code></td>
-<td>Maximum cells per launch. The <a href="../compute/#precision-and-memory">native p-value calculation</a> preserves the summation order across batch sizes.</td>
+<td>At most this many cells per launch. In the default form a regression launch still holds the cells of one segment of 16,384 lagged rows. The <a href="../compute/#precision-and-memory">native p-value calculation</a> keeps its summation order for every batch size, so the p-values do not depend on it.</td>
 </tr>
 <tr>
 <td><code>gemm_precision</code></td>
@@ -2765,10 +2768,13 @@ Data Processing Inequality (DPI) trimming.</p>
 </tbody>
 </table>
 <p><strong>Call signature:</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="n">fdr</span><span class="p">(</span><span class="n">scores</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">sources</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">verbose</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">NetworkResult</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="n">fdr</span><span class="p">(</span><span class="n">scores</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">sources</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">keep_scores</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">storage</span><span class="o">=</span><span class="s2">"inmem"</span><span class="p">,</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>    <span class="n">storage_dir</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">max_host_memory</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">verbose</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">NetworkResult</span>
 </code></pre></div>
 <p>Always returns <code>NetworkResult</code> with <code>.grn</code> (final) and <code>.pre_trim_grn</code> (before
-DPI when <code>dpi_trim=True</code>). <code>sources</code> must be a subset of the sources of
+DPI when <code>dpi_trim=True</code>). The <code>plan["storage"]</code> entry records <code>"inmem"</code> or
+<code>"mmap"</code>. Only <code>FDR(use_p_values=True)</code> supports <code>"mmap"</code>.</p>
+<p><code>sources</code> must be a subset of the sources of
 <code>scores</code> (a <code>ScoreMatrix</code> computed with sources holds only their rows;
 <code>ValueError</code> otherwise). FDR also reads the <code>(n_sources, n)</code> rows of a
 multivariate <code>ScoreMatrix</code> (<code>source_indices</code>); <code>CLR</code> and
@@ -3146,6 +3152,9 @@ fusion rules.</p>
 <p>Immutable workflow composing
 <code>[Estimator?, *ScoreTransforms, Selector?, *EdgeTransforms]</code>.</p>
 <ul>
+<li><code>pipe.run(data, ...)</code> is an alias for <code>pipe(data, ...)</code>.</li>
+<li>See <a href="../pipeline/#disk-backed-gaussian-scores-and-fdr">disk-backed Gaussian scores and FDR</a>
+  for <code>storage="mmap"</code>, the scratch directory and the host memory of the working blocks.</li>
 <li><code>pipe | step</code> or <code>pipe.add(*steps)</code> returns a new validated <code>Pipeline</code>.</li>
 <li><code>pipe.explain(*, device="auto", trajectory=False) -&gt; dict</code> inspects the
   planned execution mode (<code>"native_workflow"</code>, <code>"native_surrogate"</code>,
@@ -3165,8 +3174,11 @@ fusion rules.</p>
 <a id="__codelineno-25-10" name="__codelineno-25-10" href="#__codelineno-25-10"></a>    <span class="n">keep_statistics</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
 <a id="__codelineno-25-11" name="__codelineno-25-11" href="#__codelineno-25-11"></a>    <span class="n">return_intermediates</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
 <a id="__codelineno-25-12" name="__codelineno-25-12" href="#__codelineno-25-12"></a>    <span class="n">profile</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-25-13" name="__codelineno-25-13" href="#__codelineno-25-13"></a>    <span class="n">verbose</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-25-14" name="__codelineno-25-14" href="#__codelineno-25-14"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ScoreMatrix</span> <span class="o">|</span> <span class="n">NetworkResult</span>
+<a id="__codelineno-25-13" name="__codelineno-25-13" href="#__codelineno-25-13"></a>    <span class="n">storage</span><span class="o">=</span><span class="s2">"inmem"</span><span class="p">,</span>
+<a id="__codelineno-25-14" name="__codelineno-25-14" href="#__codelineno-25-14"></a>    <span class="n">storage_dir</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-25-15" name="__codelineno-25-15" href="#__codelineno-25-15"></a>    <span class="n">max_host_memory</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-25-16" name="__codelineno-25-16" href="#__codelineno-25-16"></a>    <span class="n">verbose</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-25-17" name="__codelineno-25-17" href="#__codelineno-25-17"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ScoreMatrix</span> <span class="o">|</span> <span class="n">NetworkResult</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="n">pipe</span> <span class="o">=</span> <span class="n">tnx</span><span class="o">.</span><span class="n">HistogramTE</span><span class="p">(</span><span class="n">tau</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">NetworkDeconvolution</span><span class="p">(</span><span class="n">scale</span><span class="o">=</span><span class="mf">0.99</span><span class="p">)</span> <span class="o">|</span> <span class="n">tnx</span><span class="o">.</span><span class="n">FDR</span><span class="p">(</span><span class="n">alpha</span><span class="o">=</span><span class="mf">0.01</span><span class="p">)</span>
 <a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a><span class="nb">print</span><span class="p">(</span><span class="n">pipe</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">))</span>
@@ -3314,7 +3326,7 @@ numerical parity tables, and <code>AnnData</code> integration.</p>
 <li><code>tenex.pseudotime.paga(data, clusters, root, *, n_neighbors=15, n_comps=15, n_dcs=10, device=None, random_state=0, n_threads=None, eigensolver="native", subspace_dim=None, output="torch", return_details=False, **knn_kwargs)</code></li>
 <li><code>tenex.pseudotime.slingshot(data, clusters, *, start_cluster=None, end_cluster=None, cluster_names=None, approx_points=None, shrink=True, extend="y", reweight=True, reassign=True, max_iterations=15, threshold=1e-3, stretch=2.0, smoother="smoothing_spline", df=5.0, tol=1e-4, shrink_method="cosine", shrinkage_profile=None, allow_breaks=True, dist_method="slingshot", use_median=False, omega=False, omega_scale=1.5, singular_policy="reference", device=None, output="torch", return_details=False, return_result=False)</code></li>
 <li>TENEX 0.2.1 adds <code>counts</code>, <code>preprocess_options</code> and the two preprocessing operations below. See <a href="../pseudotime/#from-raw-counts-the-size-factors-and-preprocess_cds">Monocle 3 from raw counts</a>.</li>
-<li><code>tenex.pseudotime.monocle3(embedding=None, root_cells=None, *, counts=None, preprocess_options=None, clusters=None, partitions=None, reduce_dimension=None, umap_options=None, cluster_options=None, cell_names=None, random_seed=None, rng_state=None, use_partition=True, close_loop=True, prune_graph=True, ncenter=None, minimal_branch_len=10, euclidean_distance_ratio=1.0, geodesic_distance_ratio=1/3, maxiter=10, eps=1e-5, gamma=0.5, sigma=0.01, partition_qval=0.05, device="cpu", return_details=False, neighbor_search=None, louvain_draws=True)</code>. <code>embedding</code> is the UMAP coordinates or, with other than two columns (or <code>reduce_dimension=True</code>), the principal components, from which <code>ops.umap_embedding</code> runs first; without <code>clusters</code> and <code>partitions</code>, <code>ops.cluster_cells</code> runs first. <code>counts</code> (raw counts, cells x genes, mutually exclusive with <code>embedding</code>) runs the pathway from <code>ops.estimate_size_factors</code> and <code>ops.preprocess_cds</code> (with <code>preprocess_options</code>; with <code>{"method": "LSI"}</code> the UMAP step runs from the LSI matrix); <code>root_cells</code> is required.</li>
+<li><code>tenex.pseudotime.monocle3(embedding=None, root_cells=None, *, counts=None, preprocess_options=None, clusters=None, partitions=None, reduce_dimension=None, umap_options=None, cluster_options=None, cell_names=None, random_seed=None, rng_state=None, use_partition=True, close_loop=True, prune_graph=True, ncenter=None, minimal_branch_len=10, euclidean_distance_ratio=1.0, geodesic_distance_ratio=1/3, maxiter=10, eps=1e-5, gamma=0.5, sigma=0.01, partition_qval=0.05, device="cpu", return_details=False, neighbor_search=None, louvain_draws=True, reference=False)</code>. On CUDA, <a href="../pseudotime/#comparing-cell-order-with-monocle-3-in-r"><code>reference=True</code></a> selects the serial UMAP layout, Annoy searches and the reference CPU arithmetic for SimplePPT. <code>embedding</code> is the UMAP coordinates or, with other than two columns (or <code>reduce_dimension=True</code>), the principal components, from which <code>ops.umap_embedding</code> runs first; without <code>clusters</code> and <code>partitions</code>, <code>ops.cluster_cells</code> runs first. <code>counts</code> (raw counts, cells x genes, mutually exclusive with <code>embedding</code>) runs the pathway from <code>ops.estimate_size_factors</code> and <code>ops.preprocess_cds</code> (with <code>preprocess_options</code>; with <code>{"method": "LSI"}</code> the UMAP step runs from the LSI matrix); <code>root_cells</code> is required.</li>
 <li><code>tenex.pseudotime.monocle3_simpleppt_approximate(embedding, root, *, clusters=None, n_nodes=None, kmeans_iterations=100, max_iterations=10, tolerance=1e-5, gamma=0.5, sigma=0.01, device=None, output="torch", return_details=False, path="auto", tile_cells=None)</code></li>
 </ul>
 <h3 id="pseudotimeresult"><code>PseudotimeResult</code><a class="headerlink" href="#pseudotimeresult" title="Permanent link">&para;</a></h3>
