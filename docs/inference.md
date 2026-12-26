@@ -136,8 +136,7 @@ otherwise). TENEX evaluates it in native code on the GPU and on the CPU as an
 existence test over the mediators. On the CPU the test also takes edges whose
 TE is 0, negative, infinite or NaN, without an n x n matrix. An edge whose TE
 is NaN is removed. A variable whose edges hold a NaN, or both `+inf` and
-`-inf`, is no mediator. The developer hook `fdr_dpi` set to `torch` selects the PyTorch evaluation
-of the same rule, which the tests use as the reference.
+`-inf`, is no mediator.
 
 ## Inspecting and exporting the network
 
@@ -234,8 +233,7 @@ Calling `SurrogateTest()(gaussian_scores)` directly raises a `ValueError`
 pointing to `Pipeline([GaussianTE(...), SurrogateTest(...)])`.
 
 On the CPU, the pooled histogram test with mirror shifts runs in native C++ in
-memory-bounded tiles (the developer hooks `surrogate_cpu_tile_bytes` and
-`surrogate_cpu` set to `python` for the loop reference). `res.path` records `"native"` vs `"established"`, and
+memory-bounded tiles. `res.path` records `"native"` vs `"established"`, and
 `res.path_reason` records why the established path ran when applicable.
 
 ## Score transforms: CLR and Network Deconvolution (`tenex.transforms`)
@@ -339,17 +337,36 @@ C++ call using correctly rounded `log2`.
 [Lee (2025)](https://doi.org/10.1103/PhysRevE.111.024308), following the
 stepwise conditional TE framework of
 [Novelli et al. (2019)](https://doi.org/10.1162/netn_a_00092). Both histogram
-and Gaussian densities operate directly on expression data on one or more GPUs:
+and Gaussian densities operate directly on expression data on Apple Silicon CPUs or CUDA GPUs.
+Omit `device` to select automatically.
+
+On Apple Silicon, an all-source binary histogram with a single series,
+no extra conditions, 256–46,340 variables and at least 128 lag pairs can
+use Metal for the first forward search. The input must fit the native
+32-bit indexing limit. With 2,048 or more variables, at least 256 lag pairs,
+multiple host threads and an available Neural Engine on macOS 15+, Core ML
+can process a separate set of targets concurrently. The model allows CPU
+and Neural Engine execution. Core ML decides the physical placement.
+
+Both paths return integer counts. The CPU scores them, resolves ties in
+source order, and performs conditional searches and surrogate tests.
+Only the first scan is accelerated, so the overall gain depends on how
+many sources pass the tests. `result.plan.get("first_scan")` shows
+the target counts submitted to Metal and Core ML. A missing entry means
+the scan ran on the host for Apple Silicon. Use `device="cpu"` for a CPU
+comparison. Use `binarization="detection"` only if zero versus nonzero
+expression is the desired scientific model. Automatic routing never
+changes the user's binning.
 
 ```python
 # Histogram POINT
-res = tnx.POINT(density="histogram", alpha=0.05, n_surrogates=100)(data, device="cuda")
+res = tnx.POINT(density="histogram", alpha=0.05, n_surrogates=100)(data)
 res.grn                 # directed edges weighted by selection CMI (bits)
 res.selected_sources    # {target_idx: [source_indices in selection order]}
 res.target_p_values     # {target_idx: final joint-test p-value}
 
 # Gaussian POINT (or composed with GaussianTE / NetworkDeconvolution in a Pipeline)
-g_res = tnx.POINT(density="gaussian", alpha=0.05, n_surrogates=100)(data, device="cuda")
+g_res = tnx.POINT(density="gaussian", alpha=0.05, n_surrogates=100)(data)
 ```
 
 For every target `y`, sources are added greedily by conditional mutual
@@ -361,7 +378,7 @@ BH-FDR across targets via `fdr`). Permutations use one of three streams:
 cross-GPU bit identity), `rng="device"`, or `rng="shared"`.
 
 With `density="gaussian"`, POINT estimates conditional mutual information from
-float64 CUDA linear projections and also supports `segments`, `segment_ids`,
+float64 linear projections and also supports `segments`, `segment_ids`,
 `segment_standardize`, and `surrogate="segment"`. With `density="histogram"`,
 `segments` and `segment_ids` split the input into series. With
 `tnx.infer_network(data, selector="point")` and the estimator given by name, POINT

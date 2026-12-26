@@ -28,7 +28,11 @@ Use **HTE** or **GTE** for cells ordered by pseudotime. **mHTE** and **mGTE**
 require repeated measurements of each cell, with counts arranged as
 `(cells, time, genes)`.
 
-On Apple silicon, see the [Metal installation and usage guide](https://github.com/cxinsys/tenex/blob/0.2.1rc1/INSTALL.md#apple-silicon-and-metal).
+## Apple Silicon
+
+[Build the Apple wheel and run an example](https://github.com/cxinsys/tenex/blob/0.2.1rc1/docs/apple-silicon.md) with the
+standard TENEX API. Choose a [CPU thread budget](https://github.com/cxinsys/tenex/blob/0.2.1rc1/docs/cpu-threads.md) or
+[compare CPU, Metal and Core ML](https://github.com/cxinsys/tenex/blob/0.2.1rc1/docs/apple-devices.md) on your data.
 
 ## Quick start
 

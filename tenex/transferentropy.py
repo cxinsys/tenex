@@ -38,6 +38,7 @@ from tenex import conditions as _conditions
 from tenex._dtype import FLOAT_DTYPES
 from tenex._dtype import resolve_dtype
 from tenex.result import TransferEntropyResult, PairBlock, _PairRows
+from tenex._device import apple_silicon
 from tenex.utils import get_device_list
 from tenex._log import is_verbose
 from tenex._log import set_verbose
@@ -912,6 +913,7 @@ class TransferEntropyEngine:
             self._sources = _src.copy()
         else:
             self._sources = None
+        self._apple_group = ()
         self._accelerator = self._check_accelerator(accelerator)
         self._devices = devices
         self._backend = self._check_backend(backend)
@@ -2217,6 +2219,10 @@ class TransferEntropyEngine:
                     interpolated and _lag_pair_columns(segment_starts, n_samples, 2 * n_samples - 1, tau).size == 0):
                 raise ValueError(f"tau={tau} leaves no lag pair: a lag pair lies within one series, and the longest "
                                  f"of the {len(lengths)} series has {int(lengths.max())} samples")
+        apple_auto = not device_ids and accelerator.strip().lower() == "auto" and apple_silicon()
+        apple_staged = apple_auto and self._default_backend and backend is None and bool(torch_only)
+        if apple_staged:
+            requested_backend = "torch"
         if requested_backend == "native" and torch_only:
             raise ValueError(
                 "the native backend (the default) cannot run: " + "; ".join(torch_only)
@@ -2230,6 +2236,9 @@ class TransferEntropyEngine:
             _check_shared_memory_limit()
         # Why the 'torch' backend runs (result.backend_reason): the settings of the call that need it.
         backend_reason = None if use_native else "backend='torch' was requested"
+
+        if apple_staged:
+            backend_reason = "Apple host preprocessing: " + "; ".join(torch_only)
 
         if segment_starts is None and self._sample_shape()[0] <= tau:     # the series length, before device work
             raise ValueError(f"Time series length T={self._sample_shape()[0]} must be greater than tau={tau}")
@@ -2467,6 +2476,10 @@ class TransferEntropyEngine:
 
         if profile and on_cuda:
             _ev[3].record(torch.cuda.current_stream(primary_device))
+
+        if self._apple_group and (not kernel_obj.supports_pairfree or source_filter or b_max > 2 or K != 1
+                                  or segment_starts is not None or kernel_obj.name != "CPU-Kernel"):
+            raise ValueError("Apple groups require binary HistogramTE on one series with all sources")
 
         # ── 7. Matrix kernel path (GEMM-B2) ──────────────────────────────────
         if kernel_obj.is_matrix_kernel:
@@ -2742,7 +2755,34 @@ class TransferEntropyEngine:
             if profile and on_cuda:
                 _ev[5].record(torch.cuda.current_stream(primary_device))
 
-            if len(device_ids) <= 1:
+            apple_scores = None
+            dense_metal = None
+            if (metal and not self._apple_group and 128 <= n_vars <= 46341
+                    and bin_arrs.device.type == "cpu" and bin_arrs.dtype in (torch.int8, torch.uint8)
+                    and apple_silicon()):
+                if kernel_obj.name == "Metal-Binary" and K == 1:
+                    from tenex.kernels.cpu_kernel import packed_metal_scores
+                    dense_metal = packed_metal_scores(bin_arrs[:, :, 0], tau)
+                elif kernel_obj.name == "Metal-Histogram":
+                    from tenex.kernels.metal import shared_histogram
+                    dense_metal = shared_histogram(bin_arrs, int(b_max), tau)
+            if self._apple_group:
+                from tenex.kernels.cpu_kernel import grouped_binary_scores
+                apple_scores = grouped_binary_scores(bin_arrs, tau, self._apple_group)
+            elif (apple_auto and kernel is None
+                    and kernel_obj.name == "CPU-Kernel" and b_max == 2 and K == 1
+                    and segment_starts is None and 2 <= n_vars <= 46341 and bin_arrs.numel() <= 2**31 - 1):
+                from tenex.kernels.cpu_kernel import automatic_binary_scores
+                apple_scores = automatic_binary_scores(bin_arrs, tau)
+            if dense_metal is not None:
+                _run_info["backend_reason"] = ("Metal packed binary TE with shared matrix"
+                                               if kernel_obj.name == "Metal-Binary" else
+                                               "Metal histogram TE with shared matrix")
+            elif apple_scores is not None:
+                entropies, reason = apple_scores
+                _run_info["backend_reason"] = reason
+                vprint(f"[TENEX] {reason}")
+            elif len(device_ids) <= 1:
                 entropies = self._compute_pairfree_chunked(
                     kernel_obj, bin_arrs, n_per_var,
                     n_vars, b_max, tau, primary_device,
@@ -2759,6 +2799,10 @@ class TransferEntropyEngine:
             if metal and profile:
                 _run_info['timings']['te'] = time.perf_counter() - te_started
             self._last_run_info = _run_info
+            if dense_metal is not None:
+                self._result_matrix = dense_metal
+                _report_throughput(n_pairs, t0)
+                return self._torch_result()
             result = self._assemble_result_pairfree(entropies, n_vars, t0)
 
             if profile and on_cuda:
@@ -3531,12 +3575,46 @@ class TransferEntropyEngine:
                     raise TypeError(f"infer_network runs on CUDA devices; {key!r} is not an option of it")
             if any(_te_output_flags(te_options.get('te_outputs', ('te',)))[1:]) and 'te' not in requested:
                 raise ValueError("te_outputs with 'partial_correlation' or 'p_values' needs outputs holding 'te'")
-        if devices is None and self._accelerator == 'metal':
-            raise ValueError("infer_network requires CUDA. For Metal use HistogramTE() | FDR() instead.")
-        if devices is None and self._accelerator == 'mps':
+        host = (devices is None and apple_silicon() and
+                (self._accelerator in ("cpu", "metal") or (self._accelerator == "auto" and
+                 self._devices in (None, "auto") and not torch.cuda.is_available())))
+        if host:
+            dev = torch.device("cpu")
+            if method == "point":
+                if self._accelerator == "metal":
+                    raise ValueError("Use an Apple device group for binary POINT")
+                network = self._point_network(settings, te_options, requested, [], density=density)
+            elif method == "surrogate_test" and density == "gaussian":
+                network = self._gaussian_surrogate_network(settings, te_options, requested, host=True)
+            else:
+                from tenex.inference.netweaver import NetWeaver
+                if density == "gaussian":
+                    te_options["outputs"] = te_options.pop("te_outputs", ("te",))
+                result = self.compute(density=density, **te_options)
+                if method == "surrogate_test":
+                    trimming = {key: settings.pop(key) for key in ("dpi_trim", "dpi_trim_threshold")}
+                    if settings["shuffle_method"] is None:
+                        settings.pop("shuffle_method")
+                network = NetWeaver(result).infer(method, devices="cpu", **settings)
+                network.te_result = result if requested & {"te", "bins"} else None
+                network.plan.update(device="cpu", devices=["cpu"])
+            if method == "surrogate_test":
+                if trimming["dpi_trim"]:
+                    from tenex.inference.fdr import _trim
+                    network.pre_trim_grn = network.grn
+                    network.grn = _trim(np.empty((self._n_vars, 0), dtype=np.float32),
+                                        np.asarray(self._variable_names), network.grn.pairs,
+                                        np.asarray(network.grn.edge_scores), dev, 512,
+                                        float(trimming["dpi_trim_threshold"]))
+            if nd is not None:
+                network.deconvolved_grn = nd.transform_grn(network.grn, device=dev)
+                network.plan["edge_deconvolution"] = dict(stage="selected_edges", device="cpu",
+                                                           spectral_norm=nd.spectral_norm, solve=nd.solve, scale=nd.scale)
+            return network
+        if devices is None and self._accelerator in ("mps", "metal"):
             raise ValueError("Metal supports histogram scores only. Use FDR on scores.cpu() for network selection.")
         if devices is None and self._accelerator == 'cpu':
-            # every method of infer_network runs on a CUDA device; a CPU engine names it explicitly
+            # The remaining network methods require CUDA.
             raise ValueError("infer_network runs on CUDA devices, and this engine was built with accelerator='cpu'; "
                              "give devices (a GPU index or a list of them) or build the engine with "
                              "accelerator='cuda' (NetWeaver infers on the CPU from engine.compute())")
@@ -3655,9 +3733,10 @@ class TransferEntropyEngine:
             ids = list(devices)
         else:
             ids = [int(d) for d in self._resolve_accelerator_and_devices('cuda', self._devices)]
-        if not ids:
+        if not ids and not apple_silicon():
             raise RuntimeError("infer_network(method='point') needs a CUDA device")
         names = self._variable_names
+        scan_plan = {}
         fdr = settings['fdr']
         if density == 'gaussian':
             from tenex.inference.point_gaussian import run_gaussian_point
@@ -3691,7 +3770,7 @@ class TransferEntropyEngine:
                 raise ValueError(f"shuffle_method='segment' permutes whole series, and binning_method="
                                  f"{te_options['binning_method']!r} gives three components for each sample. Choose "
                                  f"shuffle_method='sample' or a binning method with one component")
-            bins, conditions, segments = self._point_bins(ids[0], te_options, conditions)
+            bins, conditions, segments = self._point_bins(ids[0] if ids else None, te_options, conditions)
             pos = {name: i for i, name in enumerate(names)}
             sources = None if self._sources is None else [pos[s] for s in self._sources]
             if bins.is_cuda:
@@ -3719,11 +3798,13 @@ class TransferEntropyEngine:
                                 seed=checked['seed'], test=settings['test'], shuffle_method=settings['shuffle_method'],
                                 random_stream=settings['random_stream'], fdr=fdr, pruning=checked['pruning'],
                                 final_test=checked['final_test'], max_steps=settings['max_steps'],
-                                conditions=conditions)
+                                conditions=conditions,
+                                _scan_plan=scan_plan if not ids and (self._apple_group or self._accelerator == "auto") else None,
+                                _group=self._apple_group)
         # edge weight: the conditional mutual information (bits) of the source at its selection step
         return NetworkResult('point', density, point_grn(details, names), n_surrogates=checked['n_surrogates'],
                              fdr=checked['fdr'],
-                             plan={'devices': [f'cuda:{d}' for d in ids], 'test': settings['test'],
+                             plan={'devices': [f'cuda:{d}' for d in ids] or ["cpu"], 'test': settings['test'], **scan_plan,
                                    'random_stream': settings['random_stream'],
                                    'shuffle_method': settings['shuffle_method'],
                                    **({} if condition_sources is None else {'condition_sources': condition_sources})},
@@ -3739,7 +3820,7 @@ class TransferEntropyEngine:
         they fit), from the rows of the engine (sparse rows are made dense one block at a time)."""
         from tenex.inference.point import as_rows
         rows = self._get_aligned_rows()
-        dev = torch.device('cuda', index)
+        dev = torch.device('cpu') if index is None else torch.device('cuda', index)
         binarization = te_options.get('binarization')
         if 'coarsening' in te_options or 'bin_max_fix' in te_options:
             raise ValueError("coarsening and bin_max_fix are options of the TE kernels; POINT uses the bins "
@@ -3751,7 +3832,7 @@ class TransferEntropyEngine:
                                           quantile=te_options.get('quantile', 0.5))
                 return b
             method = te_options.get('binning_method', 'FSBW-L')
-            backend = 'cuda' if method.strip().lower() in {'fsbw-l', 'default'} else 'numpy'
+            backend = 'cuda' if index is not None and method.strip().lower() in {'fsbw-l', 'default'} else 'numpy'
             b, _, _, _ = discretize(a, method=method, kp=float(te_options.get('kp', 0.5)), device=dev,
                                     binning_backend=backend, num_bins=te_options.get('num_bins'), bin_limit=None)
             return b
@@ -3761,7 +3842,7 @@ class TransferEntropyEngine:
             return block.toarray() if hasattr(block, 'toarray') else block
 
         n_vars, n_samples = rows.shape
-        if binarization is not None:
+        if binarization is not None or index is None:
             # the binarization methods take the whole data (their thresholds may read every gene)
             raw = binned(self._get_aligned_data())
             width, components = int(raw.shape[1]), int(raw.shape[2])
@@ -3902,7 +3983,7 @@ class TransferEntropyEngine:
             raise RuntimeError("infer_network needs a CUDA device")
         return int(ids[0])
 
-    def _gaussian_surrogate_network(self, settings, te_options, requested):
+    def _gaussian_surrogate_network(self, settings, te_options, requested, host=False):
         """infer_network(method='surrogate_test', density='gaussian'): the observed TE of compute(), then the
         surrogate TE, the statistics and the edges of tenex.inference.gaussian_surrogate on the same devices."""
         from tenex.inference import gaussian_surrogate
@@ -3935,9 +4016,9 @@ class TransferEntropyEngine:
             raise ValueError("te_outputs with 'partial_correlation' or 'p_values' needs outputs holding 'te'")
         te_outputs = tuple(name for name, flag in zip(gaussian_outputs, flags) if flag)
         devices = te_options.pop('devices', None)
-        ids = [int(d) for d in self._resolve_accelerator_and_devices('cuda', self._devices if devices is None
+        ids = [] if host else [int(d) for d in self._resolve_accelerator_and_devices('cuda', self._devices if devices is None
                                                                       else devices)]
-        if not ids:
+        if not host and not ids:
             raise RuntimeError("infer_network needs a CUDA device")
         # the host arrays of the test before any work: the statistics of every (source, target) pair, the observed
         # rows and, with outputs holding 'statistics', the four (n, n) float32 statistics
@@ -3950,12 +4031,15 @@ class TransferEntropyEngine:
         from tenex import gaussian_te
         # the observed TE leaves its sparse route for the surrogates (path_choice['sparse']['mask'] and, through the
         # handoff, its CSR), so the surrogates of a source take the route of its observed TE (sparse=)
-        with gaussian_te.sparse_handoff() as handoff:
-            result = self.compute(accelerator='cuda', devices=ids, density='gaussian', outputs=outputs, **te_options)
-        path = (result.path_choice or {}).get('path')
-        if path is None:
-            raise RuntimeError("the observed Gaussian TE did not run on a GPU path")
-        observed_ids = self._devices_that_ran(result, ids)
+        if host:
+            result = self.compute(density="gaussian", outputs=outputs, **te_options)
+        else:
+            with gaussian_te.sparse_handoff() as handoff:
+                result = self.compute(accelerator='cuda', devices=ids, density='gaussian', outputs=outputs, **te_options)
+            path = (result.path_choice or {}).get('path')
+            if path is None:
+                raise RuntimeError("the observed Gaussian TE did not run on a GPU path")
+            observed_ids = self._devices_that_ran(result, ids)
         # the inputs as compute() resolved them (the same method with the same arguments; nothing is kept)
         resolved = self._resolve_gaussian_inputs(te_options.get('conditions'), te_options.get('segments'),
                                                  te_options.get('segment_ids'))
@@ -3967,10 +4051,15 @@ class TransferEntropyEngine:
         src = np.asarray(inputs['src_idx'], dtype=np.int64)
         observed = gaussian_te.te_source_rows(result, src)
         sparse_choice = (result.path_choice or {}).get('sparse') or {}
+        host_observed = result.matrix if host and 'statistics' in requested else None
         if 'te' not in requested:
             result = None            # not an output and read no further: its device (or host) arrays are freed now
         self._last_result = None
-        out = gaussian_surrogate.run(inputs, settings, path, ids, observed,
+        if host:
+            from tenex.inference import gaussian_host
+            out = gaussian_host.run(inputs, settings, observed, self._apple_group, self._accelerator == "metal")
+        else:
+            out = gaussian_surrogate.run(inputs, settings, path, ids, observed,
                                      sparse=dict(handoff, mask=sparse_choice.get('mask')))
         n = len(self._variable_names)
         rows, cols = np.nonzero(out['significant'])
@@ -3990,7 +4079,9 @@ class TransferEntropyEngine:
             effective_te=stats.get('effective'), p_values=stats.get('p'),
             n_surrogates=int(settings['n_surrogates']), fdr=settings['fdr'],
             # the GPUs that computed: those of the observed TE and of the surrogates (the first ones of ids for each)
-            plan=dict(out['plan'], devices=[f'cuda:{d}' for d in ids[:max(len(observed_ids),
+            observed_te=host_observed,
+            shuffle_method=settings["shuffle_method"], p_method=settings["p_method"],
+            plan=out["plan"] if host else dict(out['plan'], devices=[f'cuda:{d}' for d in ids[:max(len(observed_ids),
                                                                           len(out['plan']['devices']))]]),
             timings=out['timings'], n_surrogates_used=int(settings['n_surrogates']))
 
@@ -4568,7 +4659,7 @@ class TransferEntropyEngine:
                                            history_step=history_step, source_lags=source_lags,
                                            gemm_precision=gemm_precision, outputs=outputs, sparse=sparse,
                                            gpu=bool(device_ids), host_checks=False)
-        if metal:
+        if metal or self._apple_group:
             if not segment_standardize or args['mode'] == 'on':
                 raise ValueError("Metal GaussianTE requires segment_standardize=True and sparse='auto' or False")
             if args['requested_path'] not in ('auto', 'dgemm'):
@@ -4667,7 +4758,7 @@ class TransferEntropyEngine:
                                   profile=profile, sample_major=sample_major, history_step=history_step,
                                   source_lags=source_lags, gemm_precision=gemm_precision, outputs=outputs,
                                   sparse=sparse, check_values=False, runtime=int(uninitialized),
-                                  **({'metal': True} if metal else {}),
+                                  **({'apple_group': self._apple_group} if self._apple_group else {'metal': True} if metal else {}),
                                   materialized=(n_vars * n_vars * (te_bytes + pc_bytes * bool(want_pc) + 8 * bool(want_pv))
                                                 if source_rows and not device_ids and workspace is None else 0))
         if workspace is not None and not want_pc:

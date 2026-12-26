@@ -2,12 +2,14 @@
 shared with the conditional histogram TE (TNX-mHTE, tenex.multivariate_histogram)."""
 
 from numbers import Integral, Real
+from pathlib import Path
 import math
 
 import numpy as np
 import torch
 
 from tenex._current_device import keeps_current_device
+from tenex._device import apple_group
 from tenex._device_calls import scoped
 from tenex._dtype import host_array
 from tenex._dtype import host_indices
@@ -571,6 +573,8 @@ def multivariate_gaussian_te(
     products, at least the cells of one). The normalized series stay on the
     device from the PCA to the regression when they fit.
 
+    Apple device groups use float64 regression products for both settings of exact_form.
+
     ``exact_form=False`` (the default form): the standardization of the
     unfiltered series takes its statistics in float32 (the tiled normalization
     kernel, series of up to about 1,500 time points; the filtered source series
@@ -739,12 +743,15 @@ def multivariate_gaussian_te(
             rows = torch.from_numpy(np.sort(sample).astype(np.int64))
     elif pca_sample_indices is not None:
         raise ValueError("pca_sample_indices requires n_components > 0")
-    resolved = resolve_counts(counts, device, "MultivariateGaussianTE")
+    group = apple_group(device)
+    resolved = resolve_counts(counts, "cpu" if group else device, "MultivariateGaussianTE")
+    if group and gemm_precision != "float64":
+        raise ValueError('Apple device groups require gemm_precision="float64"')
     source_indices = tuple(indices.tolist())
     if not resolved.is_cuda:
         return _host_gaussian(counts, source_indices, names, int(tau), int(burn_in), half_life,
                               int(n_components), rows, batch_cells, output_dtype, gemm_precision, p_values,
-                              deconvolve, deconvolution_scale)
+                              deconvolve, deconvolution_scale, group)
     index = resolved.index
     module = selected_aot("gaussian_te_cuda", ("multivariate",))
     if module is None:
@@ -830,7 +837,7 @@ def multivariate_gaussian_te(
                                 variable_names=names, memory_plan=memory_plan)
 
 def _host_gaussian(counts, sources, names, tau, burn, half_life, pcs, rows, batch_cells, output_dtype,
-                   precision, tests, nd, scale):
+                   precision, tests, nd, scale, group):
     from tenex.kernels._loader import load_compiled
     from tenex.multivariate_histogram import _check_host_counts, _decay
 
@@ -851,7 +858,8 @@ def _host_gaussian(counts, sources, names, tau, burn, half_life, pcs, rows, batc
     matrix, corr, corrected, p = module.multivariate_gaussian(
         counts, sources, tau, burn, 0.0 if half_life is None else float(half_life), pcs, rows,
         plan["launch_cells"], plan["target_block"], plan["own_block"], plan["resident"], plan["gene_block"],
-        output_dtype == "float64", mixed, tests and not mixed, nd, scale)
+        output_dtype == "float64", mixed, tests and not mixed, nd, scale,
+        str(Path(__file__).resolve().parent) if group else "", group)
     test_plan = plan
     if mixed and tests:
         test_plan = {}

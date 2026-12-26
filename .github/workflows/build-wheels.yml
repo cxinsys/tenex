@@ -389,6 +389,14 @@ jobs:
           python -m pip install "$wheel_dir"/*.whl
           TEST_ROOT=tests
           python -c "import tenex; print(tenex.__file__)"
+          # Exercise the merged CPU and Metal regression paths on Apple Silicon.
+          if [ "$(uname -m)" = arm64 ]; then
+            python -m pytest --import-mode=importlib -q \
+              "$TEST_ROOT/test_cpu_threads.py" \
+              "$TEST_ROOT/test_apple_conditional.py::test_conditional_pca" \
+              "$TEST_ROOT/test_apple_conditional.py::test_conditional_inference" \
+              "$TEST_ROOT/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[True-devices0]"
+          fi
           # The CPU tests of the desktop source builds (ci.yml): the Monocle 3 reference cases and the FDR row selection too.
           python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_metal.py" "$TEST_ROOT/test_metal_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" "$TEST_ROOT/test_monocle3_preprocess.py::test_size_factors_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_preprocess_equals_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_extra_runs_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_coo_duplicates_are_added_in_float64" "$TEST_ROOT/test_monocle3_preprocess.py::test_large_coo_integers_are_checked_before_conversion" "$TEST_ROOT/test_fdr_p_value_rows.py" --import-mode=importlib -q -k "not cuda"
       - name: Verify distribution version
@@ -580,7 +588,7 @@ jobs:
     if: >-
       ${{ !cancelled() && github.repository == 'cxinsys/tenex' && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/0.2.1rc1' && inputs.scope == 'testpypi' &&
-      needs.version.outputs.version == '0.2.1rc1' && needs.prepare.result == 'success' }}
+      needs.version.outputs.version == '0.2.1rc2' && needs.prepare.result == 'success' }}
     environment:
       name: testpypi
       url: https://test.pypi.org/project/tnx/${{ needs.version.outputs.version }}/

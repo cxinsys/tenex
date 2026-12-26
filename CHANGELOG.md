@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1rc2
+
+- Apple Silicon can distribute binary histogram counts and Gaussian
+  products across CPU, Metal and Core ML. Explicit device groups also
+  support conditional Gaussian TE with float64 products.
+- Apple Silicon supports native POINT, Gaussian surrogate tests and
+  staged histogram pipelines from pseudotime. Use `set_cpu_threads`
+  to choose the CPU thread budget.
+- The Apple Silicon installation, device and CPU thread guides now
+  include examples for selecting and comparing execution options.
+
 ## 0.2.1rc1
 
 The original TENEX code and documentation now use Apache-2.0. Commercial

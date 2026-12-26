@@ -29,17 +29,18 @@ class MetalMoments:
             raise ValueError("Metal Gaussian moments need room for two rows and their product")
         nr, nc = rows, cols
         while (8 * ((nr + nc) * n + nr * nc) > room or
-               nr * nc * n > max(n, 1 << 25)):
+               nr * nc * n > max(n, 1 << 27)):
             if nr >= nc:
                 nr = (nr + 1) // 2
             else:
                 nc = (nc + 1) // 2
         for j in range(0, cols, nc):
-            b = y[j:j+nc].view(torch.int64).to("mps")
+            # Adjacent SIMD lanes consume adjacent targets at each sample.
+            b = y[j:j+nc].view(torch.int64).T.contiguous().to("mps")
             for i in range(0, rows, nr):
                 a = x[i:i+nr].view(torch.int64).to("mps")
-                c = torch.empty((len(a), len(b)), device="mps", dtype=torch.int64)
-                _program().moments(a, b, c, n, len(b), threads=c.numel())
+                c = torch.empty((len(a), b.shape[1]), device="mps", dtype=torch.int64)
+                _program().moments(a, b, c, n, b.shape[1], threads=c.numel())
                 dest = out[i:i+nr, j:j+nc].numpy()
                 np.divide(c.cpu().numpy().view(np.float64), n, out=dest)
                 del a, c

@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import torch
 
-from tenex._device import ResolvedDevice, resolve_device
+from tenex._device import ResolvedDevice, apple_group, resolve_device
 from tenex._device_calls import carried, hold_for_call
 
 
@@ -13,6 +13,8 @@ def uses_cuda(*args, device=None, **kwargs):
     counts = args[0] if args else kwargs.get("counts")
     if isinstance(counts, torch.Tensor) and counts.is_cuda:
         return True
+    if apple_group(device):
+        return False
     if isinstance(device, ResolvedDevice):
         return device.is_cuda
     if isinstance(device, (str, torch.device)):

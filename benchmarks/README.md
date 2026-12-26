@@ -240,3 +240,34 @@ python benchmarks/run_benchmark.py --dataset cengen --data-root /path/to/data \
   process uses the assigned GPUs. If independent benchmarks run concurrently,
   give each one a disjoint physical GPU set and retain that set for all of its
   repetitions.
+
+### Large Apple Silicon detection benchmarks
+
+The [TENEX Zenodo archive](https://doi.org/10.5281/zenodo.24998842)
+contains the trajectory metadata. The expression matrices are distributed
+separately. For a detection-only run, obtain the original H5AD files linked
+by the Open Problems v1 loaders for
+[zebrafish](https://github.com/openproblems-bio/openproblems/blob/v0.8.0/openproblems/data/zebrafish.py)
+and [CeNGEN](https://github.com/openproblems-bio/openproblems/blob/v0.8.0/openproblems/data/cengen.py).
+Install h5py and SciPy in the environment containing the Apple wheel.
+
+```bash
+python benchmarks/benchmark_apple_atlas.py zebrafish /path/to/zebrafish.h5ad --genes 384
+python benchmarks/benchmark_apple_atlas.py cengen /path/to/cengen.h5ad --genes 384
+```
+
+Omit `--genes` to score all directed non-self pairs. Pass `--data-root`
+pointing to the extracted `real/` directory to use the Zenodo cell metadata.
+The script validates the raw file digest, gene IDs, cell selection and
+pseudotime. It follows the Open Problems count filters and sorts the
+float32 pseudotimes stably. A positive count stays positive under library
+size normalization and log1p, so detection needs only the count support.
+This check does not establish equality of the normalized floating-point
+values used for other estimators.
+
+Timing starts after alignment, CPU sampling and a small warm-up. The
+reported time covers a public HistogramTE call with binary detection and
+lag one. The script checks 1,024 random draws excluding self pairs against
+the CPU kernel, and checks the diagonal, signs and finiteness of all scores.
+The full CeNGEN score matrix alone requires about 1.88 GiB. Input buffers,
+host conversion and working storage require additional unified memory.

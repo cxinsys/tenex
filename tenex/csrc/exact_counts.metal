@@ -62,8 +62,16 @@ kernel void exact_counts(device uint* out, const device short* x,
 #if ROWS < B*B*B
             key = inverse[i*(ROWS/B) + key/B]*B + key%B;
 #endif
-            row[1 + 2*pos] = key;
-            row[2 + 2*pos] = count;
+#if defined(TENEX_NATIVE_APPLE) && B <= 20
+            // Native shared buffers can store each (key,count) in one word.
+            if (t - lag <= 65535) {
+                row[1 + pos] = (key << 16) | count;
+            } else
+#endif
+            {
+                row[1 + 2*pos] = key;
+                row[2 + 2*pos] = count;
+            }
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }

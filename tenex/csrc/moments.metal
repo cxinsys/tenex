@@ -67,10 +67,42 @@ inline ulong sum64(ulong a, ulong b) {
 
 kernel void moments(const device ulong* x, const device ulong* y,
                     device ulong* out, constant uint& n, constant uint& cols,
+#ifdef TENEX_NATIVE_APPLE
+                    constant uint& cell_rows, constant uint& first_row,
+#if ROWS == 1
+                    constant uint* layout,
+#elif ROWS == 2
+                    const device uint* activity,
+#endif
+#endif
                     uint idx [[thread_position_in_grid]]) {
+#if defined(TENEX_NATIVE_APPLE) && ROWS == 2
+    idx = activity[idx];
+#endif
     ulong s = 0;
-    uint a = (idx / cols) * n, b = (idx % cols) * n;
+    uint a = (idx / cols) * n, b = idx % cols;
+#ifdef TENEX_NATIVE_APPLE
+#if ROWS == 1
+    // The diagonal square of a panel can reuse its upper triangle.
+    // Unsigned subtraction also excludes rows preceding the panel.
+    out += layout[3];
+    const uint local_row = idx / cols - layout[2];
+    const bool symmetric = layout[1] && local_row < cols;
+    if (symmetric && b < local_row) return;
+#endif
+    b += ((idx / cols + first_row) / cell_rows) * cols * n;
+#endif
+    uint start = b, stride = cols;
+#if defined(TENEX_NATIVE_APPLE) && ROWS == 1
+    if (layout[0]) {
+        start = (layout[2] + b)*n;
+        stride = 1;
+    }
+#endif
     for (uint i = 0; i < n; ++i)
-        s = sum64(s, product64(x[a+i], y[b+i]));
+        s = sum64(s, product64(x[a+i], y[start+i*stride]));
     out[idx] = s;
+#if defined(TENEX_NATIVE_APPLE) && ROWS == 1
+    if (symmetric && b != local_row) out[(layout[2] + b) * cols + local_row] = s;
+#endif
 }

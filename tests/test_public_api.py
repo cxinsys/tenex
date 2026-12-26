@@ -153,6 +153,17 @@ def test_device_resolution_rules():
 # ── 4. Pipeline Validation & Pipe Operator ───────────────────────────────────
 
 
+def test_pipeline_execution_api_is_device_independent():
+    public_methods = {name for name, value in vars(tnx.Pipeline).items()
+                      if not name.startswith("_") and callable(value)}
+    assert public_methods == {"add", "explain", "run"}
+    pipe = tnx.HistogramTE() | tnx.FDR()
+    plan = pipe.explain(device="cpu")
+    assert plan["device"] == "cpu"
+    assert plan["estimator"] == pipe.estimator.name
+    assert plan["selector"] == pipe.selector.name
+
+
 def test_pipeline_structure_and_validation():
     te = tnx.HistogramTE(tau=1)
     nd = tnx.NetworkDeconvolution(scale=0.95)

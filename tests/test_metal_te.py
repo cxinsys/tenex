@@ -6,6 +6,7 @@ import pytest
 import torch
 
 import tenex as tx
+from tenex.apple import _calibrate
 from tenex.kernels import TEKernel, get_kernel, register, select_kernel
 from tenex.transferentropy import TransferEntropyEngine
 
@@ -112,8 +113,8 @@ def test_pipeline_engine_and_limits():
         engine.compute(accelerator="metal", density="gaussian", segment_standardize=False)
     with pytest.raises(ValueError, match="devices"):
         engine.compute(accelerator="metal", devices=[0])
-    with pytest.raises(ValueError, match="Metal"):
-        (tx.GaussianTE() | tx.SurrogateTest()).explain(device="metal")
+    plan = (tx.GaussianTE() | tx.SurrogateTest()).explain(device="metal")
+    assert plan["mode"] == "host_gaussian_surrogate" and plan["device"] == "metal"
 
 
 @metal
@@ -300,3 +301,309 @@ def test_metal_extended_paths_require_hardware(monkeypatch):
             est(sample(), device="metal")
     with pytest.raises(RuntimeError, match="Metal requires"):
         tx.MultivariateHistogramTE()(np.ones((2, 10, 5)), sources=[0], device="metal")
+
+
+@metal
+@pytest.mark.parametrize("samples", [1, 31, 32, 33, 458, 1024, 1025, 2049])
+def test_binary_word_boundaries(samples):
+    x = torch.randint(2, (12, samples + 3, 1), dtype=torch.int8,
+                      generator=torch.Generator().manual_seed(1234))
+    sizes = torch.full((12,), 2)
+    args = x, len(x), 2, sizes, 3, "cpu"
+    expected = get_kernel("CPU-Kernel").compute_pairfree(*args)
+    binary = get_kernel("Metal-Binary")
+    np.testing.assert_allclose(binary.compute_pairfree(*args, 5, 67), expected[5:72],
+                               rtol=1e-5, atol=8e-7)
+    pairs = torch.tensor([[0, 1], [11, 9], [0, 1]])
+    actual = binary.compute_single_gpu(x, pairs, 2, sizes, 3, None, "cpu")
+    np.testing.assert_allclose(actual, expected[[0, 130, 0]], rtol=1e-5, atol=8e-7)
+
+
+@metal
+@pytest.mark.parametrize("width", [32, 1024, 1025, 2051])
+def test_shared_binary_public_api(width):
+    # Cross both a packed-word and a SIMD layout boundary with non-unit lag.
+    x = np.random.default_rng(711).normal(size=(129, width+3)).astype("f")
+    x[0], x[1] = 1, 0
+    est = tx.HistogramTE(binarization="detection", tau=3, backend="torch")
+    expected = est(x, device="cpu")
+    actual = est(x, device="metal")
+    assert actual.kernel == "Metal-Binary"
+    torch.testing.assert_close(actual.matrix, expected.matrix, atol=1e-6, rtol=1e-5)
+    assert torch.equal(actual.bins, expected.bins)
+    view = actual.matrix.T
+    saved = view.clone()
+    del actual
+    est(-x, device="metal")
+    assert torch.equal(view, saved)
+
+
+@metal
+@pytest.mark.parametrize("small", [95, 96, 110, 128])
+def test_mixed_histogram_tables(small):
+    n = 128
+    rng = np.random.default_rng(42)
+    x = rng.integers(0, 9, size=(n, 243, 2), dtype=np.int8)
+    x[rng.permutation(n)[:small]] %= 4
+    data = torch.from_numpy(x)
+    counts = data.amax((1, 2)).int() + 1
+    args = (data, n, 9, counts, 3, "cpu")
+    ref = get_kernel("CPU-Kernel").compute_pairfree(*args)
+    out = get_kernel("Metal-Histogram").compute_pairfree(*args)
+    np.testing.assert_allclose(out, ref, atol=1e-6, rtol=1e-5)
+
+
+@metal
+def test_plan_threadgroup_reuse_and_isolation():
+    from tenex.kernels.metal import _calibration
+    x = np.random.default_rng(50).normal(size=(96, 211)).astype("f")
+    pipe = tx.Pipeline([tx.HistogramTE(binning="FSBQ", num_bins=4, backend="torch")])
+    plan = _calibrate(pipe, x, exact=False, repeats=1)
+    assert plan.explain()["threadgroups"]
+    assert all(g in (32, 64, 128, 256) for _, g in plan.threadgroups)
+    torch.testing.assert_close(plan(x).matrix, pipe(x, device="cpu").matrix, atol=1e-6, rtol=1e-5)
+    assert _calibration.get() is None
+
+
+@metal
+@pytest.mark.parametrize("b", [3, 4, 5, 16, 21, 64])
+def test_sparse_zero_cell_with_tiles_and_offsets(b):
+    rng = np.random.default_rng(830)
+    a = np.zeros((18, 1025, 1), np.int8)
+    a[:, ::7, 0] = rng.integers(b, size=a[:, ::7, 0].shape)
+    a[:, :b, 0] = np.arange(b)
+    a[0] = 0
+    x = torch.from_numpy(a)
+    counts = x.amax((1, 2)).int()+1
+    args = (x, len(x), b, counts, 7, "cpu")
+    expected = get_kernel("CPU-Kernel").compute_pairfree(*args, 33, 45)
+    result = get_kernel("Metal-Histogram").compute_pairfree(*args, 33, 45)
+    np.testing.assert_allclose(result, expected, atol=1e-6, rtol=1e-5)
+
+
+@metal
+def test_concurrent_shared_matrices_across_dispatch_boundaries():
+    from concurrent.futures import ThreadPoolExecutor
+    from tenex.kernels.cpu_kernel import _load_module
+    from pathlib import Path
+
+    native = _load_module()
+    if not hasattr(native, "apple_packed_scores"):
+        pytest.skip("requires Apple native wheel")
+    rng = np.random.default_rng(64)
+    cases = [torch.from_numpy(rng.normal(size=(width+2, 514)).astype("f").T)
+             for width in (128, 1025, 1056)]
+    indices = torch.tensor([[0, 2], [511, 512], [512, 511], [513, 510], [513, 512]])
+
+    def score(x):
+        return native.apple_packed_scores(x, 2, str(Path(tx.__file__).parent))
+
+    references = [score(x) for x in cases]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for x, ref, result in zip(cases, references, pool.map(score, cases)):
+            assert torch.equal(result, ref)
+            assert not result.diagonal().count_nonzero()
+            bins = (x > 0).to(torch.int8).contiguous()[:, :, None]
+            expected = get_kernel("CPU-Kernel").compute_single_gpu(
+                bins, indices, 2, torch.full((len(x),), 2), 2, None, "cpu")
+            np.testing.assert_allclose(result[indices[:, 1], indices[:, 0]], expected,
+                                       atol=1e-6, rtol=1e-5)
+
+
+@metal
+@pytest.mark.parametrize("bins,length,lag,rate", [
+    (3, 255, 1, 0.1), (4, 256, 3, 0.0), (5, 459, 7, 0.06),
+    (3, 1024, 2, 0.25), (4, 2048, 9, 0.45), (5, 257, 1, 1.0)])
+def test_native_histogram_sparse_and_strided(bins, length, lag, rate):
+    from tenex.kernels.cpu_kernel import _load_module
+    from pathlib import Path
+
+    native = _load_module()
+    if not hasattr(native, "apple_histogram_scores"):
+        pytest.skip("requires native Metal histogram")
+    rng = np.random.default_rng(49)
+    x = rng.integers(1, bins, size=(length+lag, 129), dtype=np.int8)
+    x[rng.random(x.shape) >= rate] = 0
+    x[:, 0] = 0
+    x[-lag:, 1] = bins-1
+    data = torch.from_numpy(x.T)
+    args = (data.contiguous()[:, :, None], len(data), bins, torch.full((len(data),), bins), lag, "cpu")
+    expected = get_kernel("CPU-Kernel").compute_pairfree(*args)
+    matrices = []
+    for group in (32, 64, 128, 256):
+        matrix = native.apple_histogram_scores(data, lag, bins, group, True, str(Path(tx.__file__).parent))
+        assert not matrix.diagonal().count_nonzero()
+        matrices.append(matrix)
+    for matrix in matrices:
+        np.testing.assert_allclose(matrix.T.numpy()[~np.eye(len(data), dtype=bool)], expected,
+                                   atol=1e-6, rtol=1e-5)
+    data[0, 0] = -1
+    with pytest.raises(RuntimeError, match="bin out of range"):
+        native.apple_histogram_scores(data, lag, bins, 64, True, str(Path(tx.__file__).parent))
+
+
+@metal
+def test_native_histogram_public_output_and_tune():
+    from tenex.kernels.cpu_kernel import _load_module
+
+    if not hasattr(_load_module(), "apple_histogram_scores"):
+        pytest.skip("requires native Metal histogram")
+    x = np.random.default_rng(404).normal(size=(514, 301)).astype("f")
+    est = tx.HistogramTE(binning="FSBN", num_bins=4, backend="torch")
+    ref = est(x, device="cpu")
+    result = est(x, device="metal")
+    assert "shared matrix" in result.backend_reason
+    torch.testing.assert_close(result.matrix, ref.matrix, rtol=1e-5, atol=1e-6)
+    plan = _calibrate(tx.Pipeline([est]), x, exact=False, repeats=1)
+    assert plan.threadgroups
+    torch.testing.assert_close(plan(x).matrix, ref.matrix, rtol=1e-5, atol=1e-6)
+
+
+@metal
+def test_native_gaussian_workspace_budget_and_tail(monkeypatch):
+    from tenex import gaussian_te as gt
+    from tenex.kernels.metal_gaussian import MetalMoments
+
+    if not getattr(gt._module(False), "apple_moment_plan", False):
+        pytest.skip("requires native Gaussian Metal extension")
+
+    def unexpected(*args):
+        pytest.fail("the native Metal plan must not call the staged Python product")
+
+    monkeypatch.setattr(MetalMoments, "__call__", unexpected)
+    x = np.random.default_rng(207).normal(size=(13, 79)).astype("f")
+    src = np.array([0, 1, 4, 8, 11])
+    opts = dict(segments=[0, 35], source_lags=(0, 2), history=3, history_step=2, target_tile=5)
+    expected = gt.compute(x, src, [], **opts)
+    for room in (4096, 65536):
+        got = gt.compute(x, src, [], metal=True, max_gpu_memory=room, **opts)
+        for key in ("te_bits", "partial_correlation", "p_value"):
+            np.testing.assert_array_equal(got[key].view("u1"), expected[key].view("u1"))
+    with pytest.raises(ValueError, match="two rows"):
+        gt.compute(x, src, [], metal=True, max_gpu_memory=32, **opts)
+
+
+@metal
+def test_native_gaussian_parallel_fits():
+    from concurrent.futures import ThreadPoolExecutor
+    rng = np.random.default_rng(115)
+    series = [rng.normal(size=(27, t)).astype("f") for t in (127, 167, 199)]
+    estimator = tx.GaussianTE(target_tile=7, history=2)
+    expected = [estimator(x, device="cpu") for x in series]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        for cpu, gpu in zip(expected, pool.map(lambda x: estimator(x, device="metal"), series)):
+            for field in ("matrix", "partial_correlation", "p_values"):
+                torch.testing.assert_close(getattr(cpu, field), getattr(gpu, field), rtol=0, atol=0)
+
+
+@metal
+@pytest.mark.parametrize("history,tile,room,reverse", [
+    (1, 37, 1 << 20, False),
+    (3, 37, 1 << 20, False),
+    (2, 9, 1 << 20, False),
+    (1, 37, 8192, False),
+    (3, 37, 1 << 20, True),
+])
+def test_gaussian_shared_lag_zero(history, tile, room, reverse):
+    from tenex import gaussian_te as gt
+    if not getattr(gt._module(False), "apple_moment_plan", False):
+        pytest.skip("requires native Gaussian Metal extension")
+    rng = np.random.default_rng(714)
+    x = rng.normal(size=(37, 193))
+    x[2] = 1
+    x[13] = x[6]
+    src = np.arange(len(x))
+    if reverse:
+        src = src[::-1].copy()
+    opts = dict(history=history, target_tile=tile, segments=[0, 97],
+                conditions=rng.normal(size=(2, 193)))
+    cpu = gt.compute(x, src, [], **opts)
+    gpu = gt.compute(x, src, [], metal=True, max_gpu_memory=room, **opts)
+    for name in ("te_bits", "partial_correlation", "p_value"):
+        np.testing.assert_array_equal(cpu[name].view("u8"), gpu[name].view("u8"))
+
+
+@metal
+def test_gaussian_shared_future_short_segments_and_tail():
+    from tenex import gaussian_te as gt
+    if not getattr(gt._module(False), "apple_moment_plan", False):
+        pytest.skip("requires native Gaussian Metal extension")
+    x = np.random.default_rng(421).standard_normal((205, 23)).T
+    original = x.copy()
+    options = dict(tau=4, segments=[0, 3, 83, 87, 153], target_tile=7)
+    src = np.arange(len(x))
+    cpu = gt.compute(x, src, [], **options)
+    gpu = gt.compute(x, src, [], metal=True, **options)
+    for name in ("te_bits", "partial_correlation", "p_value"):
+        np.testing.assert_array_equal(cpu[name].view("u8"), gpu[name].view("u8"))
+    np.testing.assert_array_equal(x, original)
+
+
+@metal
+def test_gaussian_shared_history_budget_boundaries():
+    """Exercise staged, product-only, input-only and fully shared panels."""
+    from tenex import gaussian_te as gt
+    if not getattr(gt._module(False), "apple_moment_plan", False):
+        pytest.skip("requires native Gaussian Metal extension")
+    x = np.random.default_rng(511).standard_normal((23, 133))
+    src = np.arange(23)
+    opts = dict(history=3, history_step=2, tau=2, segments=[0, 3, 75], target_tile=7)
+    ref = gt.compute(x, src, [], **opts)
+    samples = (72 - 6) + (58 - 6)
+    base = (23 + 7) * samples + 23 * 7
+    extra_targets, extra_products = 2 * 7 * samples, 3 * 23 * 7
+    for words in (base - 1, base, base + extra_products, base + extra_targets,
+                  base + extra_targets + extra_products - 1, base + extra_targets + extra_products):
+        got = gt.compute(x, src, [], metal=True, max_gpu_memory=8 * words, **opts)
+        for key in ("te_bits", "partial_correlation", "p_value"):
+            np.testing.assert_array_equal(got[key].view("u8"), ref[key].view("u8"))
+
+
+@metal
+def test_shared_gaussian_strides_filtered_lags_and_conditions():
+    from pathlib import Path
+    from tenex import gaussian_te as gt
+    native = gt._module(False)
+    if not getattr(native, "apple_moment_plan", False):
+        pytest.skip("requires native Gaussian Metal extension")
+    rng = np.random.default_rng(953)
+    x = torch.from_numpy(rng.normal(size=(283, 27))).T[1::2]
+    cond = torch.from_numpy(rng.normal(size=(566, 3)))[::2].T
+    old_x, old_cond = x.clone(), cond.clone()
+    args = (x, cond, torch.tensor([0, 5, 104, 108, 176]), torch.tensor([9, 0, 4, 2]),
+            3, 3, True, 2, torch.tensor([1, 5]), False, 5)
+    ref = native.compute(*args)
+    for room in (8192, 2**20):
+        gpu = native.compute(*args, cross_moments=(str(Path(tx.__file__).parent), room))
+        assert gpu[-1] == ref[-1]
+        for a, b in zip(gpu[:3], ref[:3]):
+            assert torch.equal(a.view(torch.int64), b.view(torch.int64))
+    assert torch.equal(x, old_x)
+    assert torch.equal(cond, old_cond)
+
+
+@metal
+@pytest.mark.parametrize("sample_major", [True, False])
+def test_gaussian_metal_preserves_sample_major_storage(monkeypatch, sample_major):
+    from tenex import gaussian_te as gt
+    native = gt._module(False)
+    if not getattr(native, "apple_moment_plan", False):
+        pytest.skip("requires native Gaussian Metal extension")
+    data = np.random.default_rng(665).standard_normal((163, 17))
+    data.flags.writeable = False
+    arr = data if sample_major else data.T
+    src = np.array([1, 7, 3])
+    opts = dict(history=2, sample_major=sample_major, segments=[0, 73], conditions=data[:, 4])
+    ref = gt.compute(arr, src, [], **opts)
+    original = native.compute
+    seen = []
+
+    def check_storage(rows, *args, **kwargs):
+        seen.append(rows.data_ptr())
+        return original(rows, *args, **kwargs)
+
+    monkeypatch.setattr(native, "compute", check_storage)
+    got = gt.compute(arr, src, [], metal=True, **opts)
+    assert seen == [data.ctypes.data]
+    for key in ("te_bits", "partial_correlation", "p_value"):
+        np.testing.assert_array_equal(got[key].view("u8"), ref[key].view("u8"))

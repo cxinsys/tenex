@@ -77,7 +77,7 @@ kernels. If you have no NVIDIA GPU, choose the CPU or macOS tab.
 
 === "Apple silicon"
 
-    For experimental GPU scoring, see [Apple silicon from source](#apple-silicon-from-source).
+    Build the [Apple Silicon wheel](apple-silicon.md) for CPU, Metal and Core ML. For native MPS tensors see [Apple silicon from source](#apple-silicon-from-source).
 
     Use a native arm64 Python interpreter. This wheel runs on the CPU.
 
@@ -115,9 +115,7 @@ Continue to the [quick start](quickstart.md) to interpret an edge.
 
 ## How the wheels are distributed
 
-The links above use versioned indexes that point to assets attached to
-[GitHub Releases](https://github.com/cxinsys/tenex/releases). Leave the
-default Python package index enabled for dependencies. A CPU wheel
+Leave the default Python package index enabled for dependencies. A CPU wheel
 contains compiled extensions. Match its operating system, architecture,
 Python version, and PyTorch version to your environment.
 
@@ -134,18 +132,15 @@ Check the compiler with `xcrun -sdk macosx metal --version`. If it is
 missing, install the Metal toolchain in Xcode. From the repository root, run
 
 ```bash
-python -m pip install torch==2.12.1 "setuptools>=77" ninja pytest
+python -m pip install torch==2.12.1 "setuptools>=77" ninja
 export TENEX_CPU_ONLY=1 TENEX_METAL=1
 python -m pip install --no-build-isolation -e .
 python -c "import torch; assert torch.backends.mps.is_available()"
-python -m pytest -q tests/test_metal.py
-python benchmarks/metal_hte.py
 ```
 
 `TENEX_CPU_ONLY=1` excludes CUDA. `TENEX_METAL=1` embeds the compiled Metal
-library in the native extension. The benchmark checks output agreement,
-warms both paths and prints synchronized wall times for five runs per
-backend. See [Apple GPU scoring](compute.md#apple-gpu-scoring) for limits.
+library in the native extension. See [Apple GPU scoring](compute.md#apple-gpu-scoring)
+for supported inputs and limits.
 
 <a id="development-features"></a>
 

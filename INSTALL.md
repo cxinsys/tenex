@@ -7,11 +7,11 @@ Use a fresh environment. For example, on Linux x86_64 with Python 3.13, run
 ```bash
 python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
 python -m pip install "numpy>=1.26,<3" "scipy>=1.15,<2"
-python -m pip install --no-deps --only-binary=:all: --index-url https://test.pypi.org/simple/ tnx==0.2.1rc1
+python -m pip install --no-deps --only-binary=:all: --index-url https://test.pypi.org/simple/ tnx==0.2.1rc2
 python -c "import tenex; print(tenex.__version__)"
 ```
 
-The [release notes](CHANGELOG.md#021rc1) describe the changes in this candidate.
+The [release notes](CHANGELOG.md#021rc2) describe the changes in this candidate.
 The pre-built GitHub wheels below belong to the previous release.
 
 **Commercial use.** The original code in this checkout uses the
@@ -424,6 +424,9 @@ architectures instead of substituting a different neighbor algorithm.
 
 ### Apple Silicon and Metal
 
+See the [Apple Silicon guide](docs/apple-silicon.md), [CPU thread settings](docs/cpu-threads.md)
+and [device comparison examples](docs/apple-devices.md).
+
 Use an arm64 Python environment with Xcode command line tools. From the
 checkout, build the full CPU and Metal wheel and install it in that environment.
 
@@ -434,51 +437,62 @@ python -m pip install --force-reinstall --no-deps dist/tnx-*.whl
 python -m pip install "numpy>=1.26,<3" "scipy>=1.15,<2"
 ```
 
-For local development, rerun the same build command after edits. It
-checks the input files and the cached wheel digest before reuse.
-Edits to existing runtime Python files and Metal shaders only require
-repackaging and a new wheel RECORD. Native source edits use Ninja's
-incremental compilation. New or removed files, a changed build recipe,
-or a different compiler, SDK or Python package environment can require
-a clean build. The full and TE-only caches live under `build/apple-wheels/`.
-Concurrent calls for the same variant share a lock.
+On Apple Silicon, TENEX expands PyTorch's performance-core default to all
+logical CPUs. Set `OMP_NUM_THREADS` before starting Python to keep a specific
+count, or choose a budget after importing TENEX and before starting work.
 
-Use `python tools/build_apple_wheel.py --fresh` for a clean release
-candidate or after manual changes to installed headers or external
-toolchains. Set `MAX_JOBS` to control the Ninja worker count per
-extension. The default leaves room for four other CPU extensions.
-`--out` selects the wheel destination. The standard
-`TENEX_CPU_ONLY=1 python setup.py bdist_wheel` remains available.
+```python
+import tenex as tx
 
-Run the following example outside the checkout so Python finds the installed
-extensions. The CPU kernel uses NEON for dense histogram updates on arm64
-macOS. The explicit Metal path requires MPS and compiles the packaged Metal
-shaders on first use via `torch.mps.compile_shader`.
+tx.set_cpu_threads(4)       # use up to four CPU compute threads
+tx.set_cpu_threads("all")   # restore the full CPU budget
+tx.set_cpu_threads("auto")  # size the budget to the performance-core count
+```
+
+This sets PyTorch's process-wide intra-op thread count, including for other
+PyTorch code in the same process. An explicit `torch.set_num_threads` call
+after import also works. A pre-import value equal to PyTorch's Apple default
+is indistinguishable from that default. Automatic sizing runs when called.
+It does not pin cores or continuously monitor load. Small jobs, serial stages
+and accelerator waits can leave some cores idle.
+
+After changing the compiler or SDK, rebuild with
+`python tools/build_apple_wheel.py --fresh` and reinstall the wheel.
+
+Run this example outside the checkout so Python finds the installed extensions.
 
 ```python
 import numpy as np
 import tenex as tx
 
 x = np.random.default_rng(7).normal(size=(128, 512)).astype("float32")
-scores = tx.HistogramTE()(x, device="metal")
-print(scores.kernel, scores.matrix.shape)
-exact = tx.HistogramTE(kernel="Metal-Exact", coarsening=False)
-reference = tx.HistogramTE(coarsening=False)(x, device="cpu")
-assert np.array_equal(exact(x, device="metal").matrix_numpy(), reference.matrix_numpy())
-network = (exact | tx.CLR() | tx.FDR())(x, device="metal")
-gaussian = (tx.GaussianTE() | tx.FDR(use_p_values=True))(x, device="metal")
-surrogates = (exact | tx.SurrogateTest(n_surrogates=20))(x, device="metal")
+network = tx.infer_network(x)
+binary = tx.HistogramTE(binarization="detection")
+result = (binary | tx.FDR())(x, keep_scores=True)
+print(result.scores.backend_reason)
 ```
 
-`device="auto"` retains CUDA/CPU selection. Metal takes host inputs and
-returns a host `ScoreMatrix`. A requested Metal operation fails explicitly
-if the device or kernel is unavailable. This is a staged backend. The CPU
-prepares the inputs and performs the statistical steps listed below.
+The estimator determines the analysis. Use detection only for binary
+presence or absence. Automatic selection preserves the requested binning,
+lag, transforms and selector. The host prepares binary states, and native
+C++ scores independent pairs using packed bits. Large eligible inputs can
+share the work with Core ML on macOS 15 or later. The model ships in the
+wheel and needs no Python Core ML dependency. Core ML controls actual
+Neural Engine placement. Source-filtered, segmented or multi-component
+inputs keep their existing host computation. Results remain on the CPU.
+The default histogram and Gaussian estimators retain CPU arithmetic.
+
+#### Optional Metal execution
+
+Explicit device and kernel settings still take precedence. A failed
+operation raises an error without retrying on another device. Metal
+uses host inputs and results. The fast Metal kernels have different
+rounding and are never selected implicitly.
 
 | Operation | Metal work | Host work and limits |
 | --- | --- | --- |
 | `HistogramTE` | Joint counts, log ratios and float32 reductions | Discretization and matrix assembly. Use the default backend or `backend="torch"`. |
-| `HistogramTE(kernel="Metal-Exact")` | Ordered counts or packed keys and device sort | Marginals and the CPU kernel's correctly rounded log2 in the same order. Supports 1–1,024 bins. |
+| `HistogramTE(kernel="Metal-Exact")` | Ordered counts or packed keys (host sort if the key range exceeds 24 bits) | Marginals and the CPU kernel's correctly rounded log2 in the same order. Supports 1–1,024 bins. |
 | `GaussianTE` | Source × target products for future values and history, using binary64 arithmetic implemented with Metal integers | Standardization, conditioning, regression, exact degeneracy checks and analytic p-values. Use `segment_standardize=True`, `sparse="auto"` or `False`, and `gemm_path="auto"` or `"dgemm"`. Products retain float64 precision. |
 | `MultivariateHistogramTE` | Per-pair joint counts, 2–4 bins | Quantile cuts, summary conditioning, final scores and optional CLR. Pass the source indices or names. |
 | Histogram `SurrogateTest` | Observed and shuffled histogram TE, including multiple lags | Shift generation, accumulation, significance and selection |
@@ -495,8 +509,14 @@ CPU by float32 rounding. For reproducible networks near cutoffs use
 `Metal-Exact` with the default pipeline solve. The exact paths can cost
 more than CPU execution. See the [benchmark instructions](benchmarks/README.md#cpu-and-apple-metal).
 
-FDR and TRACE consume host scores. Multivariate Gaussian TE runs on the CPU or CUDA.
-Gaussian surrogate tests, POINT and the fused trajectory pipeline require CUDA. Run standalone pseudotime methods on the CPU on Apple Silicon.
+FDR and TRACE consume host scores. On Apple Silicon, POINT and multivariate
+Gaussian TE automatically use the native CPU extension. For large binary
+POINT inputs, the first scan also uses Metal and, when eligible, Core ML.
+See [POINT device selection](docs/inference.md#stepwise-conditional-te-point). [Gaussian surrogate tests](docs/gaussian-surrogates.md#apple-silicon)
+can distribute TE products across Apple devices. For `trajectory_grn`,
+the CPU computes pseudotime, selects a lineage and orders cells. The
+histogram pipeline then runs on the selected backend. CUDA retains its
+fused trajectory kernel.
 The legacy `TransferEntropyEngine.compute` accepts `accelerator="metal"`
 for pairwise estimators. Use the composable API for network inference.
 
@@ -515,68 +535,17 @@ This command is equivalent to `python tools/build_apple_wheel.py --te-only`
 and accepts the same `--fresh` and `--out` options.
 
 The `+applete` wheel replaces the full `tnx` wheel in this environment.
-It builds four CPU extensions from an isolated copy of their sources and
-headers and includes the Metal shaders. It omits native pseudotime, including
-the OpenBLAS-derived routines used by reference trajectory algorithms.
+It includes Metal shaders and omits native pseudotime.
 Install the full wheel for DPT, PAGA, Slingshot or Monocle 3. Neither build
 requires a separately installed OpenBLAS library. NumPy, SciPy and PyTorch
 choose their own BLAS implementations. Both wheels retain TENEX's existing
 [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES).
 
-#### Choosing a route on an Apple Silicon Mac
+#### Optional performance measurements
 
-For a single run, choose `device="cpu"` for CPU arithmetic or
-`device="metal"` for fast histogram TE. To plan a repeated workload,
-time the entire pipeline on representative data on each Mac. The plan
-checks every candidate against CPU first, then runs the candidates three
-times each in rotating order and selects the lowest median. The cost of
-validation and timing is incurred once per call to `tune_apple`.
-
-```python
-import tenex as tx
-
-pipe = tx.HistogramTE() | tx.FDR()
-plan = pipe.tune_apple(data)  # CPU vs Metal-Exact, bitwise comparison
-print(plan.explain())
-result = plan(data, keep_scores=True)
-fast = pipe.tune_apple(data, exact=False)
-network = fast(data)
-```
-
-Use a new plan when the shape, layout or number of sources changes.
-Supply the same source names on calibration and subsequent calls when
-using a source filter. Recalibrate if density, CPU thread settings or
-hardware change. Timings and data stay in memory. A failed candidate or
-validation raises an error. A plan does not retry on another device.
-
-Calibration supports in-memory histogram, multivariate histogram and
-Gaussian estimators with optional CLR, default or fixed deconvolution
-and FDR. Fast mode is for histogram TE. It checks float32 tolerance
-and the identity and order of the selected edges on the calibration input.
-For new data, rounding near a threshold can change the network.
-Use the default exact setting when reproducibility matters.
-
-The optional binary path needs macOS 15 or later and
-`python -m pip install coremltools==9.0`. It uses Core ML's
-[CPU and Neural Engine configuration](https://developer.apple.com/documentation/coreml/mlcomputeunits/cpuandneuralengine)
-for binary counts and the native ordered CPU reducer for scores. It checks
-that Core ML prefers the Neural Engine for the matrix product. Actual
-scheduling is controlled by Core ML. The model is compiled on first use
-and reused. This path takes all variables as sources and one component.
-Use it only for a genuinely binary analysis.
-
-```python
-binary = tx.HistogramTE(binarization="detection") | tx.FDR()
-plan = binary.tune_apple(data, coreml=True)
-print(plan.explain())
-result = plan(data)
-```
-
-Here `route` names the winning candidate. The Core ML route uses host
-input and output, so its device is `cpu` and its kernel is `CoreML-Binary`.
-To run that kernel directly, use
-`tx.HistogramTE(backend="torch", binarization="detection", kernel="CoreML-Binary")(data, device="cpu")`.
-The default device policy remains unchanged.
+Use `pipe.explain(device="auto")` to inspect the
+pipeline stages before a run. See [device comparisons](docs/apple-devices.md)
+for timing repeated workloads.
 
 #### Keeping histogram scores on the Apple GPU
 

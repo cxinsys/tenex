@@ -22,6 +22,13 @@ For runnable code from installation to export, see the
     CPU mGTE, multi-GPU mGTE and mHTE, disk-backed Gaussian scoring and FDR,
     and the CUDA reference option for Monocle 3.
 
+## tenex.set_cpu_threads
+
+`tenex.set_cpu_threads(threads="all") -> int` sets the PyTorch intra-op
+thread budget and returns the configured count. Pass a positive integer
+up to the available CPU count, `"all"` or `"auto"`. Invalid settings raise
+`ValueError`. See [CPU threads](cpu-threads.md) for startup behavior and scope.
+
 ## Namespace Overview
 
 | Submodule | Curated top-level exports | Purpose |
@@ -33,7 +40,7 @@ For runnable code from installation to export, see the
 | `tenex` (composition) | `Pipeline`, `transfer_entropy`, `infer_network`, `trajectory_grn` | Pipelines, execution plans, and convenience functions |
 | `tenex.pseudotime` | `pseudotime` *(submodule)* | Native GPU/CPU pseudotime (`run`, `dpt`, `paga`, `slingshot`, `monocle3`, `ops`) |
 | `tenex.kernels` | `kernels` *(submodule)* | TE kernel registry and selection (`TEKernel`, `registered_kernels`, `get_kernel`, `select_kernel`) |
-| `tenex` (runtime) | `SmallDataCUDAWarning`, `set_verbose`, `is_verbose`, `verbose_mode` | Unified device warnings and thread-safe logging |
+| `tenex` (runtime) | `SmallDataCUDAWarning`, `set_cpu_threads`, `set_verbose`, `is_verbose`, `verbose_mode` | CPU thread budget, device warnings and thread-safe logging |
 
 ---
 
@@ -45,7 +52,9 @@ Every execution entry point accepts a single `device` parameter:
 |---|---|
 | `None` or `"auto"` *(default)* | Keep the input's CUDA device if the input is already on CUDA; otherwise use the current default CUDA GPU if available, else `"cpu"`. Every function of `tenex.pseudotime` (`run`, the methods and the steps) differs for `None`, which keeps the device of the input (the CPU for NumPy input), and follows this rule for `"auto"`; the Monocle 3 functions default to `"cpu"`, their exact path. See [pseudotime](pseudotime.md). |
 | `"cpu"` / `torch.device("cpu")` | Force CPU execution. |
-| `"metal"` | [Metal scoring](compute.md#apple-gpu-scoring) for HTE, GTE and mHTE with results on the CPU. |
+| `"metal"` | [Apple GPU execution with host results](apple-devices.md) for supported operations. |
+| `"mps"` | [Apple GPU scoring](compute.md#apple-gpu-scoring) for pairwise histogram TE. Native execution requires a build with `TENEX_METAL=1`. |
+| `["cpu", "metal"]`, `["cpu", "coreml"]`, `["metal", "coreml"]`, `["cpu", "metal", "coreml"]` | [Apple Silicon groups](compute.md#apple-device-groups) for GaussianTE, MultivariateGaussianTE, binary HistogramTE and the first binary POINT scan. |
 | `"cuda"` | Current default CUDA GPU (single GPU). |
 | `"cuda:i"` / `i` (`int`) / `torch.device("cuda", i)` | Specific single CUDA GPU `i`. |
 | `[0, 1]` / `["cuda:0", "cuda:1"]` | Explicit multi-GPU list (multi-GPU capable operations only). |
@@ -837,7 +846,7 @@ tenex.trajectory_grn(
 ) -> TrajectoryResult
 ```
 
-Orders cells and infers a network on one GPU. See the [data transfers](pseudotime.md#from-pseudotime-to-a-gene-regulatory-network-on-one-gpu). When `pipeline` is omitted, defaults to `HistogramTE() | FDR()`
+On Apple Silicon, the CPU orders cells and the histogram pipeline accepts automatic selection, CPU, Metal or a binary TE device group. CUDA runs the full pipeline on one GPU. See the [data transfers](pseudotime.md#from-pseudotime-to-a-gene-regulatory-network-on-one-gpu). When `pipeline` is omitted, defaults to `HistogramTE() | FDR()`
 (accepting estimator/selector overrides in `**options`). Histogram TE provides
 no analytic p-values. A pipeline with `FDR(use_p_values=True)` raises `ValueError`.
 

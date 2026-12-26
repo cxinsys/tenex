@@ -66,35 +66,105 @@ tnx_log2::Log2Function te_log2(bool libm_log2) {
 // gives the same value for every ratio however the ratios are grouped, so the grouping changes no result.
 constexpr int64_t kLog2Batch = 1024;
 
+// Apple wheel builds do not require OpenMP. Run independent host reductions
+// on the requested number of workers even when ATen parallel_for is serial.
+template<class F>
+void reduce_ranges(int64_t rows, const F& body) {
+    const int64_t workers = std::min<int64_t>(at::get_num_threads(), (rows + 2047) / 2048);
+    if (workers <= 1) return body(0, rows);
+    std::vector<std::thread> threads;
+    std::vector<std::exception_ptr> errors(workers);
+    auto work = [&](int64_t i) {
+        try { body(rows*i/workers, rows*(i+1)/workers); }
+        catch (...) { errors[i] = std::current_exception(); }
+    };
+    const tenex_threads::JoinOnExit join(threads);
+    for (int64_t i = 1; i < workers; ++i) tenex_threads::start(threads, work, i);
+    work(0);
+    tenex_threads::join_all(threads);
+    for (auto& error : errors) if (error) std::rethrow_exception(error);
+}
+
+inline float binary_score(const int *row, const int *target, int64_t samples, tnx_log2::Log2Function log2_of) {
+    double value = 0;
+    for (int k = 0; k < 8; ++k) {
+        const int v = row[k];
+        if (!v) continue;
+        const int bc = v + row[k^4];
+        const int past = target[k/2] + target[(k/2)^2];
+        value += double(v) * log2_of((double(v)*past) / (double(target[k/2])*bc));
+    }
+    return std::max(0.f, float(value / double(samples)));
+}
+
+// Core ML returns three planes of joint counts. Reconstruct the other
+// five entries in registers from the marginals, in CPU reduction order.
+torch::Tensor reduce_binary_counts(torch::Tensor planes, torch::Tensor ab,
+                                   torch::Tensor sources, int64_t samples, bool libm_log2) {
+    for (auto& t : {planes, ab, sources})
+        TORCH_CHECK(t.device().is_cpu() && t.is_contiguous() && t.scalar_type() == torch::kInt32,
+                    "expected contiguous int32 binary counts");
+    TORCH_CHECK(planes.dim() == 3 && planes.size(0) == 3 && ab.dim() == 2 &&
+                ab.size(0) == planes.size(1) && ab.size(1) == 4 && sources.dim() == 1 &&
+                sources.size(0) == planes.size(2) && samples > 0 && samples <= INT32_MAX,
+                "invalid binary dimensions");
+    const auto cols = planes.size(2), pairs = planes.numel()/3;
+    auto result = torch::empty({planes.size(1), cols}, torch::kFloat32);
+    const auto* input = planes.data_ptr<int32_t>();
+    const auto* totals = ab.data_ptr<int32_t>();
+    const auto* source = sources.data_ptr<int32_t>();
+    auto* out = result.data_ptr<float>();
+    const auto log2_of = te_log2(libm_log2);
+    reduce_ranges(pairs, [&](int64_t lo, int64_t hi) {
+        for (int64_t p = lo; p < hi; ++p) {
+            const auto* target = totals + 4*(p/cols);
+            int row[8];
+            int64_t remaining = source[p%cols], total = 0;
+            for (int k = 0; k < 4; ++k) {
+                const int64_t ones = k == 3 ? remaining : input[p + k*pairs];
+                TORCH_CHECK(ones >= 0 && ones <= target[k], "invalid binary joint count");
+                row[2*k+1] = int(ones);
+                row[2*k] = target[k] - int(ones);
+                remaining -= ones;
+                total += target[k];
+            }
+            TORCH_CHECK(total == samples, "incorrect binary count total");
+            out[p] = binary_score(row, target, samples, log2_of);
+        }
+    });
+    return result;
+}
+
 // Reduce Metal joint counts in ascending (future, past, source) order,
 // using the same double ratios and log2 as compute(). Each row contains
 // a length followed by (key, count) pairs. Large sparse alphabets instead
 // supply one sorted key per observation, avoiding a cubic table.
-torch::Tensor reduce_joint_counts(torch::Tensor records, int64_t bins, int64_t samples,
-                                  bool sorted_keys, bool libm_log2) {
+torch::Tensor reduce_joint_impl(torch::Tensor records, int64_t bins, int64_t samples,
+                                bool sorted_keys, bool libm_log2, bool packed) {
     TORCH_CHECK(records.device().is_cpu() && records.is_contiguous() && records.dim() == 2 &&
                 records.scalar_type() == torch::kInt32, "expected contiguous int32 joint counts");
     TORCH_CHECK(bins > 0 && bins <= 1024 && samples > 0 && samples <= INT32_MAX, "invalid joint dimensions");
     const int64_t stride = records.size(1);
-    TORCH_CHECK(sorted_keys ? stride == samples : stride >= 3, "invalid joint row");
+    TORCH_CHECK(sorted_keys ? stride == samples : stride >= (packed ? 2 : 3), "invalid joint row");
     auto result = torch::empty({records.size(0)}, torch::kFloat32);
     auto* out = result.data_ptr<float>();
     const auto* input = records.data_ptr<int32_t>();
     const auto log2_of = te_log2(libm_log2);
-    at::parallel_for(0, records.size(0), 64, [&](int64_t lo, int64_t hi) {
+    reduce_ranges(records.size(0), [&](int64_t lo, int64_t hi) {
         std::vector<int32_t> ab(bins*bins), bc(bins*bins), past(bins);
         std::vector<std::pair<int32_t, int32_t>> cells;
         for (int64_t p = lo; p < hi; ++p) {
             const auto* row = input + p*stride;
             const int64_t size = sorted_keys ? samples : row[0];
-            TORCH_CHECK(size > 0 && size <= samples && (sorted_keys || 2*size < stride), "invalid joint length");
+            TORCH_CHECK(size > 0 && size <= samples && (sorted_keys || (packed ? size : 2*size) < stride), "invalid joint length");
             cells.clear();
             int64_t total = 0;
             for (int64_t i = 0; i < size;) {
-                const int32_t key = sorted_keys ? row[i] : row[1+2*i];
+                const uint32_t word = packed ? uint32_t(row[1+i]) : 0;
+                const int32_t key = sorted_keys ? row[i] : packed ? int32_t(word >> 16) : row[1+2*i];
                 const int64_t first = i++;
                 if (sorted_keys) while (i < size && row[i] == key) ++i;
-                const int32_t count = sorted_keys ? int32_t(i-first) : row[2+2*first];
+                const int32_t count = sorted_keys ? int32_t(i-first) : packed ? int32_t(word & 65535) : row[2+2*first];
                 total += count;
                 TORCH_CHECK(key >= 0 && key < bins*bins*bins && count > 0 && total <= samples &&
                             (cells.empty() || key > cells.back().first), "invalid joint count");
@@ -118,6 +188,11 @@ torch::Tensor reduce_joint_counts(torch::Tensor records, int64_t bins, int64_t s
         }
     });
     return result;
+}
+
+torch::Tensor reduce_joint_counts(torch::Tensor records, int64_t bins, int64_t samples,
+                                  bool sorted_keys, bool libm_log2) {
+    return reduce_joint_impl(records, bins, samples, sorted_keys, libm_log2, false);
 }
 
 torch::Tensor compute(torch::Tensor bins, torch::Tensor counts,
@@ -2880,10 +2955,24 @@ torch::Tensor surrogate_exact_order_cpu(torch::Tensor bins, torch::Tensor counts
 }
 }  // namespace
 
+#ifdef TENEX_APPLE_NETWORK
+#include "apple_network.h"
+#include "point_host.h"
+#endif
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
+#ifdef TENEX_APPLE_NETWORK
+    module.def("apple_grouped_scores", &point_host::grouped_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("point_host", &point_host::run, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_binary_scores", &apple_te::binary_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_histogram_scores", &apple_te::histogram_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_packed_scores", &apple_te::packed_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_network", &apple_te::network, pybind11::call_guard<pybind11::gil_scoped_release>());
+#endif
     // (the developer and test switches of this module: _set_hook, fail_thread_start_at, thread_start_count;
     // test_hooks.h)
     TENEX_EXPORT_HOOKS(module);
+    module.def("reduce_binary_counts", &reduce_binary_counts, pybind11::call_guard<pybind11::gil_scoped_release>());
     module.def("reduce_joint_counts", &reduce_joint_counts, pybind11::call_guard<pybind11::gil_scoped_release>());
     if (!tnx_log2::rounds_products_separately()) {
         throw std::runtime_error("te_cpu was compiled with contraction of multiply-adds, which changes its log2 "

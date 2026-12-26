@@ -1,5 +1,7 @@
 """Opt-in Core ML binary histogram counts, followed by the native host reducer."""
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from pathlib import Path
 import platform
 
 import numpy as np
@@ -18,21 +20,14 @@ def _model():
         raise RuntimeError("CoreML-Binary requires Apple Silicon")
     try:
         import coremltools as ct
-        from coremltools.converters.mil import Builder as mb
-        from coremltools.converters.mil.mil import types
         from coremltools.models.compute_plan import MLComputePlan
     except ImportError as exc:
         raise RuntimeError("CoreML-Binary requires the optional coremltools 9 package") from exc
 
-    specs = [mb.TensorSpec(shape=(1, _TILE, _WIDTH), dtype=types.fp16) for _ in range(2)]
-
-    @mb.program(input_specs=specs, opset_version=ct.target.iOS18)
-    def count(x, y):
-        return mb.matmul(x=x, y=y, transpose_y=True, name="counts")
-
+    # Share the packaged operation and input layout with the native path.
     units = ct.ComputeUnit.CPU_AND_NE
-    model = ct.convert(count, convert_to="mlprogram", compute_units=units,
-                       minimum_deployment_target=ct.target.macOS15)
+    path = Path(__file__).resolve().parents[1] / "assets" / "Counts.mlpackage"
+    model = ct.models.MLModel(str(path), compute_units=units)
     plan = MLComputePlan.load_from_path(model.get_compiled_model_path(), compute_units=units)
     for op in plan.model_structure.program.functions["main"].block.operations:
         if op.operator_name.split(".")[-1] == "matmul":
@@ -45,7 +40,9 @@ def _model():
 def _joint(model, x, targets, sources, lag):
     # The mask for each target transition selects source ones. Subtract
     # these from the marginal to recover source zeros. Pad after masking.
-    counts = np.zeros((len(targets), len(sources), 8), dtype=np.int32)
+    counts = np.zeros((3, len(targets), len(sources)), dtype=np.int32)
+    totals = np.zeros((len(targets), 4), dtype=np.int32)
+    source = np.zeros(len(sources), dtype=np.int32)
     mask = np.zeros((1, _TILE, _WIDTH), dtype=np.float16)
     past = np.zeros_like(mask)
     for start in range(0, x.shape[1] - lag, _WIDTH):
@@ -53,32 +50,26 @@ def _joint(model, x, targets, sources, lag):
         state = 2*x[targets, start+lag:end+lag] + x[targets, start:end]
         past.fill(0)
         past[0, :len(sources), :end-start] = x[sources, start:end]
-        for key in range(4):
+        # The four target masks partition the observations. Recover state 3
+        # from the source marginal to save one prediction per tile.
+        source += x[sources, start:end].sum(axis=1, dtype=np.int32)
+        for key in range(3):
             mask.fill(0)
             # A short final tile uses the same padded history for every mask.
             selected = state == key
             mask[0, :len(targets), :end-start] = selected
             result = model.predict({"x": mask, "y": past})["counts"]
-            ones = result[0, :len(targets), :len(sources)].astype(np.int32)
-            counts[..., 2*key+1] += ones
-            counts[..., 2*key] += selected.sum(axis=1, dtype=np.int32)[:, None] - ones
-    return counts
+            counts[key] += result[0, :len(targets), :len(sources)].astype(np.int32)
+            totals[:, key] += selected.sum(axis=1, dtype=np.int32)
+    totals[:, 3] = x.shape[1] - lag - totals[:, :3].sum(axis=1, dtype=np.int32)
+    return counts, totals, source
 
 
-def _reduce(counts, samples):
+def _reduce(tables, samples):
     from tenex._cpu_math import cpu_math
     from tenex.kernels.cpu_kernel import _load_module
-    cells = counts.reshape(-1, 8)
-    records = np.empty((len(cells), 17), dtype=np.int32)
-    records[:, 0] = 0
-    for key in range(8):
-        rows = np.flatnonzero(cells[:, key])
-        pos = 1 + 2*records[rows, 0]
-        records[rows, pos] = key
-        records[rows, pos+1] = cells[rows, key]
-        records[rows, 0] += 1
-    return _load_module().reduce_joint_counts(torch.from_numpy(records), 2, samples, False,
-                                               cpu_math() != "fixed").numpy()
+    return _load_module().reduce_binary_counts(
+        *map(torch.from_numpy, tables), samples, cpu_math() != "fixed").numpy()
 
 
 class CoreMLBinaryKernel(TEKernel):
@@ -116,14 +107,27 @@ class CoreMLBinaryKernel(TEKernel):
             return output
         model = _model()
         x = bin_arrs[:, :, 0].numpy()
-        for i in range(pair_offset // (n-1), (end-1) // (n-1) + 1, _TILE):
-            targets = np.arange(i, min(i+_TILE, (end-1) // (n-1) + 1))
-            for j in range(0, n, _TILE):
-                sources = np.arange(j, min(j+_TILE, n))
-                t, s = targets[:, None], sources[None, :]
-                index = t*(n-1) + s - (s > t)
-                keep = (s != t) & (index >= pair_offset) & (index < end)
-                if keep.any():
-                    tables = _joint(model, x, targets, sources, tau)
-                    output[index[keep]-pair_offset] = _reduce(tables[keep], x.shape[1]-tau)
+
+        def finish(tables, index, keep):
+            scores = _reduce(tables, x.shape[1]-tau)
+            output[index[keep]-pair_offset] = scores[keep]
+
+        # Keep Core ML calls on the caller. Overlap them with one native
+        # reduction, bounding live tables to two tiles and surfacing errors.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = None
+            for i in range(pair_offset // (n-1), (end-1) // (n-1) + 1, _TILE):
+                targets = np.arange(i, min(i+_TILE, (end-1) // (n-1) + 1))
+                for j in range(0, n, _TILE):
+                    sources = np.arange(j, min(j+_TILE, n))
+                    t, s = targets[:, None], sources[None, :]
+                    index = t*(n-1) + s - (s > t)
+                    keep = (s != t) & (index >= pair_offset) & (index < end)
+                    if keep.any():
+                        tables = _joint(model, x, targets, sources, tau)
+                        if pending is not None:
+                            pending.result()
+                        pending = pool.submit(finish, tables, index, keep)
+            if pending is not None:
+                pending.result()
         return output

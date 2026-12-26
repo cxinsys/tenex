@@ -40,7 +40,9 @@ if TE_ONLY:
         raise RuntimeError("The TE-only build requires Apple Silicon and TENEX_CPU_ONLY=1")
     VERSION = PACKAGE_VERSION + "+applete"
 METAL = os.environ.get("TENEX_METAL", "0").lower() in ("1", "true", "yes")
-if METAL and (sys.platform != "darwin" or platform.machine().lower() != "arm64" or not CPU_ONLY):
+APPLE_SILICON = sys.platform == "darwin" and platform.machine().lower() == "arm64"
+APPLE_BRIDGE = "tenex/csrc/apple_device.mm"
+if METAL and (not APPLE_SILICON or not CPU_ONLY):
     raise RuntimeError("TENEX_METAL=1 requires native arm64 macOS and TENEX_CPU_ONLY=1 (no CUDA)")
 
 
@@ -280,7 +282,6 @@ def native_ext_modules(cpu_only=False):
     )
     if METAL:
         te_cpu.extra_compile_args.append("-DTENEX_METAL_AOT")
-        te_cpu.extra_link_args = [*te_cpu.extra_link_args, "-framework", "Metal", "-framework", "Foundation"]
         te_cpu.depends.extend(["tenex/csrc/metal_hte.h", "tenex/csrc/metal_hte.mm", "tenex/csrc/metal_hte.metal"])
     gaussian_te_cpu = CppExtension(
         name="tenex._ext.gaussian_te_cpu", sources=["tenex/csrc/gaussian_te_cpu.cpp"],
@@ -303,6 +304,13 @@ def native_ext_modules(cpu_only=False):
         extra_link_args=strip_debug + openmp,
         runtime_library_dirs=cpu_rpath,
     )
+    if APPLE_SILICON:
+        frameworks = ["-framework", "Metal", "-framework", "Foundation",
+                      "-framework", "CoreML", "-framework", "CoreVideo"]
+        for module in (te_cpu, gaussian_te_cpu, histogram_te_cpu):
+            module.extra_compile_args = [*module.extra_compile_args, "-DTENEX_APPLE_NETWORK"]
+            module.extra_link_args = [*module.extra_link_args, *frameworks]
+            module.depends.extend([APPLE_BRIDGE, "tenex/csrc/apple_device.h"])
     # the Lanczos spectral norm of network deconvolution, with the operations of the CUDA module in its order
     network_deconvolution_cpu = CppExtension(
         name="tenex._ext.network_deconvolution_cpu", sources=["tenex/csrc/network_deconvolution_cpu.cpp"],
@@ -477,6 +485,21 @@ def windows_compiler_flags(flags, nvcc=False):
     return result
 
 
+def compile_apple_bridge(extensions, build_temp):
+    """Build the common Objective-C++ object before parallel extension builds."""
+    consumers = [ext for ext in extensions if APPLE_BRIDGE in ext.depends]
+    if not consumers:
+        return
+    target = Path(build_temp).resolve() / "apple"
+    target.mkdir(parents=True, exist_ok=True)
+    host = target / "apple_device.o"
+    subprocess.run(["xcrun", "clang++", "-arch", "arm64", "-std=c++17", "-O3", "-ffp-contract=off",
+                    "-fobjc-arc", "-fvisibility=hidden", "-mmacosx-version-min=11.0",
+                    "-c", APPLE_BRIDGE, "-o", str(host)], check=True)
+    for extension in consumers:
+        extension.extra_objects = [*extension.extra_objects, str(host)]
+
+
 def compile_metal(extension, build_temp):
     """Embed the offline Metal library in the native host extension."""
     root = Path(__file__).resolve().parent
@@ -542,6 +565,8 @@ class TenexBuildExtension(BuildExtension):
             remove(self.get_ext_fullpath(extension.name))
 
     def build_extensions(self):
+        if APPLE_SILICON:
+            compile_apple_bridge(self.extensions, self.build_temp)
         # Absolute runtime search paths of the build environment are removed from the
         # link commands, so that no build path is recorded in the extensions.
         if sys.platform.startswith("linux"):

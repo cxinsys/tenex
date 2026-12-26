@@ -21,6 +21,11 @@ def test_apple_build_inputs(builder):
     assert set(te) - set(full) == {"tenex/_ext/_te_only.py"}
     assert "tenex/csrc/pseudotime.cpp" in full and "tenex/csrc/pseudotime.cpp" not in te
     assert "tenex/csrc/torch_bindings.h" in te
+    for name in ("tenex/csrc/apple_device.mm", "tenex/csrc/apple_device.h", "tenex/csrc/point_counts.metal",
+                 "tenex/assets/Counts.mlpackage/Manifest.json",
+                 "tenex/assets/Counts.mlpackage/Data/com.apple.CoreML/model.mlmodel",
+                 "tenex/assets/Counts.mlpackage/Data/com.apple.CoreML/weights/empty"):
+        assert te[name] == full[name]
     for suffix in ("mm", "h", "metal"):
         name = f"tenex/csrc/metal_hte.{suffix}"
         assert te[name] == full[name]

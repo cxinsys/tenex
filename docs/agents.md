@@ -1,15 +1,11 @@
 # Automate a TENEX analysis { #tenex-for-ai-coding-agents }
 
 When you write a script or use a coding assistant, specify the input
-layout, cell order, estimator, device, and output format. An explicit
-contract makes it easier to check that a generated script answers your
-question.
+layout, cell order, estimator, device, and output format. Check the generated script against those choices.
 
 <a id="1-what-tenex-is"></a>
 
 ## Start with a reproducible request
-
-A request for a first analysis might read as follows.
 
 > Load the four mESC files from `data/mesc` with `tenex.load_scrna`.
 > Keep branch 1 and use the supplied transcription factors as sources.
@@ -40,12 +36,6 @@ analysis, replace the paths and explicitly describe any preprocessing.
 
 ## Find implementation details
 
-For changes to TENEX itself, see the
-[repository guide for coding agents](https://github.com/cxinsys/tenex/blob/v0.2.1dev/AGENTS.md).
-It covers the [repository layout](https://github.com/cxinsys/tenex/blob/v0.2.1dev/AGENTS.md#2-repository-layout),
-[notation](https://github.com/cxinsys/tenex/blob/v0.2.1dev/AGENTS.md#6-notation-used-across-code-docs-and-the-paper),
-and [adding kernels or selectors](https://github.com/cxinsys/tenex/blob/v0.2.1dev/AGENTS.md#7-build-test-and-develop).
-
-The [API reference](api.md) lists supported calls. Check the
-[release notes](https://github.com/cxinsys/tenex/blob/v0.2.1dev/CHANGELOG.md)
-before relying on a feature from a development checkout.
+See the [API reference](api.md) for supported calls and the
+[repository guide](https://github.com/cxinsys/tenex/blob/v0.2.1dev/AGENTS.md)
+for changes to TENEX itself.

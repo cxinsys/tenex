@@ -13,6 +13,11 @@ kernel void compact(device float* out, const device ushort* rows,
     uint index = p + offset;
     uint i = index / (n - 1), j = index % (n - 1);
     j += (j >= i);
+#ifdef TENEX_NATIVE_APPLE
+    if (listed == 4) {
+        p = j*n + i;
+    } else
+#endif
     if (listed) {
         uint2 pair = pairs[index];
         i = pair.x;

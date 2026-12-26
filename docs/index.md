@@ -6,13 +6,15 @@ hide:
 
 # TENEX
 
-TENEX computes **transfer entropy** on NVIDIA GPUs to infer gene regulatory
+TENEX computes **transfer entropy** on CPUs, NVIDIA GPUs and Apple Silicon to infer gene regulatory
 networks from single-cell RNA-seq data. Order cells along a trajectory,
 score candidate regulators, and export a directed network. You can also
 analyze ordered time series or run the examples on a CPU.
 
 [Install TENEX](installation.md){ .md-button .md-button--primary }
 [Run the first example](quickstart.md){ .md-button }
+
+[Run on Apple Silicon](apple-silicon.md){ .md-button }
 
 <a id="features"></a><a id="where-to-next"></a>
 

@@ -7,7 +7,7 @@ import pytest
 import torch
 
 import tenex as tx
-from tenex.apple import _check
+from tenex.apple import _calibrate, _check
 from tenex.kernels import get_kernel, select_kernel
 from tenex.kernels.backends import backends
 
@@ -53,15 +53,15 @@ def test_coreml_counts_and_pair_order(monkeypatch, n, t, lag):
 def test_apple_rejects_incompatible_plans_before_timing():
     pipe = tx.HistogramTE() | tx.FDR()
     with pytest.raises(ValueError, match="positive"):
-        pipe.tune_apple(sample(), repeats=0)
+        _calibrate(pipe, sample(), repeats=0)
     with pytest.raises(ValueError, match="binarization"):
-        pipe.tune_apple(sample(), coreml=True)
+        _calibrate(pipe, sample(), coreml=True)
     with pytest.raises(ValueError, match="all sources"):
-        (tx.HistogramTE(binarization="detection") | tx.FDR()).tune_apple(sample(), sources=[1], coreml=True)
+        _calibrate(tx.HistogramTE(binarization="detection") | tx.FDR(), sample(), sources=[1], coreml=True)
     with pytest.raises(ValueError, match="unpinned"):
-        (tx.HistogramTE(kernel="CPU-Kernel") | tx.FDR()).tune_apple(sample())
+        _calibrate(tx.HistogramTE(kernel="CPU-Kernel") | tx.FDR(), sample())
     with pytest.raises(ValueError, match="FDR"):
-        (tx.HistogramTE() | tx.SurrogateTest()).tune_apple(sample())
+        _calibrate(tx.HistogramTE() | tx.SurrogateTest(), sample())
     with pytest.raises(RuntimeError, match="scores"):
         _check(torch.tensor([0.]), torch.tensor([-0.]), "scores", True)
     with pytest.raises(RuntimeError, match="edges"):
@@ -71,7 +71,7 @@ def test_apple_rejects_incompatible_plans_before_timing():
 def test_no_implicit_cpu_retry(monkeypatch):
     monkeypatch.setattr(backends.get("metal"), "is_available", lambda: False)
     with pytest.raises(RuntimeError, match="Metal requires"):
-        (tx.HistogramTE() | tx.FDR()).tune_apple(sample())
+        _calibrate(tx.HistogramTE() | tx.FDR(), sample())
 
 
 @metal
@@ -80,14 +80,14 @@ def test_no_implicit_cpu_retry(monkeypatch):
 def test_apple_plan_reuse(est, fast):
     x = sample()
     pipe = est | tx.FDR(top_k=17)
-    plan = pipe.tune_apple(x, exact=not fast, repeats=2)
+    plan = _calibrate(pipe, x, exact=not fast, repeats=2)
     info = plan.explain()
     assert set(info["seconds"]) == {"metal", "cpu"}
     assert all(len(times) == 2 for times in info["seconds"].values())
     assert plan.route == min(info["median_seconds"], key=info["median_seconds"].get)
     assert torch.equal(plan(x).grn.pairs, pipe(x, device="cpu").grn.pairs)
     assert pipe.estimator is est
-    with pytest.raises(ValueError, match="tune_apple"):
+    with pytest.raises(ValueError, match="Repeat calibration"):
         plan(x[:, :-1])
 
 
@@ -96,13 +96,13 @@ def test_apple_filtered_scores_and_clr():
     x = sample()
     est = tx.HistogramTE()
     pipe = tx.Pipeline([est])
-    plan = pipe.tune_apple(x, sources=["v0", "v3"], repeats=1)
+    plan = _calibrate(pipe, x, sources=["v0", "v3"], repeats=1)
     expected = est(x, sources=["v0", "v3"], device="cpu")
     assert torch.equal(plan(x, sources=["v0", "v3"]).matrix, expected.matrix)
     with pytest.raises(ValueError, match="source count"):
         plan(x)
     clr = est | tx.CLR() | tx.FDR(top_k=10)
-    assert len(clr.tune_apple(x, repeats=1)(x)) == 10
+    assert len(_calibrate(clr, x, repeats=1)(x)) == 10
 
 
 @metal
@@ -110,7 +110,7 @@ def test_apple_filtered_scores_and_clr():
 def test_apple_coreml_binary():
     x = sample()
     pipe = tx.HistogramTE(binarization="detection") | tx.FDR(top_k=12)
-    plan = pipe.tune_apple(x, coreml=True, repeats=1)
+    plan = _calibrate(pipe, x, coreml=True, repeats=1)
     assert "coreml" in plan.explain()["seconds"]
     assert len(plan(x)) == 12
 
@@ -125,3 +125,17 @@ def test_te_only_excludes_native_pseudotime():
         _load("cpu")
     tx.HistogramTE()(sample(), device="cpu")
     assert "tenex._ext.pseudotime_cpu" not in sys.modules
+
+
+@metal
+def test_cpu_metal_binary_thread_counts():
+    x = np.random.default_rng(43).normal(size=(193, 513)).astype("f")
+    estimator = tx.HistogramTE(binarization="detection", coarsening=False)
+    previous = torch.get_num_threads()
+    try:
+        tx.set_cpu_threads(1)
+        reference = estimator(x, device=["cpu", "metal"]).matrix
+        tx.set_cpu_threads("all")
+        assert torch.equal(estimator(x, device=["cpu", "metal"]).matrix, reference)
+    finally:
+        torch.set_num_threads(previous)

@@ -58,6 +58,7 @@ namespaces = false
 # Keep the native sources used for build verification and explicit JIT.
 # Source-only tools and documentation are listed in MANIFEST.in.
 tenex = [
+    "assets/Counts.mlpackage/**/*", "assets/Counts.mlpackage/Manifest.json",
     "csrc/**/*.cpp", "csrc/**/*.cu", "csrc/**/*.h", "csrc/**/*.cuh",
     "csrc/**/*.inc", "csrc/*.metal", "csrc/*.mm",
     "csrc/dpt_arnaud/README.md", "csrc/dpt_arnaud/dense/*.txt",

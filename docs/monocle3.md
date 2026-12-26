@@ -45,24 +45,18 @@ CUDA path), with several partitions, loop
 closure and pruning, from the random-number state at `learn_graph` entry
 (`random_seed` or the 626-word generator state as `rng_state`). It returns the
 pseudotime and, on request, the principal graph, the cell projections and the
-generator state after `learn_graph`. Its stages are native C++
-implementations (`tenex/csrc/trajectory/`). On the CPU, in 188 Monocle 3 runs
+generator state after `learn_graph`. On the CPU, in 188 Monocle 3 runs
 over the 11 real datasets, synthetic edge cases and a 62,500-cell Tabula
 Sapiens subset (default settings, no partitions, no loop closure, no pruning,
 other node counts and core parameters, several seeds and root policies) every
 output equals the reference bit for bit, including the random-number state after
 `learn_graph`. The contract is Monocle 3 1.4.27 with OpenBLAS
-0.3.33 at one thread on the Cooperlake/SkylakeX dispatch. The extension
-reproduces those BLAS and LAPACK routines natively
-(`tenex/csrc/openblas_native`, ported from OpenBLAS 0.3.33 and the LAPACK
-3.12.0 it ships) and loads no BLAS library at run time. Its AVX-512, AVX2 and
-scalar kernels are selected at run time and give identical results
-(the developer hook `ob033_isa` forces one of `scalar`, `avx2` or `avx512`).
+0.3.33 at one thread on the Cooperlake/SkylakeX dispatch. TENEX implements the relevant OpenBLAS 0.3.33 and LAPACK 3.12.0
+routines without loading a BLAS library at run time. The AVX-512, AVX2 and
+scalar kernels give identical results.
 
-The steps over the cells run on the ATen intra-op threads
-(`torch.get_num_threads()`, by default the number of physical cores, set with
-`torch.set_num_threads` or `OMP_NUM_THREADS`). These steps are the Annoy
-index builds and queries, the cells x principal points steps of SimplePPT and
+Use `torch.get_num_threads()` to check the [CPU thread count](cpu-threads.md).
+The parallel steps include the Annoy index builds and queries, the cells x principal points steps of SimplePPT and
 the solve of its principal-point system. Every element keeps the operations
 and every sum keeps the order of the one-thread run, so the outputs
 are the same for every thread count. One Annoy index of each partition serves
@@ -78,8 +72,7 @@ the neighbors of Annoy's own query, so the outputs are unchanged bit for bit.
 The k-means start-up assigns the cells
 to their nearest centers on the threads. Its later transfer passes test only
 the clusters that can still take a cell, and its tests of all clusters use
-AVX2 kernels when the CPU has them (the developer hook `kmeans_isa` requests
-`scalar` or `avx2`, and an unavailable request is an error). SimplePPT holds its cells x
+AVX2 kernels when available. SimplePPT holds its cells x
 principal points assignment in row tiles of about 16 MiB. The whole matrix is
 kept only with `return_details=True`, which returns it in `details["partitions"]`.
 
@@ -193,8 +186,7 @@ the clusters, the Leiden membership, quality and modularity, and the
 partitions equal Monocle 3 1.4.27 in R at one thread bit for bit, on every
 `torch.get_num_threads()`. So do the pseudotime and the principal points of
 `learn_graph` and `order_cells` that follow. The spectral start uses the
-eigensolver of Spectra 0.9.0 on Eigen 3.4.0 (MPL-2.0, vendored in
-`tenex/csrc/third_party`). The principal-component start of a disconnected
+eigensolver of Spectra 0.9.0 on Eigen 3.4.0 (MPL-2.0). The principal-component start of a disconnected
 graph needs at least six input dimensions.
 
 By default the CUDA path accelerates cell-level work. The results are
@@ -379,9 +371,7 @@ sets of 400 and 600 cells, and the two real sets).
 The normalization uses a port of the `log2` of Arm Optimized Routines, and
 LSI uses a port of the `log1p` of Sun fdlibm and of the `log` of Arm
 Optimized Routines, all with the results of the C math library of the
-reference. The small SVD of every restart uses the DGESDD of OpenBLAS 0.3.33
-(`tnx_ob033::dgesdd`, a variant of the LAPACK port of
-`tenex/csrc/openblas_native` used only here).
+reference. The small SVD of every restart uses the DGESDD of OpenBLAS 0.3.33.
 
 A `pseudo_count` other than the default with `"log"` (other than 1) or
 `"size_only"` (other than 0) makes the normalized matrix dense, as in Monocle
@@ -464,8 +454,8 @@ cells, with PCA and with LSI. On the two real sets it is identical. On the
 12,000 cells the later CUDA steps leave relative differences up to `7e-14`.
 The runtimes below come from one timed run each (the CUDA call after one
 warm-up run on a subset of the cells), with one RTX PRO 6000 GPU and 32 host
-threads (synthetic counts of `tests/test_monocle3_preprocess.py`, and for the
-1,000,000 cells counts of 30 genes with 7 of them empty):
+threads. The inputs were synthetic. The million-cell dataset contained
+30 genes, seven of them empty.
 
 | Input | Method | CUDA path | CPU path |
 |---|---|---|---|
@@ -569,11 +559,9 @@ Two implementations of the same algorithm are available through `path`.
   shared by the host and the device, and every other step is one binary64
   operation in a fixed order. The tiled path therefore gives the same bits on
   the CPU (for every thread count) and on every GPU model for every
-  `tile_cells`. Tests compare them on `sm_75`, `sm_89` and `sm_120`.
+  `tile_cells`. Results matched on `sm_75`, `sm_89` and `sm_120`.
 - On the CPU the soft-assignment passes and the nearest-point searches run
-  AVX-512, AVX2 or scalar loops, chosen at run time
-  (the developer hook `tiled_isa` requests one of `scalar`, `avx2` or
-  `avx512`, and an unavailable request is an error). The vector loops apply the scalar operations lane by lane (no
+  AVX-512, AVX2 or scalar loops, chosen at run time. The vector loops apply the scalar operations lane by lane (no
   fused multiply-add, the same table exp, the same smallest (distance, index)
   rule), so all three give the same bits.
 - `"tiled"` is not slower than `"dense"` at any size measured (development

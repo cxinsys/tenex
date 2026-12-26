@@ -5574,7 +5574,7 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
             sample_major: bool = False, history_step: int = 1, source_lags=None,
             gemm_precision: str = 'float64', outputs=OUTPUTS, te_dtype: str = 'float64', sparse='auto',
             materialized: int = 0, runtime: int = 0,
-            check_values: bool = True, metal: bool = False) -> dict:
+            check_values: bool = True, metal: bool = False, apple_group=()) -> dict:
     """Gaussian TE of every (source, target) pair.
 
     data          (n_vars, T) array, or (T, n_vars) when sample_major (each sample a row, as in a cells x genes
@@ -5720,23 +5720,44 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
         prepared = _prepare_degenerate(src, degenerate_args, None, None, None,
                                        held=cpu_plan['copies'] + cpu_plan['outputs'] + cpu_plan['given'] +
                                        cpu_plan['te32'] + cpu_plan['runtime'])
-        c = _conditions(conditions, n_time)
-        if sparse_rows:                               # the float64 rows that the CPU route reads, from the entries
+        c = degenerate_args['conditions'] if conditions is not None else _conditions(None, n_time)
+        native = _module(False)
+        read_major = False
+        if sparse_rows:
             x = InputValues(data).rows(slice(None), np.float64)
         else:
-            x = np.ascontiguousarray(np.asarray(data).T if sample_major else data, dtype=np.float64)
-        x, c, info = read_values(x, c, starts, segment_standardize, False, 'float64', cpu=True)
-        native = _module(False)
-        arguments = (torch.from_numpy(x), torch.from_numpy(c), torch.from_numpy(starts))
+            rows = np.asarray(data).T if sample_major else np.asarray(data)
+            # Statistics accept either contiguous orientation. The Metal gather
+            # can read the transposed view of sample-major float64 input.
+            read_major = bool(metal and not apple_group and getattr(native, 'apple_moment_plan', False)
+                              and rows.dtype == np.float64 and rows.flags.f_contiguous)
+            x = rows.T if read_major else np.ascontiguousarray(rows, dtype=np.float64)
+        x, c, info = read_values(x, c, starts, segment_standardize, read_major, 'float64', cpu=True)
+        if read_major:
+            x = x.T
+        arguments = (_host_tensor(x), _host_tensor(c), torch.from_numpy(starts))
         options = (int(tau), int(history), bool(segment_standardize), int(history_step),
                    torch.tensor(lags, dtype=torch.int64), cpu_library_math(), int(target_block))
         extra = {}
-        if metal:
+        if apple_group:
+            from pathlib import Path
+            extra['cross_moments'] = (str(Path(__file__).resolve().parent), apple_group)
+        elif metal:
             from tenex.kernels.metal_gaussian import MetalMoments
             if target_tile is not None:
                 target_block = min(target_block, int(target_tile))
                 options = (*options[:-1], target_block)
-            extra['cross_moments'] = MetalMoments(max_gpu_memory)
+            if getattr(native, 'apple_moment_plan', False):
+                from pathlib import Path
+                room = torch.mps.recommended_max_memory() - torch.mps.current_allocated_memory()
+                if max_gpu_memory is not None:
+                    room = min(room, max_gpu_memory)
+                samples = int(np.maximum(0, np.diff(np.append(starts, n_time)) - lead - tau).sum())
+                if room < 8 * (2 * samples + 1):
+                    raise ValueError("Metal Gaussian moments need room for two rows and their product")
+                extra['cross_moments'] = (str(Path(__file__).resolve().parent), int(room))
+            else:
+                extra['cross_moments'] = MetalMoments(max_gpu_memory)
         mapped = mapped_outputs(out)
         if mapped:
             workspace = current_storage.get()
@@ -5766,7 +5787,7 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
         if want[2]:
             # the codes of the moments become the analytic p-values (in blocks of variables), then the heavy-tail rule
             source_factor, target_factor = analytic_step(
-                info['scaled_data'], info['scaled_condition_values'], starts, segment_standardize, False, src,
+                info['scaled_data'], info['scaled_condition_values'], starts, segment_standardize, read_major, src,
                 tau=tau, history=history, history_step=history_step, lags=lags, r_out=pc, p_out=pv,
                 out_rows=np.arange(len(src)))
             gaussian_te_degenerate.write((None, None, pv), np.arange(len(src)), degenerate)
@@ -5784,7 +5805,7 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
                         dst[out_rows] = blk
             te, pc, pv = out
         return dict(te_bits=te, partial_correlation=pc, p_value=pv, n_samples=int(n_samples),
-                    kernel='Gaussian-Metal' if metal else 'Gaussian-CPU',
+                    kernel='Gaussian-' + '+'.join(apple_group) if apple_group else 'Gaussian-Metal' if metal else 'Gaussian-CPU',
                     source_lags=lags, pairs_above_bound=above, degenerate_pairs=len(degenerate[0]))
     if sparse_rows:
         # every route reads the values through InputValues: the staging of a call writes the rows of its steps from

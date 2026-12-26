@@ -8,7 +8,7 @@ estimators return scores in bits.
 | --- | --- | --- |
 | Count transitions between expression levels | [`HistogramTE`](#the-basic-workflow) | CPU, CUDA or [Apple GPU](#apple-gpu-scoring) |
 | Fit a linear model to continuous observations | [`GaussianTE`](gaussian.md) | CPU, CUDA or [Apple GPU](#apple-gpu-scoring) |
-| Condition on other regulators in repeated measurements | [`MultivariateGaussianTE`](multivariate.md#multivariate-gaussian-transfer-entropy) | CPU or one or more CUDA GPUs |
+| Condition on other regulators in repeated measurements | [`MultivariateGaussianTE`](multivariate.md#multivariate-gaussian-transfer-entropy) | CPU, one or more CUDA GPUs or [Apple device groups](#apple-device-groups) |
 | Use binned summaries of other regulators | [`MultivariateHistogramTE`](multivariate.md#multivariate-histogram-transfer-entropy) | CPU, CUDA or [Apple GPU](#apple-gpu-scoring) |
 
 ## The basic workflow
@@ -144,6 +144,23 @@ scores = te(data, device="cuda:all")
 scores = te(data, device="cpu")
 ```
 
+### Automatic execution on Apple silicon
+
+Use the same functions and pipelines as on other hosts. See the [Apple Silicon guide](apple-silicon.md) for installation, [CPU threads](cpu-threads.md) and [device comparisons](apple-devices.md).
+
+```python
+network = tnx.infer_network(data)
+est = tnx.HistogramTE(binarization="detection")
+binary_network = (est | tnx.FDR())(data, keep_scores=True)
+print(binary_network.scores.backend_reason)
+```
+
+Only choose detection if the analysis calls for presence or absence.
+For eligible binary workloads the Apple wheel automatically uses packed
+CPU operations and can combine them with Core ML on macOS 15 or later.
+The default preserves CPU score precision. Existing device overrides
+remain available for benchmarking.
+
 ### Apple GPU scoring
 
 Use `device="metal"` for host inputs and results. PyTorch compiles the
@@ -181,6 +198,155 @@ kernel and the wait for GPU completion. For end-to-end comparisons with
 the staged implementation, run `python benchmarks/metal_hte.py` on an
 otherwise idle Apple GPU.
 
+### Apple device groups
+
+To assign targets explicitly, pass two or three distinct names. Order does
+not set priority. Each requested backend gets at least one target.
+Omit `device` to keep automatic selection.
+
+```python
+groups = [
+    ["cpu", "metal"],
+    ["cpu", "coreml"],
+    ["metal", "coreml"],
+    ["cpu", "metal", "coreml"],
+]
+for devices in groups:
+    scores = tnx.HistogramTE(binarization="detection")(data, device=devices)
+    print(scores.backend_reason)
+    network = tnx.POINT(binarization="detection")(data, device=devices)
+    print(network.plan["first_scan"])
+```
+
+For histogram groups, use one series with binary bins, all sources, no extra conditions and
+at least as many variables as requested backends. The list does not
+binarize the data. For HistogramTE, use the default backend or
+`backend="torch"` without a kernel override. Unsupported combinations
+raise an error. The same lists work in pipelines starting from raw data.
+
+The list selects the workers for counting. Results stay on the host. The
+CPU prepares inputs, reduces counts and performs later POINT steps even
+when the list omits `"cpu"`. Core ML requires macOS 15 or later and an
+available Neural Engine. Its runtime can schedule operations on CPU or ANE.
+A small input may be faster with automatic selection.
+
+#### Metal histogram memory and calibration
+
+For dense binary all-pairs runs with at least 128 rows and one component,
+the Apple wheel packs past and future bits into a shared Metal buffer.
+For more than 1,024 lag pairs, the CPU also counts each target's four
+transition states while packing. The shader counts the four intersections
+where the source is one and obtains the remaining counts by subtraction.
+The CPU sees the completed source-by-target matrix directly. Each result
+owns its allocation, so views survive later calls.
+
+The native Apple wheel also writes eligible all-pairs histograms directly
+into a shared source-by-target result. This covers byte bins with up to
+five states and at least 128 variables. With at least 256 observations and
+a zero-heavy sample, the CPU checks the exact number of nonzero source
+states. At most 25% nonzero permits a sparse list of (sample, source bin)
+entries. The GPU recovers counts for source bin zero by subtraction from
+the per-target transition totals. The dense path handles other inputs.
+The public `device="metal"` option and score orientation stay the same.
+
+The fast histogram path selects 32, 64 or 128 threads per group. On
+zero-heavy inputs each SIMD group combines updates to the first histogram
+cell. For eligible dense all-pairs inputs with 6–16 bins, 128–4,096 rows
+and at least 75% of rows using up to four bins, a smaller table handles
+pairs within that subset. Other pairs use the full table. Only row indices
+are sent to the GPU. No bins are merged. Sparse compact tables take
+precedence where they apply.
+
+Inspect a pipeline before running it with the existing
+[`Pipeline.explain()`](pipeline.md#automatic-native-fusion-explain) method.
+Pass the same device to the pipeline call.
+
+```python
+pipe = tnx.Pipeline([tnx.HistogramTE(binning="FSBQ", num_bins=4)])
+print(pipe.explain(device="metal"))
+scores = pipe(data, device="metal")
+print(scores.kernel, scores.device)
+```
+
+The plan describes the stages and requested device. The input determines
+kernel details at execution time. Ordinary calls do not time competing
+kernels. To measure performance on representative data, follow the
+[device comparison example](apple-devices.md#benchmark-binary-scoring).
+
+#### Gaussian Metal working memory
+
+For pairwise `GaussianTE` on `device="metal"`, each native fit owns three
+shared buffers. When the source fits, the CPU gathers and centers it directly
+in Metal storage. With all sources in input order and a single source lag
+of zero, the first history term reuses those same rows. Within a target panel
+backed by those rows, the diagonal square computes each unordered pair once.
+
+The second buffer can hold future samples and all remaining history rows.
+When it fits, the CPU writes the rows where the shader will read them,
+including for multiple source lags. The native gather reads strided data
+and conditions, standardizing during the gather for filtered and reordered
+sources as well. It retains segment boundaries and per-variable scales
+instead of a sample index and a standardized copy of the full series.
+For float64 input contiguous in either orientation, the Python bridge can
+pass a view through to the native gather when no scaling or centering
+correction is required.
+
+The shader accumulates each dot product in sample order using binary64
+arithmetic. When the third buffer holds all products, the CPU normalizes
+each one in place. The solver finishes reading them before the next panel
+reuses that space. Smaller budgets can retain the last product alone or
+split the work into subtiles. The input and product layouts are chosen
+independently within `max_gpu_memory`.
+
+Copies can still occur during dtype conversion, packing noncontiguous
+inputs for statistics, preparing conditions, numerical corrections and
+staging oversized panels. CPU data and final results have separate storage.
+These optimizations apply to the single-device Metal route. Device groups
+use their own buffers.
+
+#### Gaussian device groups
+
+The same four groups are available for pairwise and multivariate Gaussian
+TE. Both return CPU tensors. Inspect `scores.kernel` to see the requested
+group. The automatic policy still uses the CPU on Apple Silicon.
+
+```python
+devices = ["cpu", "metal", "coreml"]
+scores = tnx.GaussianTE()(data, device=devices)
+mv = tnx.MultivariateGaussianTE(p_values=True)
+scores = mv(counts, sources=[0, 1], device=devices)
+network = (mv | tnx.FDR(use_p_values=True, dpi_trim=False))(
+    counts, sources=[0, 1], device=devices
+)
+```
+
+Metal computes ordered binary64 dot products. Core ML multiplies binary
+support masks in chunks of up to 512 samples. A pair with no simultaneous
+nonzero samples in any chunk has a zero dot product. This test uses the
+centered operands, so sparse raw measurements can become dense here.
+
+For large products with little overlap, a group containing both Metal and
+Core ML can pipeline the work. A small deterministic sample selects the
+route. Only the full support test can exclude a pair. The host packs the
+Core ML output into 4-by-4 bit masks and writes the surviving pair indices
+into a shared Metal buffer. While Metal evaluates one tile, Core ML can
+screen the next. The producer retains at most one pending GPU job. When
+the group includes CPU, the CPU also handles a separate range of rows.
+
+Other products use independent row partitions. The host computes the
+remaining products of a Core ML partition and handles regression and tests
+in every group, including `["metal", "coreml"]`. Packing and submission
+can cost more than CPU execution. The Core ML runtime chooses CPU or Neural
+Engine placement. The group label alone does not establish hardware usage.
+
+Pairwise groups require standardized segments, `sparse="auto"` or
+`False`, and `gemm_path="auto"` or `"dgemm"`. Each product block needs
+at least as many source-lag rows or targets as selected backends.
+Multivariate fits require `gemm_precision="float64"`. Small regressions
+are batched across cells. Other products split by matrix rows. Additional
+packing and device buffers use unified memory outside the CPU workspace
+estimate. Gaussian POINT runs on CPU. [Gaussian surrogate tests](gaussian-surrogates.md#apple-silicon) accept the same groups as pairwise Gaussian TE.
+
 ## Choosing the backend
 
 `backend` selects the implementation of `HistogramTE`, independently of the device:
@@ -205,7 +371,10 @@ scores = tnx.HistogramTE(backend="torch", kernel="Full-SMEM")(data, device="cuda
   `binning_backend="numpy"` and
   `binarization_backend`, and on the CPU for binarization and binning methods
   other than FSBW-L.
-- `"auto"` selects `"native"` on CPU and CUDA. For the settings above, specify
+- With automatic device selection on Apple silicon, the default backend
+  uses staged preprocessing when required by the histogram settings.
+  Explicit `"native"` keeps its original restrictions.
+- For explicit CPU and CUDA devices, `"auto"` selects `"native"`. For the settings above, specify
   `backend="torch"` there. On MPS, `"auto"` selects `"native"` for the
   supported settings above. Other MPS settings such as FSBQ and mean
   binarization select the staged `"torch"` path, which uses

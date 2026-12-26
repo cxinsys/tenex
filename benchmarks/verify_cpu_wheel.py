@@ -33,10 +33,16 @@ def inspect_wheel(wheel, *, te_only=False):
         if "tenex/_ext/cuda_architectures.json" in names:
             raise RuntimeError("CPU wheel contains a stale CUDA architecture manifest")
         shaders = ("binary", "histogram", "compact", "exact_counts", "moments", "joint_states",
-                   "histogram_te", "metal_hte")
+                   "histogram_te", "metal_hte", "point_counts")
         missing = [name for name in shaders if f"tenex/csrc/{name}.metal" not in names]
         if missing:
             raise RuntimeError(f"CPU wheel is missing Metal shaders: {missing}")
+        package = "tenex/assets/Counts.mlpackage/"
+        for part in ("Manifest.json", "Data/com.apple.CoreML/model.mlmodel"):
+            if package + part not in names or not archive.getinfo(package + part).file_size:
+                raise RuntimeError(f"CPU wheel is missing the Core ML count model file {part}")
+        if not any(name.startswith(package + "Data/com.apple.CoreML/weights/") for name in names):
+            raise RuntimeError("CPU wheel is missing the Core ML weights directory")
         metadata_files = [name for name in names if name.endswith(".dist-info/METADATA")]
         if len(metadata_files) != 1:
             raise RuntimeError("wheel must contain one package METADATA")

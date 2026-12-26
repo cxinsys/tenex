@@ -7,7 +7,17 @@ import pytest
 
 pytestmark = pytest.mark.source_tree
 SHADERS = ("binary", "histogram", "compact", "exact_counts", "moments", "joint_states",
-           "histogram_te", "metal_hte")
+           "histogram_te", "metal_hte", "point_counts")
+
+
+def add_counts(archive, problem=None):
+    package = "tenex/assets/Counts.mlpackage/"
+    if problem != "missing_counts_manifest":
+        archive.writestr(package + "Manifest.json", "{}")
+    if problem != "missing_counts_model":
+        archive.writestr(package + "Data/com.apple.CoreML/model.mlmodel", b"stub")
+    if problem != "missing_counts_weights":
+        archive.writestr(package + "Data/com.apple.CoreML/weights/empty", b"")
 
 
 @pytest.fixture
@@ -21,12 +31,14 @@ def checker():
 
 @pytest.mark.parametrize("problem", [
     None, "cuda", "duplicate", "missing_te", "missing_moments", "missing_histogram_te", "missing_metal_hte",
+    "missing_point_counts", "missing_counts_manifest", "missing_counts_model", "missing_counts_weights",
     "torch", "manifest", "vendored",
     "extra_torch", "extra_cupy", "test_dependency",
 ])
 def test_cpu_wheel_contract(checker, tmp_path, problem):
     wheel = tmp_path / "cpu.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
+        add_counts(archive, problem)
         archive.writestr("tenex/_ext/pseudotime_cpu.so", b"stub")
         archive.writestr("tenex/_ext/gaussian_te_cpu.so", b"stub")
         archive.writestr("tenex/_ext/histogram_te_cpu.so", b"stub")
@@ -70,6 +82,7 @@ def test_cpu_wheel_contract(checker, tmp_path, problem):
 def test_apple_te_wheel_isolated(checker, tmp_path, extra):
     wheel = tmp_path / "apple.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
+        add_counts(archive)
         archive.writestr("tenex/_ext/_te_only.py", "")
         for module in ("gaussian_te_cpu", "histogram_te_cpu", "network_deconvolution_cpu", "te_cpu"):
             archive.writestr(f"tenex/_ext/{module}.so", b"stub")

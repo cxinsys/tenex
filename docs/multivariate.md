@@ -40,6 +40,7 @@ its own input and design. After gathering the scores, TENEX computes optional
 CLR, network deconvolution or analytic p-values once on the first GPU.
 Network selection uses the complete matrix.
 
+For mGTE on Apple Silicon, [device groups](compute.md#apple-device-groups) share float64 regression products across devices.
 For mHTE with `device="metal"`, see [Metal scoring](compute.md#apple-gpu-scoring).
 
 ## Multivariate Gaussian transfer entropy
@@ -99,7 +100,7 @@ For a single slowly varying trajectory, up to 4.8% of pairs passed the
 nominal 0.01 threshold and up to 12 of 40 data sets had a false edge.
 Treat single-trajectory p-values as approximate.
 
-For the analytic test, TENEX fits the regression in float64
+For the analytic test, the native extension fits the regression in float64
 and evaluates the two-sided t tail with the routine used by `GaussianTE`.
 The test returns float64 p-values. See
 [analytic selection](inference.md#analytic-p-values) for how to select edges.
@@ -147,6 +148,9 @@ taking `log1p` and standardizing, with a fresh filter for each cell. The fit
 excludes predictor times before `burn_in` and never forms a pair across cells.
 PCA uses at most 50,000 rows selected with seed 0 by default. The optional
 `pca_sample_indices` parameter pins the flattened row indices.
+
+On Apple Silicon, the native CPU extension fits in fixed order with
+`gemm_precision="float64"` for both settings of `exact_form`. Results stay on CPU.
 
 The CUDA extension computes the preprocessing, PCA, cross products and
 regressions, and optional deconvolution. Only the final matrices are exposed

@@ -77,6 +77,10 @@ nav:
       - Prepare your data: inputs.md
       - mESC walkthrough: mesc.md
       - Troubleshooting: troubleshooting.md
+  - Apple Silicon:
+      - Get started: apple-silicon.md
+      - CPU threads: cpu-threads.md
+      - Device groups and benchmarks: apple-devices.md
   - Transfer entropy:
       - Compute scores: compute.md
       - Interpret scores: concepts.md

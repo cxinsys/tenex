@@ -72,9 +72,7 @@ from that contract. The CUDA version keeps every intermediate on the device.
 * On the CPU the loops over the cells (the operator, the DGEMV 'T' blocks and
   'N' rows of the reorthogonalization, the restart update) run on the ATen
   intra-op threads (`torch.get_num_threads()`). The reorthogonalization and
-  restart loops use AVX2 kernels when the CPU has them
-  (the developer hook `dpt_cpu_isa` requests `scalar` or `avx2`, and an
-  unavailable request is an error). A vector lane holds one row, or one of the four DGEMV 'T' lanes of a
+  restart loops use AVX2 kernels when available. A vector lane holds one row, or one of the four DGEMV 'T' lanes of a
   column, with the operations of the scalar code, so the eigenvectors are the
   same for every thread count and instruction set.
 * `random_state` must be an integer in [0, 2**32 - 1]. `None` is treated as 0,
@@ -154,14 +152,10 @@ distance overflows is always scored. The visit of a cell stops once the bound
 proves that no other cell can enter its neighbors, so the neighbors and the
 treatment of ties are those of a scan of all cells. Below 8,192 cells every
 cell is scored against all cells, in blocks of cells against blocks of
-cells. Both paths use vector kernels (AVX-512, AVX2 or scalar, chosen
-at run time; the developer hook `knn_isa` requests one of `scalar`, `avx2` or `avx512`,
-and an unavailable request is an error). In the scan each lane holds one pair and gets the operations of the
-distance formula of scikit-learn. The few pairs that scikit-learn's chunk layout accumulates
-in another order are scored with that order. Both run on the ATen
-intra-op threads, as the other CPU paths of TENEX do: `torch.get_num_threads()`,
-by default the number of physical cores, set with `torch.set_num_threads` or
-`OMP_NUM_THREADS`. The neighbors are the same for every thread count and
+cells. TENEX chooses AVX-512, AVX2 or scalar operations at run time.
+Both paths preserve scikit-learn's distance formula and accumulation order,
+including pairs affected by its chunk layout. Use `torch.get_num_threads()`
+to check the [CPU thread count](cpu-threads.md). The neighbors are the same for every thread count and
 instruction set. `n_threads` above describes the scikit-learn run to
 reproduce and does not set the threads TENEX uses.
 
@@ -219,7 +213,4 @@ pseudotime, and curve weights are all compared explicitly with Slingshot 2.20.0.
 TENEX raises an error if the `tenex._ext.pseudotime` extension is missing
 or incompatible. It does not compile a replacement automatically or change
 the requested device.
-Rebuild and install the wheel after updating native sources. A development
-JIT build is a separate explicit choice made before the first call through the
-developer hook `pseudotime_jit` (`tenex._hooks.override(pseudotime_jit="1")`),
-and it requires a complete CUDA toolkit for CUDA calls.
+Rebuild and install the wheel after updating native sources.

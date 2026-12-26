@@ -5,6 +5,25 @@ example assumes an ordered `adata` object with total counts, a CUDA GPU,
 and `import tenex as tnx`. For the histogram estimator see
 [histogram surrogates](inference.md#surrogate-based-statistical-test-surrogatetest).
 
+## Apple Silicon
+
+With the native Apple wheel, use the same pipeline on a variables-by-time
+matrix. Automatic selection uses CPU. Pass `device="metal"` or a supported
+[Gaussian device group](compute.md) to accelerate observed and shuffled
+products. Start with a small run to check memory use and throughput.
+
+```python
+test = tnx.GaussianTE() | tnx.SurrogateTest(n_surrogates=101, p_method="mc")
+net = test(data, device=["cpu", "metal"], keep_statistics=True)
+```
+
+The CPU generates segment-specific shifts and evaluates the null distribution.
+Statistics are CPU tensors. The host stores all draws, requiring 4 bytes per
+surrogate per source per target, plus working memory. Sparse inputs are
+materialized as dense arrays. With conditions, source-only shifting is the
+default. Explicit `shift_targets=True` repeats scoring for each target to
+keep its conditioning series aligned, which can be expensive.
+
 ## Choose the test
 
 The p-value of `GaussianTE` is the chi-square test of the partial correlation
@@ -271,9 +290,7 @@ positions, so the moments of every surrogate are range sums: the sums of a
 row and the products of two rows (the product sequence at their lag) come from
 segment trees of these sequences, made once for each block, in O(n L) for the
 block instead of O(S n L) for its surrogates, with pairwise sums that do not
-depend on the chunks. The tests check the window products against gathered
-residues and against rows made as float64 and converted, and the moments
-against their definition computed on the host, bit for bit, on every GEMM path.
+depend on the chunks.
 With several segments and the mirror shift each shifted window is standardized
 again within its segment, which is part of the definition there: the series
 standardized once within each segment keeps the mean and sd of the mirrored
@@ -281,23 +298,19 @@ window, and on smooth segmented series that inflated the null (30 variables, 8
 datasets, independent pairs below 0.01 with `scaled_chi2`: 7.5% against 1.7%
 with 4 segments of smooth series of length scale 30% of the segment, 5.6%
 against 0.8% with 20 segments; standardizing only the mean of each window gave
-3.0% and 1.9%). These rows are made for every surrogate by two kernels: one
-makes the rows of each target with their moments and the exponent of each row,
-the other their residue planes, with the arithmetic of `target_rows`,
-`target_moments` and `crt_residues`, so with the same bits (tests). With the
-circular shift the window of a segment holds the values of the segment, so its
-mean and sd are those of the segment and the series standardized once within
-each segment gives the same TE: the rows are gathered from the series with the
-offset of each segment, and the moments are range sums of a segment tree for
-each segment, added in segment order (with one segment these are the sums of
-one segment; the tests check the gathered rows and the moments against
-references made from this definition, bit for bit). On CeNGEN every 10th cell
-(TF sources, 100 surrogates, development timings on an RTX PRO 6000) the test
-with 4 and 20 equal segments took 4.8 s and 4.6 s with the circular shift
-(7.1 s and 7.0 s with every window standardized again; the same p-values and
-edges) and 6.0 s and 5.9 s with the mirror shift (7.1 s and 6.9 s with the
-rows of `target_rows`, `target_moments` and `crt_residues`; the same bits),
-against 3.5 s with one segment.
+3.0% and 1.9%). For circular shifts, each segment retains its original values,
+mean and standard deviation. TENEX can standardize each segment once,
+gather the shifted rows and sum the moments in segment order.
+
+On every tenth CeNGEN cell, the test took 3.5 s with one segment
+(TF sources, 100 surrogates, RTX PRO 6000). With equal-length segments,
+the timings depended on the shift method.
+
+| Shift | 4 segments | 20 segments | Comparison with the reference calculation |
+| --- | --- | --- | --- |
+| Circular | 4.8 s | 4.6 s | Standardizing each window again took 7.1 s and 7.0 s and gave the same p-values and edges. |
+| Mirror | 6.0 s | 5.9 s | Computing rows, moments and residues separately took 7.1 s and 6.9 s and gave bitwise identical results. |
+
 With one segment, on the small tier the gathered rows took 12% to 36% off the test
 (mESC, skin, the first 1,000, 2,000 and 4,000 zebrafish genes, the first 2,000
 CeNGEN genes and CeNGEN every 10th cell: 0.13 s to 5.0 s against 0.16 s to

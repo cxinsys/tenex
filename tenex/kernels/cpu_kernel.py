@@ -30,6 +30,33 @@ def _load_module():
     return module
 
 
+def packed_metal_scores(rows, tau):
+    module = selected_aot("te_cpu", ("compute", "compute_pairfree"))
+    if module is None or not hasattr(module, "apple_packed_scores"):
+        return None  # Source installs use the PyTorch Metal shader.
+    return module.apple_packed_scores(rows, tau, str(Path(__file__).resolve().parents[1])).numpy()
+
+
+def grouped_binary_scores(bins, tau, group):
+    module = _load_module()
+    if cpu_math() != "fixed" or not hasattr(module, "apple_grouped_scores"):
+        raise RuntimeError("Apple groups require an Apple wheel and fixed CPU math")
+    scores, cpu, metal, ml = module.apple_grouped_scores(bins, tau, str(Path(__file__).resolve().parents[1]), group)
+    return scores.numpy(), f"Apple binary targets: cpu={cpu}, metal={metal}, coreml={ml}"
+
+
+def automatic_binary_scores(bins, tau):
+    """Plan an exact host kernel before launch. Never retry a failed prediction."""
+    if cpu_math() != "fixed":
+        return None
+    module = _load_module()
+    if not hasattr(module, "apple_binary_scores"):
+        return None
+    scores, shared = module.apple_binary_scores(bins, tau, str(Path(__file__).resolve().parents[1]))
+    reason = "Apple binary TE: packed CPU" + (" + Core ML" if shared else "")
+    return scores.numpy(), reason
+
+
 class CPUKernel(TEKernel):
     @property
     def name(self):

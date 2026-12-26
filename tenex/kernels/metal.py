@@ -1,7 +1,13 @@
 """Metal histogram strategies. Host bins in, synchronous float32 scores out."""
 from abc import abstractmethod
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
+from math import isqrt
 from pathlib import Path
+from statistics import median
+from time import perf_counter
 
 import numpy as np
 import torch
@@ -17,6 +23,121 @@ def _shader(method, bins, group, rows):
     if function.thread_execution_width != 32 or function.max_threads_per_threadgroup < group:
         raise RuntimeError("TENEX Metal requires 32-lane SIMD groups and a supported threadgroup size")
     return lib
+
+
+_calibration = ContextVar("tenex_metal_calibration", default=None)
+
+
+@contextmanager
+def metal_groups(plan, *, calibrate=False):
+    """Keep calibration local to the calling pipeline and thread."""
+    token = _calibration.set((plan, calibrate))
+    try:
+        yield
+    finally:
+        _calibration.reset(token)
+
+
+def _hot_cell(bins, b, observations):
+    n, t, _ = bins.shape
+    # Bound the sample to 64 x 128 states. Wider tables need longer runs
+    # to amortize the extra SIMD reduction.
+    minimum = 128 if b <= 5 else 768
+    if observations < minimum:
+        return 0
+    probe = bins[::max(1, (n+63)//64), ::max(1, (t+127)//128), 0].numpy()
+    return int(2*np.count_nonzero(probe) < probe.size)
+
+
+def shared_histogram(bins, b, tau):
+    """Use the native output layout for dense tables without overriding compact paths."""
+    from tenex.kernels._loader import selected_aot
+
+    n, t, k = bins.shape
+    if b > 5 or bins.numel() >= 2**32 or t*k >= 2**31:
+        return None
+    native = selected_aot("te_cpu", ("compute", "compute_pairfree"))
+    if native is None or not hasattr(native, "apple_histogram_scores"):
+        return None
+    rows = bins.reshape(n, -1)
+    lag = tau*k
+    hot = _hot_cell(bins, b, (t-tau)*k)
+    root = str(Path(__file__).resolve().parents[1])
+
+    def score(data, group):
+        return native.apple_histogram_scores(data, lag, b, group, bool(hot), root)
+
+    group = _histogram_group(rows, b, lag, hot, score)
+    return score(rows, group).numpy()
+
+
+def _histogram_group(src, b, lag, hot, native_score=None):
+    n, length = src.shape
+    observations = length - lag
+    default = (32 if b <= 3 else 64) if b <= 5 and observations <= 2048 else 128
+    context = _calibration.get()
+    if context is None:
+        return default
+    plan, calibrate = context
+    key = (b, n, length, lag, hot)
+    if key in plan or not calibrate or b > 16 or n < 64:
+        return plan.get(key, default)
+    # Warm up and time the same backend that the plan will execute.
+    count = min(n * (n - 1), 32768, max(1024, (1 << 25) // observations))
+    if native_score is not None:
+        sample = src[:min(n, isqrt(count)+1)]
+
+        def probe(group):
+            return native_score(sample, group)
+    else:
+        args = (torch.empty(count, device="mps"), src, torch.zeros(2, device="mps", dtype=torch.int32),
+                n, length, lag, 0, 0)
+
+        def probe(group):
+            fn = _shader("histogram", b, group, hot).histogram
+            fn(*args, threads=count*group, group_size=group)
+            return args[0].cpu()
+
+    times = {}
+    for group in (128, 32, 64, 256):
+        actual = probe(group)
+        if group == 128:
+            ref = actual
+        elif not torch.allclose(actual, ref, rtol=1e-5, atol=1e-6):
+            continue
+        times[group] = []
+    order = list(times)
+    for _ in range(3):
+        for g in order:
+            start = perf_counter()
+            probe(g)
+            times[g].append(perf_counter() - start)
+        order = order[1:] + order[:1]
+    plan[key] = min(times, key=lambda g: median(times[g]))
+    return plan[key]
+
+
+def _adaptive_histogram(src, sizes, b, lag, hot):
+    n, length = src.shape
+    small = sizes.numpy() <= 4
+    m = int(small.sum())
+    if 4*m < 3*n:
+        return None
+    # O(n) metadata instead of materializing an O(n²) pair list.
+    layout = np.empty((n, 2), dtype=np.int32)
+    layout[:, 0] = np.concatenate((np.flatnonzero(small), np.flatnonzero(~small)))
+    layout[:, 1] = m
+    layout = torch.from_numpy(layout).to("mps")
+    out = torch.empty(n*(n-1), device="mps", dtype=torch.float32)
+    for mode, bins, count in ((2, 4, m*m), (3, b, n*n-m*m)):
+        if not count:
+            continue
+        group = _histogram_group(src, bins, lag, hot) if mode == 3 else (64 if length-lag <= 2048 else 128)
+        fn = _shader("histogram", bins, group, hot | 2).histogram
+        for start in range(0, count, 1 << 18):
+            size = min(count-start, 1 << 18)
+            fn(out, src, layout, n, length, lag, start, mode, threads=size*group, group_size=group)
+    return out.cpu().numpy()
 
 
 class MetalKernel(TEKernel):
@@ -76,14 +197,29 @@ class MetalKernel(TEKernel):
         # Flatten components in time order. The lag in this layout is tau * K.
         method, src, length, lag, rows, extra = self._input(
             bins.reshape(n, -1), int(tau) * components, int(b_max))
-        program = _shader(method, int(b_max), self.group, rows)
+        if method == "histogram":
+            rows = _hot_cell(bins, b_max, length-lag)
+            if (6 <= b_max <= 16 and 128 <= n <= 4096 and pairs is None and not offset
+                    and count == n*(n-1)):
+                adaptive = _adaptive_histogram(src, sizes, int(b_max), lag, rows)
+                if adaptive is not None:
+                    return adaptive
+            group = _histogram_group(src, int(b_max), lag, rows)
+        else:
+            group = self._group_size(rows)
+        program = _shader(method, int(b_max), group, rows)
         return self._dispatch(getattr(program, method), src, n, length, lag, rows, extra,
-                              int(b_max), offset, count, pairs)
+                              int(b_max), offset, count, pairs, group)
 
-    def _dispatch(self, launch, src, n, length, lag, rows, extra, b, offset, count, pairs):
+    def _group_size(self, rows):
+        return self.group
+
+    def _dispatch(self, launch, src, n, length, lag, rows, extra, b, offset, count, pairs, group):
         output = np.empty(count, dtype=np.float32)
         # Bound the dispatch grid and temporary output independently of n².
-        chunk = 1 << 18
+        # Use larger output tiles for the one-thread-per-pair binary shader.
+        individual = self.method == "binary" and rows == 1
+        chunk = 1 << (22 if individual else 18)
         scratch = torch.empty(min(count, chunk), device='mps', dtype=torch.float32)
         dummy = torch.zeros(2, device='mps', dtype=torch.int32)
         for start in range(0, count, chunk):
@@ -91,7 +227,8 @@ class MetalKernel(TEKernel):
             indices = dummy if pairs is None else pairs[start:start+size].to(
                 device='mps', dtype=torch.int32).contiguous()
             launch(scratch, src, indices, n, length, lag, offset + start if pairs is None else 0,
-                   int(pairs is not None), *extra, threads=size * self.group, group_size=self.group)
+                   int(pairs is not None), *extra, threads=size if individual else size * group,
+                   group_size=min(size, group) if individual else group)
             output[start:start+size] = scratch[:size].cpu().numpy()
         return output
 
@@ -110,14 +247,14 @@ class MetalExactKernel(MetalKernel):
         capacity = 8192 - self.group // 32
         rows = cells if cells <= capacity else 0
         extra = ()
-        if not rows and b <= 64:
+        if b <= 64 and (not rows or (b >= 6 and len(x) >= 256)):
             # Map each target's occupied (future, past) keys in ascending
             # order to dense rows. Keep the inverse for the host reducer.
             arr = x.numpy()
             keys = arr[:, lag:].astype(np.int32) * b + arr[:, :-lag]
             occupied = [np.unique(row) for row in keys]
             width = max(map(len, occupied))
-            if width * b <= capacity:
+            if width * b <= capacity and (not rows or 2 * width <= b*b):
                 rows = width * b
                 inverse = np.zeros((len(x), width), dtype=np.int32)
                 ids = np.empty_like(keys, dtype=np.int16)
@@ -127,7 +264,7 @@ class MetalExactKernel(MetalKernel):
                 extra = (torch.from_numpy(ids).to("mps"), torch.from_numpy(inverse).to("mps"))
         return "exact_counts", x.to("mps", torch.int16).contiguous(), x.shape[1], lag, rows, extra
 
-    def _dispatch(self, launch, src, n, length, lag, rows, extra, b, offset, count, pairs):
+    def _dispatch(self, launch, src, n, length, lag, rows, extra, b, offset, count, pairs, group):
         from tenex._cpu_math import cpu_math
         from tenex.kernels.cpu_kernel import _load_module
         reduce_counts = _load_module().reduce_joint_counts
@@ -137,22 +274,36 @@ class MetalExactKernel(MetalKernel):
         chunk = min(count, max(1, (1 << 23) // stride))
         output = np.empty(count, dtype=np.float32)
         dummy = torch.zeros(2, device="mps", dtype=torch.int32)
-        for start in range(0, count, chunk):
-            size = min(count - start, chunk)
-            indices = dummy if pairs is None else pairs[start:start+size].to(
-                device="mps", dtype=torch.int32).contiguous()
-            records = torch.empty((size, stride), dtype=torch.int32, device="mps")
-            launch(records, src, indices, n, length, lag, offset+start if pairs is None else 0,
-                   int(pairs is not None), stride, *extra, threads=size*self.group, group_size=self.group)
-            if rows:
-                counts = records.cpu()
-            else:
-                # MPS integer sort can round keys above 2**24. Sort the bits
-                # encoded by exact_counts.metal and undo the bias on the host.
-                ordered = records.view(torch.float32).sort(dim=1).values
-                counts = ordered.cpu().view(torch.int32).sub_(1 << 23)
-            output[start:start+size] = reduce_counts(counts, b, samples, not rows,
-                                                     cpu_math() != "fixed").numpy()
+        libm = cpu_math() != "fixed"
+
+        def finish(records, start):
+            output[start:start+len(records)] = reduce_counts(records, b, samples, not rows, libm).numpy()
+
+        # Overlap GPU counting with host reduction, keeping at most one
+        # previous chunk in flight. The caller owns all MPS operations.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = None
+            for start in range(0, count, chunk):
+                size = min(count - start, chunk)
+                indices = dummy if pairs is None else pairs[start:start+size].to(
+                    device="mps", dtype=torch.int32).contiguous()
+                records = torch.empty((size, stride), dtype=torch.int32, device="mps")
+                launch(records, src, indices, n, length, lag, offset+start if pairs is None else 0,
+                       int(pairs is not None), stride, *extra, threads=size*self.group, group_size=self.group)
+                if rows:
+                    records = records.cpu()
+                else:
+                    # MPS integer sort can round keys above 2**24. Sort the bits
+                    # encoded by exact_counts.metal and undo the bias on the host.
+                    ordered = records.view(torch.float32).sort(dim=1).values
+                    records = ordered.cpu().view(torch.int32).sub_(1 << 23)
+                    del ordered
+                if pending is not None:
+                    pending.result()
+                if start + size < count:
+                    pending = pool.submit(finish, records, start)
+                else:
+                    finish(records, start)
         return output
 
 
@@ -161,11 +312,16 @@ class MetalHistogramKernel(MetalKernel):
     method = "histogram"
     group = 128
 
+    def _group_size(self, rows):
+        return 64 if 0 < rows <= 64 else self.group
+
     def _input(self, x, lag, b):
-        # Plan before dispatch. When a dense histogram needs multiple passes,
-        # test whether only the occupied target transitions fit in one pass.
+        # Sparse short histories can benefit from compact histograms even
+        # when the entire dense cube would fit in threadgroup memory.
         length = x.shape[1] - lag
-        if (b * (b + 1)**2 > 8192 and length * max(b, len(x)) < 2**31):
+        large = b * (b + 1)**2 > 8192
+        sparse_candidate = b >= 6 and len(x) >= 256 and length >= 64
+        if (large or sparse_candidate) and length * max(b, len(x)) < 2**31:
             arr = x.numpy()
             hist = np.empty((len(arr), b*b), dtype=np.int32)
             for i, row in enumerate(arr):
@@ -175,7 +331,8 @@ class MetalHistogramKernel(MetalKernel):
             rows = int(active.max())
             past = hist.reshape(len(x), b, b).sum(axis=1)
             omitted = past.max(axis=1)
-            if (rows*b + b*b + self.group//32 <= 8192 and omitted.mean() >= length / 2):
+            if (rows*b + b*b + self.group//32 <= 8192 and omitted.mean() >= length / 2
+                    and (large or rows * 2 <= b*b)):
                 return self._compact(arr, lag, b, hist, past, rows, active, omitted)
         return self.method, x.to(device='mps', dtype=torch.int8).contiguous(), x.shape[1], lag, 0, ()
 
@@ -222,7 +379,12 @@ class MetalBinaryKernel(MetalKernel):
         arr = x.numpy()
         bits = np.packbits(np.concatenate((arr[:, :-lag], arr[:, lag:])), axis=1)
         bits = np.pad(bits, ((0, 0), (0, -bits.shape[1] % 4)))
-        return self.method, torch.from_numpy(bits.view(np.int32)).to('mps'), x.shape[1] - lag, 0, 0, ()
+        words = bits.view(np.int32)
+        # Adjacent lanes read adjacent source words at the same time index.
+        individual = words.shape[1] <= 32
+        if individual:
+            words = np.ascontiguousarray(words.T)
+        return self.method, torch.from_numpy(words).to('mps'), x.shape[1] - lag, 0, int(individual), ()
 
 
 def count_states(codes, totals):

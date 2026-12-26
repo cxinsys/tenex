@@ -59,14 +59,20 @@ print(pipe.explain(device="cuda"))
 # {'mode': 'staged_device', 'device': 'cuda:0', 'estimator': 'histogram', ...}
 ```
 
-The plan identifies which stages TENEX can run together.
+The returned dictionary identifies the device, estimator, transforms,
+selector and which stages TENEX can run together. It takes no input matrix,
+runs no kernels and reports no timings. Pass the same `device` to
+`pipe(data, device=...)` to execute the pipeline. Input-dependent kernel
+selection happens during that call.
 
 | Mode | Triggered when | Memory behavior |
 |---|---|---|
-| `native_trajectory` | `trajectory=...` is passed | Single C++/CUDA call (`run_device`): cell selection, stable sort, column gather, binning, TE, testing, DPI on one GPU |
+| `staged_trajectory` | Apple Silicon with `trajectory=...` | CPU lineage selection and stable sort, then histogram TE on the requested devices |
+| `host_gaussian_surrogate` | Apple Silicon with `GaussianTE` and `SurrogateTest` | Native CPU shifts and statistics, optional Metal and Core ML products |
+| `native_trajectory` | CUDA with `trajectory=...` | Single C++/CUDA call (`run_device`): cell selection, stable sort, column gather, binning, TE, testing, DPI on one GPU |
 | `native_surrogate` | Single GPU + `HistogramTE` + `SurrogateTest(shuffle="auto"\|"mirror"\|"circular", p_method="auto"\|"pooled")` | Single C++/CUDA call (`native_pipeline`) with device-resident outputs |
 | `native_gaussian_surrogate` | GPU(s) + `GaussianTE` + `SurrogateTest` | Native CUDA Gaussian surrogate kernels |
-| `native_point` | GPU(s) + `POINT` (standalone or after `HistogramTE`/`GaussianTE`) | Native CUDA POINT engine |
+| `native_point` | Apple Silicon CPU or CUDA GPU(s) + `POINT` (standalone or after `HistogramTE`/`GaussianTE`) | Native C++ or CUDA POINT engine |
 | `staged_device` | All other combinations (e.g. `NetworkDeconvolution`, `CLR`, `FDR`, `TRACE`, multi-GPU, CPU) | Stage-by-stage execution keeping `ScoreMatrix` and `GRN` tensors resident on device |
 
 > **Note on `NetworkDeconvolution(spectral_norm=...)`**:

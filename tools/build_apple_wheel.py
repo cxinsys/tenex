@@ -31,6 +31,7 @@ def inputs(te_only):
         files.update(native_files())
         # TENEX_METAL=1 compiles this Objective-C++ bridge outside CppExtension.
         files.add(Path("tenex/csrc/metal_hte.mm"))
+        files.add(Path("tenex/csrc/apple_device.mm"))
     else:
         files.add(Path("MANIFEST.in"))
     for path in (ROOT / "tenex").rglob("*"):
@@ -38,7 +39,7 @@ def inputs(te_only):
         if not path.is_file() or any(p.startswith(".") or p == "__pycache__" for p in name.parts):
             continue
         if name.parts[1] != "csrc":
-            if path.suffix in (".py", ".png") or path.name == "THIRD_PARTY_NOTICES":
+            if "Counts.mlpackage" in name.parts or path.suffix in (".py", ".png") or path.name == "THIRD_PARTY_NOTICES":
                 files.add(name)
         elif not te_only or path.suffix == ".metal" or (
                 name.parts[2] == "third_party" and len(name.parts) == 5

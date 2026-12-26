@@ -89,8 +89,7 @@ when the exact filter of the small inputs adds the group of the pooled
 samples of short segments), and the kernels of the shapes of each GEMM path
 family. The small inputs of a route
 check no plan of their own, since its bound counts them. They were measured
-for the builds pt215cu132, pt212cu132 and pt211cu128 (the wheels of the
-release workflow) on an RTX PRO 6000 Blackwell Max-Q (compute capability
+for the builds pt215cu132, pt212cu132 and pt211cu128 on an RTX PRO 6000 Blackwell Max-Q (compute capability
 12.0), a GeForce RTX 4090 (8.9) and a GeForce RTX 2080 Ti (7.5). There the
 first GPU route of a process read 0.52 to 1.68 GB of host memory with the
 probe file present and up to 2.01 GB without it (the most on the RTX PRO

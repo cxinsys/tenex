@@ -43,6 +43,33 @@ DeviceSpec = Union[
 SMALL_DATA_CUDA_THRESHOLD: int = 5_000_000
 
 
+def apple_silicon():
+    import sys
+    if sys.platform != "darwin":
+        return False
+    import platform
+    return platform.machine() == "arm64"
+
+
+def automatic_device(device):
+    return device is None or (isinstance(device, str) and device.strip().lower() == "auto")
+
+
+def apple_group(device):
+    """Recognize explicit Apple groups without changing CUDA lists or scalar requests."""
+    if not isinstance(device, (list, tuple)):
+        return ()
+    names = ("cpu", "metal", "coreml")
+    items = [d.strip().lower() if isinstance(d, str) else None for d in device]
+    if not any(d in names for d in items):
+        return ()
+    if len(items) < 2 or len(set(items)) != len(items) or not set(items).issubset(names):
+        raise ValueError("Apple device groups require two or three distinct names from cpu, metal, coreml")
+    if not apple_silicon():
+        raise RuntimeError("Apple device groups require Apple Silicon")
+    return tuple(name for name in names if name in items)
+
+
 def metal_requested(device):
     return isinstance(device, str) and device.strip().lower() == "metal"
 
@@ -197,7 +224,7 @@ def resolve_device(
         raise ValueError(f"{context} does not support MPS tensors. Move the input to the CPU with .cpu() first.")
     if isinstance(device, ResolvedDevice):
         res = device
-    elif device is None or (isinstance(device, str) and device.strip().lower() == "auto"):
+    elif automatic_device(device):
         if input_device is not None and input_device.type == "cuda":
             if not allow_cuda:
                 raise ValueError(f"{context} runs on CPU only, but the input is on {input_device}")
@@ -280,6 +307,8 @@ def resolve_device(
     elif isinstance(device, Sequence):
         if len(device) == 0:
             raise ValueError(f"{context}: device list must not be empty")
+        if apple_group(device):
+            raise ValueError(f"{context} does not support Apple device groups")
         all_gpus = _require_cuda(context)
         indices = [_parse_single_cuda_index(item, all_gpus, context) for item in device]
         if len(set(indices)) != len(indices):

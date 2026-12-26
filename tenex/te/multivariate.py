@@ -8,7 +8,7 @@ from typing import Union
 import numpy as np
 import torch
 
-from tenex._device import DeviceSpec
+from tenex._device import DeviceSpec, apple_group
 from tenex._log import verbose_mode
 from tenex.inference.nd import DEFAULT_ND_SCALE
 from tenex.io import ExpressionData
@@ -100,6 +100,7 @@ class MultivariateGaussianTE(TEEstimator):
         else:
             counts = data
 
+        group = apple_group(device)
         shape = tuple(int(s) for s in counts.shape) if hasattr(counts, "shape") else ()
         if len(shape) != 3:
             raise ValueError(
@@ -146,7 +147,7 @@ class MultivariateGaussianTE(TEEstimator):
             estimator="multivariate_gaussian",
             tau=int(self.tau),
             backend="native",
-            kernel="multivariate_gaussian",
+            kernel="multivariate_gaussian" + ("-" + "+".join(group) if group else ""),
             partial_correlation=mv.partial_correlation_device,
             p_values=mv.p_values_device,
             deconvolved=mv.deconvolved_matrix_device,

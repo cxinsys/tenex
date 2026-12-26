@@ -108,9 +108,7 @@ it is below `DBL_EPSILON`.
 
 The reference solve (`dgesv`, `dlange`, `dgecon` and `dgemm`) and the
 single-cluster SVD with at most 128 cells or at most 128 coordinates use a
-native reproduction of OpenBLAS 0.3.34 and LAPACK 3.12.0
-(`tenex/csrc/openblas_native`). The validated source-level fixtures match
-the reference bit for bit. Larger CPU SVDs use the pinned, verified DGESDD
+native reproduction of OpenBLAS 0.3.34 and LAPACK 3.12.0. Larger CPU SVDs use the pinned, verified DGESDD
 binary included in the TENEX wheel with one library thread. Numerical libraries
 are not discovered from NumPy, SciPy or system directories.
 
@@ -118,7 +116,7 @@ The cluster distances (the reference solve with its reciprocal condition
 numbers, the regularized policy and the simple distances), the
 positive-distance floor, the endpoint constraint, the cluster tree, the
 outgroup, the edge gains and the lineages use one implementation for the CPU
-and CUDA (`tenex/csrc/slingshot_geometry/`). The reference solve follows the
+and CUDA. The reference solve follows the
 operation order of the OpenBLAS 0.3.34 reproduction above, and on CUDA it
 runs in one thread per cluster pair; the graph steps run in single-thread
 kernels, the edge gains in one thread per tree edge. CPU and CUDA therefore
@@ -135,7 +133,7 @@ computed on the device as well, and the host reads only boolean flags.
 The first principal component of a single-cluster lineage (the column means
 of the member rows and DGESDD of the centered rows) follows the same
 reproduction for at most 128 cells or at most 128 coordinates. On CUDA it
-runs on the device (`tenex/csrc/slingshot_pc1/`) with the operation order of
+runs on the device with the operation order of
 the CPU path and the same bits. Only the diagonal factor and VT of the
 decomposition are formed on the device; U is not needed. The column sums of the means and the DNRM2 kernel of the Householder
 vectors are sequential binary80 reductions in the reference, so on CUDA each
@@ -145,9 +143,7 @@ the binary80 operations. The other steps over the cells run in parallel with
 the operation order of the reference kernels, except the rows of the DGEMV of
 the wide shape (at most 128 cells), each of which the reference evaluates as
 one chain over the coordinates; the bidiagonal SVD of at most 128 x 128 runs
-in one thread block. The host reads back one integer status record. Direct
-cuSOLVER and cuBLAS variants are
-compiled as diagnostic operators and are not selected by the public API.
+in one thread block. The host reads back one integer status record.
 Agreement of the principal axis up to its sign does not establish agreement
 of the pseudotime direction.
 
@@ -184,11 +180,10 @@ of the values).
 The cluster tree, the endpoint constraint, the outgroup (`omega`), the
 lineages, the curve projection, the tie means of the linear interpolation and
 the smoothing spline (`df = 5` and its prediction) are native C++ and
-CUDA implementations (`tenex/csrc/trajectory/`). The curve fitting stage
+CUDA implementations. The curve fitting stage
 (initial curves, weight updates, iterations, the shrinkage of nested lineages
 toward their average curves and the break rule of `allow_breaks`) is one
-native function on ATen tensors for both devices
-(`tenex/csrc/slingshot_curves/`). On the 11 real datasets of the reference
+native function on ATen tensors for both devices. On the 11 real datasets of the reference
 benchmark, with the stored reference shrinkage profile supplied as
 `shrinkage_profile`, they give the same bits as the Slingshot 2.20.0 reference
 on the CPU and on CUDA. These behaviors need a note:
@@ -211,12 +206,8 @@ on the CPU and on CUDA. These behaviors need a note:
 - If no cluster tree can have every requested end cluster as a leaf, TENEX
   raises a `RuntimeError` that names this condition; request fewer end
   clusters.
-- On CUDA, when cells have equal projection position keys, the projection
-  orders them on one CPU core with the host form of the order of the CPU
-  (standard library) sort (`curve_host_order.h`, including its depth-limit
-  step), so `curve_orders` and all other outputs equal the CPU result for every
-  key array. The tests `test_curve_host_order.py` check that routine against
-  the C++ standard library of the build on the host and on the device.
+- CUDA resolves tied projection positions on the CPU so that
+  `curve_orders` matches the CPU result.
 - The CUDA curve stage runs its long ordered chains on one CPU core with the
   code of the CPU path: the order of tied projection keys, the arc-length and
   squared-distance sums of every projection, the binary80 cumulative sum and
@@ -245,23 +236,10 @@ on the CPU and on CUDA. These behaviors need a note:
   same binary64 distance bound, visits the groups nearest first and skips
   those that the bound excludes, so that a point evaluates the segments near
   it instead of all of them (up to magnitude 1e100; above it every segment is
-  scanned). The segments of a leaf are evaluated by AVX-512, AVX2 or scalar
-  loops, chosen at run time (the developer hook `curve_isa` requests one of `scalar`, `avx2` or
-  `avx512`, and an unavailable request is an error), which apply the scalar operations to
-  four or eight segments at once (no fused multiply-add) and keep the same
-  first minimum. The selected segment is the one of the scan of all segments
-  (`test_curve_projection_culling.py`). The lineages of each curve iteration
-  and the members of each shrinkage group run on the threads of the caller,
-  each on one thread with the arithmetic of the sequential loop, so the
-  outputs do not depend on the thread count (`test_slingshot_cpu_threads.py`).
-  The order of the pseudotimes of a curve (stable, ties in increasing index) and
-  the sort of the pooling step of its smoothing spline come from the projection
-  order of the cells, along which the pseudotimes do not decrease: one counting
-  pass puts the cells of equal pseudotime in increasing index, which is the
-  stable order, in O(n) instead of a sort (checked, with the sort as before if
-  the order does not hold).
-  All outputs keep the bits of the CPU path
-  (`test_slingshot_cuda_host_steps.py`).
+  scanned). TENEX selects AVX-512, AVX2 or scalar loops at run time. All
+  three preserve the first minimum of a full scan. Lineages and shrinkage
+  groups can run in parallel without changing the result. Cells with equal
+  pseudotime retain increasing index order.
 
 The native host entry points of Slingshot, the exact Monocle 3 path, the
 approximate Monocle 3 core, DPT and PAGA run with the default floating-point state (round to nearest, no flush

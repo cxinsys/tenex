@@ -12,6 +12,9 @@
 // Each thread computes whole values (a pair of columns, a target, a series), so the values do not depend on the
 // number of threads.
 #include "torch_bindings.h"
+#ifdef TENEX_APPLE_NETWORK
+#include "apple_device.h"
+#endif
 #include "test_hooks.h"
 #include <torch/version.h>
 #include <ATen/Parallel.h>
@@ -1528,7 +1531,43 @@ struct MgteHostBackend {
             for (int64_t i = b0; i < b1; ++i) op(i);
         });
     }
-    void zero(void* data, size_t bytes) {
+#ifdef TENEX_APPLE_NETWORK
+    std::string root;
+    std::vector<std::string> devices;
+    void foreach(int64_t n, const gaussian_te::mgte_p::CrossPartOp &op) {
+        if (devices.empty())
+            return foreach<gaussian_te::mgte_p::CrossPartOp>(n, op);
+        const int64_t width = op.m + 2 * op.genes, t = op.t_eff;
+        TORCH_CHECK(width < INT_MAX && t < INT_MAX - 512, "Gaussian group too large");
+        const int64_t cells = n / (op.m * width);
+        // Limit additional packing to 32 MiB per batch, or one full cell.
+        const int64_t batch = width <= 1024 ? std::clamp<int64_t>((1 << 22) / t / (width + op.m), 1, 64) : 1;
+        std::vector<double> za, ub;
+        for (int64_t first = 0; first < cells;) {
+            int64_t count = std::min(batch, cells - first);
+            if (count < int64_t(devices.size()))
+                count = 1;
+            za.resize(count * op.m * t);
+            ub.resize(count * width * t);
+            for (int64_t i = 0; i < count; ++i) {
+                const auto cell = op.first_cell + first + i;
+                auto z = za.data() + i * op.m * t, b = ub.data() + i * width * t;
+                for (int64_t k = 0; k < t; ++k) {
+                    for (int64_t j = 0; j < op.m; ++j)
+                        z[j * t + k] = b[j * t + k] = op.z[(cell * t + k) * op.m + j];
+                    for (int64_t g = 0; g < op.genes; ++g) {
+                        b[(op.m + g) * t + k] = op.u[(cell * op.steps + op.first_future + k) * op.genes + g];
+                        b[(op.m + op.genes + g) * t + k] = op.u[(cell * op.steps + op.first_now + k) * op.genes + g];
+                    }
+                }
+            }
+            apple_te::grouped_cross(root, devices, za.data(), ub.data(), op.part + first * op.m * width, op.m, width,
+                                    t, false, count);
+            first += count;
+        }
+    }
+#endif
+    void zero(void *data, size_t bytes) {
         if (bytes > 0) std::memset(data, 0, bytes);
     }
     bool mixed = false;
@@ -1564,7 +1603,7 @@ multivariate_gaussian_host(
         const torch::Tensor& counts, const std::vector<int64_t>& sources, int64_t tau, int64_t burn_in,
         double half_life, int64_t pcs, const torch::Tensor& pca_rows, int64_t launch_cells, int64_t target_block,
         int64_t own_block, bool resident, int64_t gene_block, bool output_double, bool mixed, bool tests,
-        bool nd, float scale) {
+        bool nd, float scale, const std::string& root, const std::vector<std::string>& devices) {
     TORCH_CHECK_VALUE(counts.device().is_cpu() && counts.dim() == 3 && counts.size(1) <= INT32_MAX &&
                       counts.size(2) <= INT32_MAX && !sources.empty() && sources.size() <= size_t(counts.size(2)),
                       "invalid CPU count series or sources");
@@ -1575,6 +1614,13 @@ multivariate_gaussian_host(
     const hte::HostFpuScope fpu;
     MgteHostBackend backend;
     backend.mixed = mixed;
+#ifdef TENEX_APPLE_NETWORK
+    TORCH_CHECK_VALUE(devices.empty() || !mixed, "Apple device groups require float64 regression products");
+    backend.root = root;
+    backend.devices = devices;
+#else
+    TORCH_CHECK_VALUE(devices.empty(), "Apple device groups require Apple Silicon");
+#endif
     const auto rows = pca_rows.to(at::kCPU, at::kLong).contiguous();
     const std::vector<int64_t> pca(rows.data_ptr<int64_t>(), rows.data_ptr<int64_t>() + rows.numel());
     const double decay = half_life > 0.0 ? gaussian_te::fixed_math::exp(-0x1.62e42fefa39efp-1 / half_life) : 0.0;

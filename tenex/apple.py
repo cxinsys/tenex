@@ -1,4 +1,4 @@
-"""Explicit calibration for repeated, in-memory workflows on Apple Silicon."""
+"""Private benchmark helpers for repeated in-memory workflows on Apple Silicon."""
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -25,27 +25,30 @@ def _workload(expr):
 
 
 @dataclass(frozen=True)
-class ApplePlan:
+class _BenchmarkPlan:
     """A measured choice for one input shape. Calling it does no further tuning."""
     pipeline: Pipeline
-    device: str
+    device: str | tuple[str, ...]
     route: str
     workload: tuple
     measurements: tuple[tuple[str, tuple[float, ...]], ...]
     exact: bool
+    threadgroups: tuple = ()
 
     def explain(self):
         return dict(self.pipeline.explain(device=self.device), route=self.route, exact=self.exact,
-                    workload=self.workload, seconds=dict(self.measurements),
+                    workload=self.workload, threadgroups=self.threadgroups, seconds=dict(self.measurements),
                     median_seconds={k: median(v) for k, v in self.measurements})
 
     def __call__(self, data, *, variable_names=None, sources=None, keep_scores=False,
                  return_intermediates=False, profile=False, verbose=None):
         expr = normalize_input(data, variable_names=variable_names, sources=sources)
         if _workload(expr) != self.workload:
-            raise ValueError("Input shape, layout or source count changed. Run tune_apple again.")
-        return self.pipeline(expr, device=self.device, keep_scores=keep_scores,
-                             return_intermediates=return_intermediates, profile=profile, verbose=verbose)
+            raise ValueError("Input shape, layout or source count changed. Repeat calibration on the new input.")
+        from tenex.kernels.metal import metal_groups
+        with metal_groups(dict(self.threadgroups)):
+            return self.pipeline(expr, device=self.device, keep_scores=keep_scores,
+                                 return_intermediates=return_intermediates, profile=profile, verbose=verbose)
 
 
 def _routes(pipe, expr, exact, coreml):
@@ -73,6 +76,18 @@ def _routes(pipe, expr, exact, coreml):
     if isinstance(est, HistogramTE) and exact:
         metal = Pipeline((replace(est, kernel="Metal-Exact"), *pipe.steps[1:]))
     routes["metal"] = (metal, "metal")
+    if (isinstance(est, HistogramTE) and est.binarization is not None
+            and expr.sources is None and expr.segments is None and expr.segment_ids is None
+            and not isinstance(expr.values, (list, tuple)) and len(expr.shape) == 2
+            and 3 <= expr.n_vars <= 46340 and expr.n_vars * expr.n_samples <= 2**31 - 1):
+        from tenex.kernels.cpu_kernel import _load_module
+        from tenex._cpu_math import cpu_math
+        if cpu_math() == "fixed" and hasattr(_load_module(), "apple_grouped_scores"):
+            routes["cpu+metal"] = (pipe, ("cpu", "metal"))
+            if coreml:
+                routes["cpu+coreml"] = (pipe, ("cpu", "coreml"))
+                routes["metal+coreml"] = (pipe, ("metal", "coreml"))
+                routes["cpu+metal+coreml"] = (pipe, ("cpu", "metal", "coreml"))
     if coreml:
         binary = replace(est, kernel="CoreML-Binary")
         routes["coreml"] = (Pipeline((binary, *pipe.steps[1:])), "cpu")
@@ -108,7 +123,7 @@ def _verify(reference, result, exact):
         _check(getattr(reference, field), getattr(result, field), field, exact or field == "bins")
 
 
-def tune_apple(pipe, data, *, variable_names=None, sources=None, exact=True, coreml=False, repeats=3):
+def _calibrate(pipe, data, *, variable_names=None, sources=None, exact=True, coreml=False, repeats=3):
     """Check outputs once, then time the complete workflow in rotating order."""
     from tenex.kernels.backends import backends
     if type(repeats) is not int or repeats < 1:
@@ -119,13 +134,16 @@ def tune_apple(pipe, data, *, variable_names=None, sources=None, exact=True, cor
     workload = _workload(expr)
     routes = _routes(pipe, expr, exact, coreml)
     backends.get("metal").capabilities(())
+    from tenex.kernels.metal import metal_groups
+    groups = {}
     reference = None
     for key, (candidate, device) in routes.items():
-        result = candidate(expr, device=device, keep_scores=True)
+        with metal_groups(groups, calibrate=key == "metal" and not exact):
+            result = candidate(expr, device=device, keep_scores=True)
         if key == "cpu":
             reference = result
         else:
-            _verify(reference, result, exact or key == "coreml")
+            _verify(reference, result, exact or key != "metal")
         del result
     del reference
     times = {name: [] for name in routes}
@@ -134,10 +152,61 @@ def tune_apple(pipe, data, *, variable_names=None, sources=None, exact=True, cor
         for name in order:
             candidate, device = routes[name]
             start = perf_counter()
-            result = candidate(expr, device=device)
+            with metal_groups(groups):
+                result = candidate(expr, device=device)
             times[name].append(perf_counter() - start)
             del result
         order = order[1:] + order[:1]
     winner = min(times, key=lambda name: median(times[name]))
-    return ApplePlan(*routes[winner], winner, workload,
-                     tuple((k, tuple(v)) for k, v in times.items()), exact)
+    return _BenchmarkPlan(*routes[winner], winner, workload,
+                     tuple((k, tuple(v)) for k, v in times.items()), exact, tuple(groups.items()))
+
+
+def _benchmark_network(data, *, mode="histogram", route="cpu", tau=1, alpha=0.01, variable_names=None):
+    """One native call from dense ordered rows through FDR and DPI on Apple Silicon.
+
+    Pass one float32 series per variable. Modes are histogram (FSBW-L),
+    binary (detection), and gaussian (one history lag, analytic p-values).
+    Routes are cpu and metal, plus metal_exact for histogram/binary and
+    coreml, cpu_coreml, hybrid or triple for binary. No automatic conversion between estimators.
+    """
+    from pathlib import Path
+    import numpy as np
+    from tenex.inference.grn import GRN
+    from tenex.kernels.cpu_kernel import _load_module
+    from tenex.te.result import ScoreMatrix
+
+    expr = normalize_input(data, variable_names=variable_names)
+    if (expr.device.type != "cpu" or expr.is_sparse or expr.sources is not None or
+            expr.segments is not None or expr.segment_ids is not None or
+            isinstance(expr.values, (list, tuple)) or len(expr.shape) != 2):
+        raise ValueError("apple_network requires one dense CPU series with all variables as sources")
+    values = torch.as_tensor(expr.values)
+    if expr.layout == "samples_first":
+        values = values.T
+    if values.dtype != torch.float32:
+        raise TypeError("apple_network expects float32 input")
+    if type(tau) is not int or isinstance(alpha, bool):
+        raise ValueError("expected integer tau and numeric alpha")
+    names = expr.variable_names
+    if names is None:
+        names = np.arange(len(values)).astype(str)
+    if len(names) != len(values):
+        raise ValueError("variable_names must match the variable count")
+    module = _load_module()
+    if not hasattr(module, "apple_network"):
+        raise RuntimeError("apple_network requires an Apple Silicon wheel with the native bridge")
+    if mode == "gaussian":
+        from tenex.gaussian_te import _module
+        _module(False)  # Register the native Gaussian operator.
+    matrix, a, b, maximum, pre, weights, kept, trimmed = module.apple_network(
+        values, mode, route, tau, alpha, str(Path(__file__).resolve().parent))
+    fields = (dict(partial_correlation=a, p_values=b, history=1, source_lags=(0,))
+              if mode == "gaussian" else dict(bins=a, n_per_var=b, bin_max=maximum))
+    scores = ScoreMatrix(matrix, names, tau=tau, backend="native", kernel=route,
+                         estimator="gaussian" if mode == "gaussian" else "histogram",
+                         n_samples=values.shape[1]-tau, **fields)
+    return NetworkResult(method="fdr", scores=scores, backend="native",
+                         grn=GRN._from_pairs(names, kept, trimmed),
+                         pre_trim_grn=GRN._from_pairs(names, pre, weights),
+                         plan=dict(mode=mode, route=route, alpha=alpha, dpi_trim=True))

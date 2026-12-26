@@ -10,7 +10,7 @@ from typing import Any, Literal
 import numpy as np
 import torch
 
-from tenex._device import DeviceSpec, metal_requested, detect_input_device, resolve_device
+from tenex._device import apple_group, apple_silicon, automatic_device, DeviceSpec, metal_requested, detect_input_device, resolve_device
 from tenex._log import verbose_mode
 from tenex.inference import make_grn
 from tenex.inference.results import NetworkResult, POINTResult, SurrogateResult, TRACEResult
@@ -1267,7 +1267,8 @@ class POINT(Selector):
     """POINT stepwise conditional Transfer Entropy network inference (Lee, 2025).
 
     Operates directly on expression data (or via ``Pipeline([HistogramTE/GaussianTE, POINT])``).
-    Runs on one or more CUDA GPUs.
+    Runs on one or more CUDA GPUs or Apple Silicon. With automatic device
+    selection, large binary first scans can use Metal and Core ML.
     """
 
     density: Literal["histogram", "gaussian"] = "histogram"
@@ -1353,6 +1354,9 @@ class POINT(Selector):
         verbose: bool | None = None,
     ) -> POINTResult:
         eff_density = self.density if density_override is None else density_override
+        group = apple_group(device)
+        if group and eff_density != "histogram":
+            raise ValueError("Apple device groups require binary histogram POINT")
         expr = normalize_input(
             data,
             variable_names=variable_names,
@@ -1368,10 +1372,10 @@ class POINT(Selector):
             expr = series_from_segments(expr, "POINT")
         input_dev = detect_input_device(expr.values)
         resolved = resolve_device(
-            device,
+            "cpu" if group else device,
             input_device=input_dev,
             allow_multi=True,
-            allow_cpu=False,
+            allow_cpu=apple_silicon(),
             allow_cuda=True,
             context="POINT",
         )
@@ -1392,8 +1396,8 @@ class POINT(Selector):
                 data=raw_data,
                 variable_names=expr.variable_names,
                 sources=expr.sources,
-                accelerator="cuda",
-                devices=resolved.device_ids,
+                accelerator="auto" if resolved.type == "cpu" and automatic_device(device) else resolved.type,
+                devices=resolved.device_ids if resolved.is_cuda else None,
                 backend="native",
                 layout=engine_layout,
                 total_counts=expr.total_counts,
@@ -1440,10 +1444,11 @@ class POINT(Selector):
                     opts["segment_ids"] = expr.segment_ids
                 opts["segment_standardize"] = bool(self.segment_standardize)
 
+            engine._apple_group = group
             net = engine.infer_network(
                 "point",
                 density=eff_density,
-                devices=resolved.device_ids,
+                devices=resolved.device_ids if resolved.is_cuda else None,
                 verbose=None,
                 **opts,
             )

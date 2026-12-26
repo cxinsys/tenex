@@ -273,35 +273,10 @@ IDs and root indices aligned with the embedding rows.
 
 ## License notices
 
-TENEX uses [Apache-2.0](licensing.md). Third-party code retains its own
-license as detailed in `tenex/THIRD_PARTY_NOTICES`. Parts of
-`tenex.pseudotime` contain code ported or derived from permissively licensed
-projects, among them NumPy, SciPy (ARNAUD and ARPACK),
-scikit-learn, Scanpy, umap-learn, Numba, OpenBLAS, LAPACK, Arm
-Optimized Routines, and Sun fdlibm. Their notices and license texts are listed
-in `THIRD_PARTY_NOTICES`, which is installed as `tenex/THIRD_PARTY_NOTICES`.
-Each of these projects except Sun fdlibm also has a folder with its notice
-under `tenex/csrc/third_party/`. The fdlibm notice is kept in the header that
-follows that code (`tenex/csrc/trajectory/elementary/log1p.h`, entry 20 of
-`THIRD_PARTY_NOTICES`). Source files that follow such code name their origin
-and point to these notices. The binary80 arithmetic of
-`tenex/csrc/trajectory/curve` adapts Berkeley SoftFloat 3e and
-`tenex/csrc/trajectory/elementary` ports Arm Optimized Routines and Sun fdlibm
-(`log1p`; all notices are retained). The exact Monocle 3 path follows the control flow of Monocle 3
-(MIT). It compiles the Annoy headers (two comments shortened; on Windows the
-memory-mapped index paths are compiled out, other code unchanged)
-and uses modified adaptations of the Annoy index build and query code
-(Apache-2.0, entry 14 of `THIRD_PARTY_NOTICES`, with the changes stated in
-each file). The Slingshot path reproduces the results of Slingshot 2.20.0
-(Street et al., 2018) without including its code; Slingshot and the other
-methods reproduced this way are cited in [References](references.md). The random-number generator of the exact Monocle 3 path
-retains the notice of the CPython statistics module (PSF-2.0), and the PCG32 generator
-of its layout optimizer follows the PCG C library (MIT, entry 24 of
-`THIRD_PARTY_NOTICES`). The spectral start of
-the Monocle 3 UMAP step compiles the headers of Eigen 3.4.0 and Spectra 0.9.0
-(MPL-2.0, file-level copyleft: those files keep their license; entry 23 of
-`THIRD_PARTY_NOTICES` lists the one modified Spectra header and the Eigen
-files under Apache-2.0, BSD-3-Clause or other permissive notices).
+See [Licensing](licensing.md) for the terms of TENEX and bundled
+components, and [References](references.md#licensing-and-attribution)
+for method and software attribution. The installed package includes
+third-party license texts in `tenex/THIRD_PARTY_NOTICES`.
 
 ## CPU, CUDA, and reference benchmark
 

@@ -76,7 +76,7 @@ wheels for Python 3.12 and 3.13 and create a source archive. Select
 `desktop-cpu` for macOS and Windows CPU wheels or `full` for the complete
 CPU and CUDA matrix. These three choices upload test artifacts without publishing.
 
-On branch `0.2.1rc1`, the separate `testpypi` choice publishes the source
+On branch `0.2.1rc1`, enter `0.2.1rc2` as the version. The `testpypi` choice publishes the source
 archive and native CPU wheels after Linux, macOS and Windows checks pass.
 It uses the `testpypi` environment and the TestPyPI trusted publisher for
 `cxinsys/tenex` and `build-wheels.yml`. Do not tag a release candidate.
@@ -111,6 +111,17 @@ Each published release has separate CPU and CUDA indexes under
 `whl/vX.Y.Z/<line>/`. Preserve the legacy unversioned paths and previously
 published tags and assets. For build-only runs, select a branch with the
 updated workflow. Archived tags retain their original workflows.
+
+### Apple Silicon builds
+
+Rerun `python tools/build_apple_wheel.py` after edits. Set `MAX_JOBS` to limit
+Ninja workers per extension and `--out` to choose the wheel destination.
+Use `--fresh` after changing external headers or toolchains.
+
+To regenerate the bundled count model, install coremltools 9 and run
+`python tools/build_apple_counts.py /path/to/Counts.mlpackage` with a new
+output path. Compare the model with `tenex/assets/Counts.mlpackage` before
+replacing it. Package identifiers and conversion dates can differ.
 
 ## Coding conventions
 

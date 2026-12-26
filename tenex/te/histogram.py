@@ -8,7 +8,7 @@ from typing import Literal
 import numpy as np
 import torch
 
-from tenex._device import metal_requested
+from tenex._device import apple_group, apple_silicon, automatic_device, metal_requested
 from tenex._device import DeviceSpec, detect_input_device, maybe_warn_small_cuda, resolve_device
 from tenex._log import verbose_mode
 from tenex.io import normalize_input
@@ -123,11 +123,14 @@ class HistogramTE(TEEstimator):
         expr = series_from_segments(expr, "HistogramTE")
         input_dev = detect_input_device(expr.values)
         # Metal computes TE from host bins and returns a host ScoreMatrix.
+        group = apple_group(device)
+        if group and (self.backend == "native" or self.kernel is not None or expr.sources is not None):
+            raise ValueError("Apple device groups require all sources, no kernel override and backend='auto' or 'torch'")
         metal = metal_requested(device)
         if metal and self.backend == 'native':
             raise ValueError("Metal requires backend='torch' or 'auto'")
         resolved = resolve_device(
-            "cpu" if metal else device,
+            "cpu" if metal or group else device,
             input_device=input_dev,
             allow_multi=True,
             allow_cpu=True,
@@ -227,7 +230,7 @@ class HistogramTE(TEEstimator):
                 raw_data = raw_data.T
                 engine_layout = "variables_first"
 
-            engine_backend = "torch" if metal else self.backend
+            engine_backend = "torch" if metal or group else self.backend
             if engine_backend == "auto":
                 engine_backend = "native"
                 if resolved.type == "mps":
@@ -235,15 +238,17 @@ class HistogramTE(TEEstimator):
                     if not supports_native(self.binning, self.binarization, self.binning_backend,
                                            self.binarization_backend):
                         engine_backend = "torch"
+            apple_auto = resolved.is_cpu and automatic_device(device) and apple_silicon()
             engine = TransferEntropyEngine(
                 data=raw_data,
                 variable_names=expr.variable_names,
                 sources=expr.sources,
-                accelerator="metal" if metal else resolved.type,
+                accelerator="auto" if apple_auto else "metal" if metal else resolved.type,
                 devices=resolved.device_ids if resolved.is_cuda else "auto",
-                backend=engine_backend,
                 layout=engine_layout,
+                **({} if apple_auto and self.backend == "auto" else {"backend": engine_backend}),
             )
+            engine._apple_group = group
             res = engine.compute(
                 profile=profile,
                 verbose=None,
