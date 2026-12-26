@@ -11,7 +11,7 @@
 // Monocle 3 principal-point graph is copied to host memory for its traversal.
 
 #include <ATen/Parallel.h>
-#include <torch/extension.h>
+#include "torch_bindings.h"
 
 #include "dpt_arnaud/dpt_arnaud_torch.h"
 
@@ -2341,6 +2341,14 @@ std::tuple<Tensor, Tensor> slingshot_curve_accessors_native(
                     weight_values[cell * lineages + lineage]);
             }
             const double denominator = static_cast<double>(row_total);
+            // Match the reference and the CUDA accessor. ARM 0/0 has the opposite NaN sign.
+            if (denominator == 0.0 || std::isnan(denominator)) {
+                const double nan = -std::numeric_limits<double>::quiet_NaN();
+                for (int64_t lineage = 0; lineage < lineages; ++lineage)
+                    probability_values[cell * lineages + lineage] = nan;
+                averaged_values[cell] = nan;
+                continue;
+            }
             ReferenceFloat weighted_total = 0.0L;
             for (int64_t lineage = 0; lineage < lineages; ++lineage) {
                 const int64_t index = cell * lineages + lineage;

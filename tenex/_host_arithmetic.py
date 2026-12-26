@@ -12,6 +12,7 @@ is made from the bits of its values at run time, never from a float literal."""
 import ctypes
 import functools
 import struct
+import sys
 import threading
 
 
@@ -21,7 +22,6 @@ def _probe():
     return (struct.unpack('<d', (1).to_bytes(8, 'little'))[0],
             struct.unpack('<d', (0x0010000000000000).to_bytes(8, 'little'))[0])
 
-_FE_DFL_ENV = ctypes.c_void_p((1 << 64) - 1)        # glibc and musl: ((const fenv_t *) -1)
 _state = threading.local()
 _library = []
 _pool_module = []
@@ -45,14 +45,26 @@ def _fenv():
             library = ctypes.CDLL(None)
             library.fegetenv.argtypes = [ctypes.c_void_p]
             library.fesetenv.argtypes = [ctypes.c_void_p]
+            # Darwin defines FE_DFL_ENV as &_FE_DFL_ENV, a real object in
+            # libSystem. Passing the glibc/musl sentinel there faults in fesetenv.
+            if sys.platform == "darwin":
+                library.default_env = ctypes.byref(ctypes.c_char.in_dll(library, "_FE_DFL_ENV"))
+            elif sys.platform.startswith("linux"):
+                library.default_env = ctypes.c_void_p(-1)
+            else:
+                library = None
             _library.append(library)
-        except (OSError, AttributeError):
+        except (OSError, AttributeError, ValueError):
             _library.append(None)
     return _library[0]
 
 
 def _pool():
     """The host extension of the pseudotime module (enter_pool_arithmetic, exit_pool_arithmetic), or None."""
+    # The macOS wheel has no OpenMP worker scope. Its native check always
+    # returns true. Avoid loading the trajectory extension for TE calls.
+    if sys.platform == "darwin":
+        return None
     if not _pool_module:
         try:
             from tenex.pseudotime._ext import _load
@@ -127,7 +139,7 @@ class default_host_arithmetic:
             return self
         library = _fenv()
         saved = ctypes.create_string_buffer(512)            # (fenv_t: 28 bytes on x86-64, 280 on aarch64)
-        if library is not None and library.fegetenv(saved) == 0 and library.fesetenv(_FE_DFL_ENV) == 0 \
+        if library is not None and library.fegetenv(saved) == 0 and library.fesetenv(library.default_env) == 0 \
                 and not flushes_subnormals():
             self._saved = saved
         else:

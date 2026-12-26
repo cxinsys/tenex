@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex import _hooks
 from pairwise_reference import reference_moments
 from pairwise_reference import reference_pairwise_sum

@@ -114,8 +114,8 @@ inline int& host_loop_depth() {
 // the files cpu.max "<quota|max> <period>"), else v1 (the line whose controllers name cpu, the files
 // cpu.cfs_quota_us and cpu.cfs_period_us under <mount>/cpu or <mount>/cpu,cpuacct). The path in `self` is relative to
 // the root of the cgroup namespace of the process, which is also the root of its mount.
+// Keep parsing independent of the host OS. Only usable_cpus() on Linux probes the real mount.
 inline int cgroup_cpu_limit(const char* self, const char* mount) {
-#if defined(__linux__)
     const auto read_text = [](const std::string& path, std::string* text) {
         FILE* f = std::fopen(path.c_str(), "r");
         if (f == nullptr) return false;
@@ -191,11 +191,6 @@ inline int cgroup_cpu_limit(const char* self, const char* mount) {
         path = slash == 0 || slash == std::string::npos ? std::string("/") : path.substr(0, slash);
     }
     return fewest;
-#else
-    (void)self;
-    (void)mount;
-    return -1;
-#endif
 }
 
 // The CPUs that this process may use: its CPU affinity (Linux), bounded by the CPU quota of its cgroup or of an

@@ -44,7 +44,7 @@ def test_host_order_matches_host_std_sort(tmp_path):
     target = tmp_path / "host_order_test"
     # System tools first, as for the other native tests: some environments put a
     # linker first in PATH that does not match the system C library.
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run(
         [compiler, "-std=c++17", "-O2", "-ffp-contract=off", "-pthread",
          "-I", str(ROOT / "tenex" / "csrc" / "trajectory"),
@@ -64,8 +64,9 @@ def test_device_host_order_matches_host_std_sort(tmp_path):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("CUDA device unavailable")
-    nvcc = Path(os.environ.get("CUDA_HOME", "/usr/local/cuda")) / "bin" / "nvcc"
-    if not nvcc.exists():
+    cuda_home = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH")
+    nvcc = shutil.which("nvcc", path=str(Path(cuda_home) / "bin") if cuda_home else None)
+    if nvcc is None:
         pytest.skip("nvcc unavailable")
     # The host compiler of nvcc for the extension builds: CUDAHOSTCXX, else the C++ compiler of the environment.
     host_compiler = os.environ.get("CUDAHOSTCXX") or _compiler()
@@ -73,7 +74,7 @@ def test_device_host_order_matches_host_std_sort(tmp_path):
         pytest.skip("no C++ compiler available")
     major, minor = torch.cuda.get_device_capability()
     target = tmp_path / "host_order_device_test"
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run(
         [str(nvcc), f"-ccbin={host_compiler}", "-std=c++17", "-O3", "--fmad=false",
          "-Xcompiler=-ffp-contract=off", f"-arch=sm_{major}{minor}",
@@ -87,7 +88,8 @@ def test_device_host_order_matches_host_std_sort(tmp_path):
     # The host compiler links, with its own linker and C library (the linker that a toolkit of a Conda environment
     # brings can be older than the C library of the system).
     import runpy
-    _, libraries = runpy.run_path(str(ROOT / "tenex" / "_cuda_toolkit.py"))["cuda_toolkit_paths"](str(nvcc.parents[1]))
+    toolkit = cuda_home or Path(nvcc).resolve().parents[1]
+    _, libraries = runpy.run_path(str(ROOT / "tenex" / "_cuda_toolkit.py"))["cuda_toolkit_paths"](toolkit)
     link = subprocess.run(
         [host_compiler, str(target) + ".o", "-o", str(target)]
         + [f"-L{directory}" for directory in libraries] + ["-lcudart_static", "-ldl", "-lrt", "-lpthread"],

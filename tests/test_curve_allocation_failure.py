@@ -41,7 +41,7 @@ def test_failing_allocation_ends_with_a_status(tmp_path, threads, pool):
                curve / "curve_projection.cpp", curve / "curve_leaf.cpp",
                curve / "curve_leaf_avx2.cpp", curve / "curve_leaf_avx512.cpp"]
     target = tmp_path / "curve_allocation_failure_test"
-    environment = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    environment = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run(
         [compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math", "-fopenmp",
          "-I", str(CSRC / "trajectory"), *map(str, sources), "-o", str(target)],

@@ -26,13 +26,13 @@ replayed so that the same tied neighbor is kept.
 from __future__ import annotations
 
 import operator
+import sys
 
 import numpy as np
 import torch
 
 from tenex.pseudotime._arguments import LARGEST_INTEGER
 from tenex.pseudotime._arguments import coordinates
-from tenex.pseudotime._arguments import default_device
 from tenex.pseudotime._arguments import input_device
 from tenex.pseudotime._arguments import integer
 from tenex.pseudotime._arguments import require_finite_before_device
@@ -55,6 +55,7 @@ _DDOT_KERNELS = {
     'haswell_scalar': 3,
     'skylakex_vectorized': 4,
     'haswell_vectorized': 5,
+    **({'apple_dot': 6} if sys.platform == 'darwin' else {}),
 }
 _STRATEGIES = ('auto', 'parallel_on_X', 'parallel_on_Y')
 
@@ -259,6 +260,8 @@ def knn(data, n_neighbors: int, *, device: str | torch.device | None = None,
         with scalar FMA tails; append ``"_scalar"`` for unfused scalar tails
         or ``"_vectorized"`` for GCC-vectorized tails. None selects the
         fixed SkylakeX FMA reference order, without detecting SciPy's BLAS.
+        On macOS, ``"apple_dot"`` uses PyTorch CPU double dot for the row
+        norms when comparing with an Accelerate reference.
     n_threads, chunk_size, strategy
         OpenMP threads and ``pairwise_dist_chunk_size`` (integers from 1 to
         2**63 - 1) and ``pairwise_dist_parallel_strategy`` (``"auto"``,

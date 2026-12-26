@@ -1,86 +1,155 @@
-# Installation
+# Install TENEX { #installation }
 
-These instructions target the 0.2.1 API. Check [Releases](https://github.com/cxinsys/tenex/releases)
-for a wheel that matches your platform and Python version. If none is available,
-[build the checkout from source](#build-from-source-and-troubleshooting).
-The 0.1.0 package has a different API.
+Install the `tnx` package and import it as `tenex`. Choose **one**
+configuration below. Install PyTorch first, then install the matching
+TENEX wheel.
 
-## Requirements
+!!! note "Published wheels and development builds"
+    The commands below install published wheels. To use CPU support for
+    mGTE, multi-GPU mGTE or mHTE, disk-backed Gaussian scoring or the CUDA
+    reference option for Monocle 3, [build from the current checkout](#development-features).
+    The [TestPyPI candidate](https://github.com/cxinsys/tenex/blob/0.2.1rc1/INSTALL.md) uses
+    [Apache-2.0](licensing.md). Published wheels in these examples retain
+    their [original license](https://github.com/cxinsys/tenex/blob/v0.2.1/LICENSE).
 
-| Requirement | Version |
-|-------------|---------|
-| Python | >= 3.10 |
-| PyTorch | Matching the major/minor version of the selected wheel |
-| NVIDIA driver | CUDA builds only, compatible with the selected CUDA wheel |
-| OS | Linux x86_64 and Windows x86_64 (GPU & CPU wheels), macOS arm64/x86_64 (CPU wheels) |
+<a id="requirements"></a>
 
-## Pre-built wheels (recommended)
+## Create an environment
 
-PyTorch is required at runtime but is intentionally not a hard dependency for
-CUDA wheels, so that you control which CUDA build is installed. Install it
-first, then install TENEX with PyPI kept as the primary index (so NumPy, SciPy,
-and the other runtime dependencies resolve normally) and the TENEX wheel index
-added as an extra source.
+Use 64-bit CPython 3.10–3.13. Intel Macs support Python 3.10–3.12.
+In a new project directory, create and activate an environment.
 
-```bash
-# CUDA 13.2 (cu132), Linux or Windows
-# Step 1: install PyTorch (Python 3.11–3.13; on Python 3.10 use torch==2.12.1)
-pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
-# Step 2: install TENEX from the matching CUDA sub-index
-# For Python 3.10 use tnx==0.2.1+pt212cu132 with torch==2.12.1
-pip install "tnx==0.2.1+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
+=== "Linux or macOS"
 
-# CUDA 12.8 (cu128), Linux or Windows, for drivers older than CUDA 13
-# Step 1: install PyTorch (Python 3.10–3.13)
-pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
-# Step 2: install TENEX from the matching CUDA sub-index
-pip install "tnx==0.2.1+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
-```
+    ```bash
+    python3 -m venv .venv
+    source .venv/bin/activate
+    ```
 
-Use the same CUDA line in both URLs. The release workflow targets
-Linux x86_64 and Windows x86_64, for the CUDA lines `cu132` and `cu128`, each
-for Python 3.10–3.13:
+=== "Windows PowerShell"
 
-| Platform | CUDA line | PyTorch | Python |
-|----------|-----------|---------|--------|
-| Linux x86_64, Windows x86_64 | `cu132` | 2.15.0 | 3.11–3.13 |
-| Linux x86_64, Windows x86_64 | `cu132` | 2.12.1 | 3.10 |
-| Linux x86_64, Windows x86_64 | `cu128` | 2.11.0 | 3.10–3.13 |
+    ```powershell
+    py -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    ```
 
-CPU AOT wheels (Linux x86_64, Windows x86_64, macOS arm64, macOS x86_64) contain
-optimized C++ TE and CPU pseudotime kernels without requiring any system
-BLAS/LAPACK library. There is no universal `py3-none-any` wheel. On a platform
-without a CPU wheel, follow the CPU source build instructions below.
+<a id="pre-built-wheels-recommended"></a>
 
-## How the wheels are distributed
+## Pre-built wheels
 
-GitHub Actions attaches the CPU and CUDA wheels to the
-[GitHub Release](https://github.com/cxinsys/tenex/releases/tag/v0.2.1).
-The versioned indexes on GitHub Pages link directly to these files.
-Choose `cpu`, `cu128` or `cu132` to match your PyTorch build.
-Publishing a CPU wheel and source archive to PyPI requires separate approval.
+For an NVIDIA GPU on Linux or Windows x86-64, run `nvidia-smi` and choose
+a CUDA version supported by your driver. The wheel includes compiled
+kernels. If you have no NVIDIA GPU, choose the CPU or macOS tab.
 
-For CPU use, first install the [matching PyTorch build](https://github.com/cxinsys/tenex/blob/main/INSTALL.md#4-cpu-only-no-gpu).
-Use PyTorch 2.12.1 on Linux, Windows and Apple silicon. Intel Macs require
-PyTorch 2.2.2 and NumPy 1.x. Then run
+=== "CUDA 13.2"
 
-```bash
-pip install "tnx==0.2.1" --only-binary=tnx --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
-```
+    For Python 3.11–3.13, use PyTorch 2.15.0.
+
+    ```bash
+    python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
+    python -m pip install "tnx==0.2.1+pt215cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
+    ```
+
+    For Python 3.10, use this pair instead.
+
+    ```bash
+    python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cu132
+    python -m pip install "tnx==0.2.1+pt212cu132" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu132/
+    ```
+
+=== "CUDA 12.8"
+
+    For Python 3.10–3.13, use PyTorch 2.11.0.
+
+    ```bash
+    python -m pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+    python -m pip install "tnx==0.2.1+pt211cu128" --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cu128/
+    ```
+
+=== "CPU"
+
+    On Linux or Windows x86-64, use the CPU build of PyTorch.
+
+    ```bash
+    python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
+    python -m pip install "tnx==0.2.1" --only-binary=tnx --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
+    ```
+
+=== "Apple silicon"
+
+    For experimental GPU scoring, see [Apple silicon from source](#apple-silicon-from-source).
+
+    Use a native arm64 Python interpreter. This wheel runs on the CPU.
+
+    ```bash
+    python -m pip install torch==2.12.1
+    python -m pip install "tnx==0.2.1" --only-binary=tnx --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
+    ```
+
+=== "Intel Mac"
+
+    Use Python 3.10–3.12, PyTorch 2.2.2, and NumPy 1.x.
+
+    ```bash
+    python -m pip install torch==2.2.2 "numpy<2"
+    python -m pip install "tnx==0.2.1" --only-binary=tnx --extra-index-url https://cxinsys.github.io/tenex/whl/v0.2.1/cpu/
+    ```
 
 ## Verify the installation
 
+Run a small computation to exercise the compiled extension. For a CPU
+installation, set `device = "cpu"`.
+
 ```python
 import tenex as tnx
+import torch
 
-print(tnx.__version__)  # 0.2.1
-print([k.name for k in tnx.kernels.registered_kernels()])
-# ['GEMM-B2', 'Full-SMEM', 'Adaptive-SMEM', 'CPU-Kernel', 'Scatter-Add']
+device = "cuda"
+x = torch.randn(3, 100, device=device)
+scores = tnx.HistogramTE()(x, device=device)
+print(scores.device, tuple(scores.shape))
 ```
+
+Check that the device matches your selection and the shape is `(3, 3)`.
+Continue to the [quick start](quickstart.md) to interpret an edge.
+
+## How the wheels are distributed
+
+The links above use versioned indexes that point to assets attached to
+[GitHub Releases](https://github.com/cxinsys/tenex/releases). Leave the
+default Python package index enabled for dependencies. A CPU wheel
+contains compiled extensions. Match its operating system, architecture,
+Python version, and PyTorch version to your environment.
 
 ## Build from source and troubleshooting
 
-For source builds, explicit development JIT, CPU-only mode, the full wheel matrix,
-and troubleshooting, see
-[`INSTALL.md`](https://github.com/cxinsys/tenex/blob/main/INSTALL.md) in the
-repository.
+For a custom build, follow the compiler, PyTorch, and platform instructions
+in [INSTALL.md](https://github.com/cxinsys/tenex/blob/0.2.1rc1/INSTALL.md).
+If a command fails, check [common installation errors](troubleshooting.md).
+
+### Apple silicon from source
+
+Use a native arm64 Python environment, Xcode and its Metal toolchain.
+Check the compiler with `xcrun -sdk macosx metal --version`. If it is
+missing, install the Metal toolchain in Xcode. From the repository root, run
+
+```bash
+python -m pip install torch==2.12.1 "setuptools>=77" ninja pytest
+export TENEX_CPU_ONLY=1 TENEX_METAL=1
+python -m pip install --no-build-isolation -e .
+python -c "import torch; assert torch.backends.mps.is_available()"
+python -m pytest -q tests/test_metal.py
+python benchmarks/metal_hte.py
+```
+
+`TENEX_CPU_ONLY=1` excludes CUDA. `TENEX_METAL=1` embeds the compiled Metal
+library in the native extension. The benchmark checks output agreement,
+warms both paths and prints synchronized wall times for five runs per
+backend. See [Apple GPU scoring](compute.md#apple-gpu-scoring) for limits.
+
+<a id="development-features"></a>
+
+### Building from a checkout
+
+Follow the source build instructions in `INSTALL.md` in the checkout that you intend to use. Build in a separate environment and
+record `git rev-parse HEAD` to identify the source commit.

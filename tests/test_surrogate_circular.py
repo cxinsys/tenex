@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex.inference.surrogate_testing import _shift_gather
 from tenex.inference.surrogate_testing import _shift_index
 from tenex.inference.surrogate_testing import _shift_offsets

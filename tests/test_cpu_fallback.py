@@ -8,7 +8,8 @@ def test_import():
     import re
     from tenex import __version__
     from tenex.transferentropy import TransferEntropyEngine
-    assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)
+    assert callable(TransferEntropyEngine)
+    assert re.fullmatch(r"\d+\.\d+\.\d+(?:rc[1-9][0-9]*)?", __version__)
 
 
 def test_kernel_registry():
@@ -106,12 +107,10 @@ def test_clear_cache():
 def test_unsigned_dtypes_of_every_pytorch_version():
     """Paths that name the unsigned 16, 32 and 64-bit types (torch.uint16 and wider exist from PyTorch 2.3; the Intel
     macOS wheel is tested with PyTorch 2.2): a uint16 array becomes a tensor with its values, a uint16 output goes back
-    to the device with its values, numeric cluster labels of a CPU tensor are coded, and a CPU call of
-    multivariate_gaussian_te reaches its device check."""
+    to the device with its values, and a CPU call of
+    multivariate_gaussian_te returns zero for constant counts."""
     from tenex._result import ensure_tensor
     from tenex.multivariate import multivariate_gaussian_te
-    from tenex.pseudotime._paga import _numeric_labels
-    from tenex.pseudotime._slingshot import _cluster_codes
     from tenex.result import _Resident
 
     values = np.array([0, 7, 65535], dtype=np.uint16)
@@ -119,6 +118,21 @@ def test_unsigned_dtypes_of_every_pytorch_version():
     held = _Resident(values.copy())
     held.restore_device(torch.device("cpu"))
     assert held.device.to(torch.int64).tolist() == [0, 7, 65535]
+    scores = multivariate_gaussian_te(np.ones((2, 6, 3), dtype=np.int32), [0], device="cpu")
+    np.testing.assert_array_equal(scores.matrix, np.zeros((1, 3)))
+
+
+def test_unsigned_pseudotime_cluster_labels():
+    """Full wheels code integer labels. TE-only wheels must report the missing extension."""
+    from tenex._ext import TE_ONLY
+    from tenex.pseudotime._paga import _numeric_labels
+    from tenex.pseudotime._slingshot import _cluster_codes
+
+    if TE_ONLY:
+        with pytest.raises(RuntimeError, match="Pseudotime is unavailable in the Apple TE-only wheel"):
+            _cluster_codes(torch.tensor([2, 0, 1, 2]), torch.device("cpu"))
+        return
+
     # every integer label type of this PyTorch (torch.uint16, uint32 and uint64 where they exist), on the CPU and on a
     # CUDA device (the coding through the signed view of the same width): the labels and codes of int64 labels
     wide = [getattr(torch, name) for name in ("uint16", "uint32", "uint64") if hasattr(torch, name)]
@@ -136,5 +150,3 @@ def test_unsigned_dtypes_of_every_pytorch_version():
         top = torch.tensor([2 ** 63, 1], dtype=torch.uint64)
         with pytest.raises(ValueError, match="above 2\\*\\*63 - 1"):
             _numeric_labels(top)
-    with pytest.raises(ValueError, match="requires a CUDA device"):
-        multivariate_gaussian_te(np.ones((2, 6, 3), dtype=np.int32), [0], device="cpu")

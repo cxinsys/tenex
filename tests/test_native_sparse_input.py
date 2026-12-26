@@ -204,7 +204,6 @@ def test_multi_gpu_from_sparse_rows():
 
 
 def test_engine_keeps_sparse_input_sparse():
-    import tenex as tnx
 
     x = _counts(seed=29, n=40, t=600)
     names = _names(x.shape[0])
@@ -223,7 +222,6 @@ def test_engine_keeps_sparse_input_sparse():
 
 def test_engine_sparse_anndata_variables_first():
     anndata = pytest.importorskip("anndata")
-    import tenex as tnx
 
     x = _counts(seed=31, n=30, t=400)
     adata = anndata.AnnData(X=sp.csr_matrix(x.T))           # cells x genes
@@ -240,7 +238,6 @@ def test_engine_sparse_anndata_variables_first():
 def test_total_counts_of_sparse_input_from_the_stored_values():
     """The total counts of each sample from sparse engine data are summed through the stored values (the engine
     stays sparse) and equal those of the dense data."""
-    import tenex as tnx
 
     rng = np.random.default_rng(4)
     x = rng.poisson(0.4, size=(30, 200)).astype(np.float32)

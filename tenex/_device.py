@@ -5,7 +5,9 @@ All TENEX public entry points share a single ``device`` convention:
 - ``None`` or ``"auto"``: stay on the input's CUDA device if the input is
   already on CUDA; otherwise select the current CUDA device if available
   (when CUDA is allowed), else CPU.
+- ``"metal"``: opt-in staged execution on Apple Silicon for supported estimators and transforms.
 - ``"cpu"`` / ``torch.device("cpu")``: force CPU execution.
+- ``"mps"``: explicitly request Apple Metal for pairwise HistogramTE.
 - ``"cuda"``: current default CUDA GPU (single GPU).
 - ``"cuda:i"`` / ``i`` (int) / ``torch.device("cuda", i)``: specific single GPU.
 - ``[0, 1]`` / ``["cuda:0", "cuda:1"]``: explicit multi-GPU list.
@@ -41,6 +43,10 @@ DeviceSpec = Union[
 SMALL_DATA_CUDA_THRESHOLD: int = 5_000_000
 
 
+def metal_requested(device):
+    return isinstance(device, str) and device.strip().lower() == "metal"
+
+
 class SmallDataCUDAWarning(UserWarning):
     """Advisory warning when running CUDA on a small dataset where CPU may be faster."""
 
@@ -49,7 +55,7 @@ class SmallDataCUDAWarning(UserWarning):
 class ResolvedDevice:
     """Validated target device(s) for a TENEX operation."""
 
-    type: Literal["cpu", "cuda"]
+    type: Literal["cpu", "cuda", "mps"]
     indices: tuple[int, ...] = ()
 
     @property
@@ -66,13 +72,13 @@ class ResolvedDevice:
 
     @property
     def primary(self) -> torch.device:
-        if self.type == "cpu":
-            return torch.device("cpu")
+        if not self.is_cuda:
+            return torch.device(self.type)
         return torch.device("cuda", self.indices[0])
 
     @property
     def index(self) -> int | None:
-        return None if self.type == "cpu" else self.indices[0]
+        return self.indices[0] if self.is_cuda else None
 
     @property
     def device_ids(self) -> list[int]:
@@ -82,8 +88,8 @@ class ResolvedDevice:
         return self.primary
 
     def __str__(self) -> str:
-        if self.type == "cpu":
-            return "cpu"
+        if not self.is_cuda:
+            return self.type
         if len(self.indices) == 1:
             return f"cuda:{self.indices[0]}"
         return f"[{', '.join(f'cuda:{i}' for i in self.indices)}]"
@@ -159,6 +165,7 @@ def resolve_device(
     allow_multi: bool = True,
     allow_cpu: bool = True,
     allow_cuda: bool = True,
+    allow_mps: bool = False,
     prefer_input_device: bool = False,
     context: str = "TENEX",
 ) -> ResolvedDevice:
@@ -177,6 +184,8 @@ def resolve_device(
         Whether the operation supports CPU execution.
     allow_cuda : bool
         Whether the operation supports CUDA execution.
+    allow_mps : bool
+        Whether the operation supports an explicit Apple Metal request.
     prefer_input_device : bool
         When ``True`` and ``device`` is ``None``/``"auto"``, a CPU input stays
         on CPU instead of moving to CUDA. CUDA inputs always stay on their
@@ -184,6 +193,8 @@ def resolve_device(
     context : str
         Operation name used in error messages.
     """
+    if input_device is not None and input_device.type == "mps" and not allow_mps:
+        raise ValueError(f"{context} does not support MPS tensors. Move the input to the CPU with .cpu() first.")
     if isinstance(device, ResolvedDevice):
         res = device
     elif device is None or (isinstance(device, str) and device.strip().lower() == "auto"):
@@ -223,6 +234,10 @@ def resolve_device(
     elif isinstance(device, torch.device):
         if device.type == "cpu":
             res = ResolvedDevice("cpu")
+        elif device.type == "mps":
+            if device.index not in (None, 0):
+                raise ValueError(f"{context}: only device='mps' or 'mps:0' is supported")
+            res = ResolvedDevice("mps")
         elif device.type == "cuda":
             all_gpus = _require_cuda(context)
             idx = torch.cuda.current_device() if device.index is None else int(device.index)
@@ -258,6 +273,7 @@ def resolve_device(
                 allow_multi=allow_multi,
                 allow_cpu=allow_cpu,
                 allow_cuda=allow_cuda,
+                allow_mps=allow_mps,
                 prefer_input_device=prefer_input_device,
                 context=context,
             )
@@ -275,6 +291,8 @@ def resolve_device(
             f"torch.device, or a sequence of GPU indices (got {type(device).__name__})"
         )
 
+    if res.type == "mps" and not allow_mps:
+        raise ValueError(f"{context} does not support device='mps'. Use HistogramTE directly for Metal scores.")
     if res.is_cpu and not allow_cpu:
         raise ValueError(f"{context} requires a CUDA device; CPU execution is not supported")
     if res.is_cuda and not allow_cuda:

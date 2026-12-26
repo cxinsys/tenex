@@ -9,7 +9,6 @@ the bins or TE matrix.
 import numpy as np
 import pytest
 
-import tenex as tnx
 
 
 def _data(n_genes=40, n_cells=20000, seed=0):

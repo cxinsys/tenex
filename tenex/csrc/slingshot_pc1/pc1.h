@@ -6,7 +6,7 @@
 // SIMD kernels of that reproduction.
 #pragma once
 
-#include <torch/extension.h>
+#include "../torch_bindings.h"
 
 #include <cstdint>
 #include <string>

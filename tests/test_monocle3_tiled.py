@@ -15,7 +15,6 @@ import pytest
 import torch
 
 import tenex.pseudotime as tp
-from tenex.pseudotime import _monocle3
 from tenex.pseudotime._ext import ext as load
 
 CUDA = torch.cuda.is_available()
@@ -31,7 +30,10 @@ def _embedding(n_cells, dims=2, seed=7, duplicates=0):
     x[:, 0] = 8.0 * t * np.cos(angle)
     x[:, 1] = 8.0 * t * np.sin(angle)
     if dims > 2:
-        x[:, 2:] = 0.5 * np.sin(3.0 * t)[:, None]
+        from ._trajectory_inputs import vector
+        frozen = (n_cells, seed) in {(1200, 7), (2500, 7), (5000, 31)}
+        heights = vector(f"branch_{n_cells}") if frozen else np.sin(3.0 * t)
+        x[:, 2:] = 0.5 * heights[:, None]
     x += rng.normal(0.0, 0.3, x.shape)
     if duplicates:
         x[-duplicates:] = x[:duplicates]

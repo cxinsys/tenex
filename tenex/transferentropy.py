@@ -127,7 +127,7 @@ def _network_uses_cuda(self, *args, devices=None, **kwargs) -> bool:
     """Whether a call of infer_network() uses a CUDA device, from its arguments (no CUDA state is read): every call
     except one that it refuses, devices that name no GPU or no devices on an engine of accelerator='cpu'."""
     if devices is None:
-        return getattr(self, '_accelerator', None) != 'cpu'
+        return getattr(self, '_accelerator', None) not in ('cpu', 'metal', 'mps')
     try:
         _check_network_devices(devices)
     except (TypeError, ValueError):             # a value that infer_network refuses before reading CUDA state
@@ -739,6 +739,14 @@ class _DenseRows:
 # compute(**result.path_choice['pinned']) gives the same bits again.
 _PINNED_NAMES = {'sparse': 'sparse_sources', 'target_tile': 'batch_targets'}
 
+# Keep the legacy signature while distinguishing an explicit native request.
+class _DefaultBackend(str):
+    pass
+
+
+_DEFAULT_BACKEND = _DefaultBackend("native")
+
+
 class TransferEntropyEngine:
     """
     High-performance Transfer Entropy computation engine.
@@ -757,7 +765,7 @@ class TransferEntropyEngine:
                      use as TE sources. If None, all pairs are computed. The
                      items have the type of variable_names and are checked by
                      tenex.inference.source_names (one rule for every entry).
-    accelerator    : 'auto' (default), 'cuda', or 'cpu'. Default device of
+    accelerator    : 'auto' (default), 'cuda', 'cpu', 'metal', or 'mps'. Default device of
                      ``compute()``.
     devices        : 'auto' (default, all GPUs), int (one GPU index), or
                      list[int] (GPU indices). Default GPUs of ``compute()``.
@@ -821,7 +829,7 @@ class TransferEntropyEngine:
         *,
         accelerator: str = "auto",
         devices: Union[int, list, str, None] = "auto",
-        backend: str = "native",
+        backend: str = _DEFAULT_BACKEND,
         layout: str = "auto",
         total_counts=None,
         total_counts_over_given_genes: bool = False,
@@ -907,6 +915,7 @@ class TransferEntropyEngine:
         self._accelerator = self._check_accelerator(accelerator)
         self._devices = devices
         self._backend = self._check_backend(backend)
+        self._default_backend = backend is _DEFAULT_BACKEND
         self._result_matrix = None
         # The last result of the native backend when it is device-resident:
         # the engine refers to it instead of holding the device arrays.
@@ -1036,12 +1045,14 @@ class TransferEntropyEngine:
     @staticmethod
     def _check_accelerator(accelerator) -> str:
         if not isinstance(accelerator, str):
-            raise TypeError("accelerator must be 'auto', 'cuda', or 'cpu'")
+            raise TypeError("accelerator must be 'auto', 'cuda', 'metal', 'mps', or 'cpu'")
         accel = accelerator.strip().lower()
-        if accel not in ("auto", "cuda", "cpu"):
+        if accel == 'gpu':
+            return 'cuda'
+        if accel not in ("auto", "cuda", "cpu", "metal", "mps"):
             raise ValueError(
                 f"Unknown accelerator '{accelerator}'. "
-                f"Choose from: 'auto', 'cuda', 'cpu'"
+                f"Choose from: 'auto', 'cuda', 'cpu', 'metal', 'mps'"
             )
         return accel
 
@@ -1061,11 +1072,11 @@ class TransferEntropyEngine:
     ) -> list[int]:
         """Resolve ``accelerator`` + ``devices`` to a list of CUDA device indices.
 
-        An empty list means CPU.
+        An empty list means no CUDA devices. Metal uses host binning.
 
         Parameters
         ----------
-        accelerator : "auto" | "cuda" | "cpu"
+        accelerator : "auto" | "cuda" | "cpu" | "metal" | "mps"
             "auto" — GPU if available, else CPU.
             "cpu"  — force CPU (``devices`` is ignored).
             "cuda" — require CUDA; raises if unavailable.
@@ -1075,8 +1086,18 @@ class TransferEntropyEngine:
             list[int]   — specific GPU indices, e.g. [0, 2].
         """
         accel = TransferEntropyEngine._check_accelerator(accelerator)
+        if accel == "mps":
+            if devices is not None and not (isinstance(devices, str) and devices == "auto"):
+                raise ValueError("accelerator='mps' does not accept CUDA device indices")
+            return []
 
         # ── CPU path ─────────────────────────────────────────────────────
+        if accel == "metal":
+            from tenex.kernels.backends import backends
+            if devices is not None and not (isinstance(devices, str) and devices == "auto"):
+                raise ValueError("Metal uses one MPS device, omit devices")
+            backends.get('metal').capabilities(())
+            return []  # CUDA IDs only. Metal stages bins and returns scores on the host.
         if accel == "cpu":
             return []
 
@@ -1642,8 +1663,12 @@ class TransferEntropyEngine:
         Parameters
         ----------
         accelerator     : None (the setting of the engine, 'auto' by default),
-                          'auto', 'cuda', or 'cpu'. 'auto' uses the GPU if
-                          available, else the CPU.
+                          'auto', 'cuda' (alias 'gpu'), 'cpu', 'metal' or 'mps'.
+                          'auto' uses CUDA if available, else the CPU. 'metal' uses
+                          the staged torch backend and returns host scores. 'mps'
+                          keeps histogram scores on the Apple GPU. Native MPS supports
+                          FSBW-L, detection, median and quantile with default binning
+                          backends. Use backend='torch' for other MPS settings.
         devices         : None (the setting of the engine, 'auto' by default),
                           'auto' (all GPUs), int (one GPU index), or
                           list[int] (GPU indices).
@@ -1658,7 +1683,7 @@ class TransferEntropyEngine:
                           C++ call, with the values of 'torch'.
                           'torch' runs these stages one by one from Python with
                           PyTorch tensors between them; it is required for
-                          kernel, binning_backend='numpy',
+                          explicit kernels other than Metal, binning_backend='numpy',
                           binarization_backend, and on the CPU for
                           binarization and binning methods other than
                           FSBW-L. Such a setting without backend='torch'
@@ -1671,7 +1696,7 @@ class TransferEntropyEngine:
         binarization    : None (default) or a binarization method name (e.g.
                           'detection', 1[x > 0]). When set, the data is binarized to
                           {0, 1} (b_max=2) instead of multi-bin discretized.
-                          On a GPU without a source filter, the 'torch' backend
+                          On CUDA without a source filter, the 'torch' backend
                           then selects the GEMM-B2 kernel (on the CPU the
                           CPU-Kernel, as 'native' does), and the 'native'
                           backend computes with its histogram kernels and the
@@ -2027,13 +2052,14 @@ class TransferEntropyEngine:
         if len(self._variable_names) < 2:
             raise ValueError(f"a TE matrix needs at least two variables; the engine holds "
                              f"{len(self._variable_names)}")
+        from tenex.kernels import get_kernel
+        requested_kernel = None
         if kernel is not None:
-            from tenex.kernels import get_kernel
             from tenex.kernels import registered_kernels
             if not isinstance(kernel, str):
                 raise TypeError(f"kernel must be a kernel name (str) or None; got {kernel!r}")
             try:
-                get_kernel(kernel)
+                requested_kernel = get_kernel(kernel).name
             except KeyError:
                 raise ValueError(
                     f"kernel={kernel!r} is not a kernel of backend='torch'. Available: "
@@ -2119,17 +2145,37 @@ class TransferEntropyEngine:
         if devices is None:
             devices = self._devices
         device_ids = self._resolve_accelerator_and_devices(accelerator, devices)
+        on_mps = accelerator.strip().lower() == 'mps'
         # recorded in the result: inference on it runs where it was computed unless a device is requested
-        self._last_accelerator = 'cuda' if device_ids else 'cpu'
+        metal = accelerator.strip().lower() == 'metal'
+        self._last_accelerator = 'cuda' if device_ids else 'metal' if metal else 'mps' if on_mps else 'cpu'
         primary_device = self._primary_device(device_ids)
-        dev_str = f"gpu:{device_ids}" if device_ids else "cpu"
+        dev_str = f"gpu:{device_ids}" if device_ids else self._last_accelerator
         vprint(f"[TENEX] accelerator: {dev_str}")
 
         on_cuda_early = primary_device.type == 'cuda'
 
         requested_backend = (self._backend if backend is None
                              else self._check_backend(backend))
+        if on_mps:
+            from tenex.kernels.mps import require_mps, supports_native
+            if requested_backend == "native" and not supports_native(
+                    binning_method, binarization, binning_backend, binarization_backend):
+                raise ValueError("Native Metal supports FSBW-L, detection, median and quantile with default "
+                                 "binning backends. Use backend='torch' for other settings.")
+            if requested_kernel not in (None, "Metal"):
+                raise ValueError("device='mps' requires kernel='Metal' or kernel=None")
+            if binarization_backend is not None and binarization_backend.lower() in ('cuda', 'cupy'):
+                raise ValueError("Metal uses host binarization. Choose 'numpy' or 'torch'.")
+            require_mps()
+        elif requested_kernel == "Metal":
+            raise ValueError("kernel='Metal' requires device='mps'")
 
+        if metal:
+            if backend is None and self._default_backend:
+                requested_backend = 'torch'
+            if requested_backend != 'torch':
+                raise ValueError("Metal requires backend='torch' or the default backend")
         if not isinstance(binning_backend, str):
             raise TypeError(
                 "binning_backend must be one of 'auto', 'numpy', or 'cuda'"
@@ -2159,16 +2205,16 @@ class TransferEntropyEngine:
             # no backend runs it: the CUDA binning needs a CUDA device of the call
             raise ValueError("binning_backend='cuda' requires a CUDA device")
 
-        torch_only = self._torch_only_settings(
+        torch_only = [] if on_mps else self._torch_only_settings(
             device_ids, binning_method, binarization, binarization_backend, kernel, requested_binning_backend)
         if segment_starts is not None:
             # several series: every route takes the TE of the lag pairs within the series (at least one pair)
             n_samples = self._sample_shape()[0]
             interpolated = (binarization is None
                             and binning_method.strip().lower().replace("_", "-") == "fsbw-i")
-            if _lag_pair_columns(segment_starts, n_samples, 2 * n_samples - 1 if interpolated else n_samples,
-                                 tau).size == 0:
-                lengths = np.diff(np.append(segment_starts, n_samples))
+            lengths = np.diff(np.append(segment_starts, n_samples))
+            if (not interpolated and lengths.max() <= tau) or (
+                    interpolated and _lag_pair_columns(segment_starts, n_samples, 2 * n_samples - 1, tau).size == 0):
                 raise ValueError(f"tau={tau} leaves no lag pair: a lag pair lies within one series, and the longest "
                                  f"of the {len(lengths)} series has {int(lengths.max())} samples")
         if requested_backend == "native" and torch_only:
@@ -2209,9 +2255,9 @@ class TransferEntropyEngine:
         n_vars, T = arr.shape
         vprint(f"[TENEX] data: {n_vars} variables x {T} time-points")
         if use_native and not device_ids:
-            return self._compute_native_cpu(
+            return self._compute_native_host(
                 arr, kp=kp, tau=tau, coarsening=coarsening, bin_max_fix=bin_max_fix, profile=profile, t0=t0,
-                segments=segment_starts)
+                segments=segment_starts, metal=on_mps, binarization=binarization, quantile=quantile)
         if use_native:
             return self._compute_native(
                 arr, device_ids,
@@ -2306,10 +2352,36 @@ class TransferEntropyEngine:
                     f"bin_max={b_binned}->{b_max}"
                 )
             coarsening = False
+        if on_mps:
+            # Take the very same dense host bins as the torch CPU route,
+            # including segment boundaries and any explicit fixed bin limit.
+            from tenex.inference import check_sources
+            metal = get_kernel('Metal')
+            if not metal.supports(b_max, False, 0, 0, n_per_var, self._sources is not None):
+                raise ValueError(f"Metal supports 1 to 255 bins per variable, got {b_max}. Set bin_max_fix.")
+            te_start = time.perf_counter()
+            self._result_matrix = metal.compute_matrix(
+                bin_arrs, n_vars, tau, torch.device('mps'), n_per_var=n_per_var,
+                source_indices=check_sources(self._variable_names, self._sources))
+            timings = None
+            if profile:
+                torch.mps.synchronize()
+                timings = {'binning': te_start - t0, 'te': time.perf_counter() - te_start}
+            self._last_pairs = None
+            self._last_bin_arrs = bin_arrs.clone()
+            self._last_n_per_var = n_per_var.clone()
+            self._last_run_info = dict(backend='torch', backend_reason="device='mps' was requested",
+                                       kernel=metal.name, bin_max=b_max,
+                                       bin_max_alg=bin_max_alg, bin_max_fix=bin_max_fix, tau=tau,
+                                       coarsening=coarsening_given, timings=timings)
+            return self._wrap_result()
         smem_bytes = compute_smem_bytes(b_max, bin_arrs.shape[1], K, tau)
         # Use the minimum SMEM opt-in across selected GPUs so heterogeneous
         # multi-GPU runs plan for the weakest device.
-        smem_optin = query_smem_optin(device_ids) if on_cuda else 0
+        from tenex.kernels.backends import HistogramProblem, backends
+        execution = backends.get(self._last_accelerator)
+        caps = execution.capabilities(device_ids)
+        smem_optin = caps.shared_bytes
         source_filter = self._sources is not None
         # bin_max_dev, recorded in every mode: the largest number of
         # bins for which every gene pair fits in shared memory, with the block of the plan of bin_max_alg (the
@@ -2339,11 +2411,9 @@ class TransferEntropyEngine:
         # only kernel on the CPU, whose limit of 1024 bins applies to the bins it computes), are
         # checked against the bins of the computation.
         b_select = b_max if (kernel is not None or not on_cuda) else bin_max_alg
-        kernel_obj = self._select_kernel(
-            kernel, b_select, on_cuda, smem_optin,
-            compute_smem_bytes(b_select, bin_arrs.shape[1], K, tau),
-            n_per_var, source_filter, n_components=K,
-        )
+        problem = HistogramProblem(b_select, K, n_per_var, source_filter,
+                                   compute_smem_bytes(b_select, bin_arrs.shape[1], K, tau))
+        kernel_obj = execution.select(kernel, caps, problem, self._select_kernel)
         if kernel_obj.name == "Full-SMEM" and _plan_full_smem:
             # The block and the device-safe bin count of the Full-SMEM plan follow bin_max_alg, also when the bins
             # were merged to fewer (bin_max_fix, coarsening), as in the native backend.
@@ -2604,6 +2674,10 @@ class TransferEntropyEngine:
             bin_bytes=bin_arrs.nelement() * bin_arrs.element_size(),
         )
 
+        if metal and profile:
+            _run_info['timings'] = {}
+            te_started = time.perf_counter()
+
         # ── 10. Pair-free fast path ───────────────────────────────────────────
         use_pairfree = (kernel_obj.supports_pairfree and not source_filter)
         # Adaptive-SMEM pair-free can't fall back to gmem per-pair: when
@@ -2682,6 +2756,8 @@ class TransferEntropyEngine:
             if profile and on_cuda:
                 _ev[6].record(torch.cuda.current_stream(primary_device))
 
+            if metal and profile:
+                _run_info['timings']['te'] = time.perf_counter() - te_started
             self._last_run_info = _run_info
             result = self._assemble_result_pairfree(entropies, n_vars, t0)
 
@@ -2803,6 +2879,8 @@ class TransferEntropyEngine:
         if profile and on_cuda:
             _ev[6].record(torch.cuda.current_stream(primary_device))
 
+        if metal and profile:
+            _run_info['timings']['te'] = time.perf_counter() - te_started
         self._last_run_info = _run_info
         result = self._assemble_result(entropies, pairs_np, n_vars, t0, matrix=result_matrix)
 
@@ -3453,6 +3531,10 @@ class TransferEntropyEngine:
                     raise TypeError(f"infer_network runs on CUDA devices; {key!r} is not an option of it")
             if any(_te_output_flags(te_options.get('te_outputs', ('te',)))[1:]) and 'te' not in requested:
                 raise ValueError("te_outputs with 'partial_correlation' or 'p_values' needs outputs holding 'te'")
+        if devices is None and self._accelerator == 'metal':
+            raise ValueError("infer_network requires CUDA. For Metal use HistogramTE() | FDR() instead.")
+        if devices is None and self._accelerator == 'mps':
+            raise ValueError("Metal supports histogram scores only. Use FDR on scores.cpu() for network selection.")
         if devices is None and self._accelerator == 'cpu':
             # every method of infer_network runs on a CUDA device; a CPU engine names it explicitly
             raise ValueError("infer_network runs on CUDA devices, and this engine was built with accelerator='cpu'; "
@@ -4094,19 +4176,22 @@ class TransferEntropyEngine:
         # (_run_native_te_multi) merges the bins on every GPU to the limit of the smallest one, as 'torch' does.
         return reasons
 
-    def _compute_native_cpu(self, arr, *, kp, tau, coarsening, bin_max_fix, profile, t0,
-                            segments=None) -> TransferEntropyResult:
-        """The TE matrix on the CPU in one native C++ call (FSBW-L binning, the dense remapping, the merge to
-        bin_max_fix, the TE of every pair and the matrix), with the values, bins and bin counts of the stages
-        of backend='torch'. segments (the series starts of data of several series): the TE of the lag pairs within
-        the series."""
-        from tenex.kernels.cpu_kernel import _load_module
-        from tenex._cpu_math import cpu_math
-        module = _load_module()
-        libm_log2 = cpu_math() != 'fixed'
-        if not hasattr(module, 'te_matrix'):
-            raise RuntimeError("the installed CPU extension tenex._ext.te_cpu has no te_matrix; rebuild the "
-                               "wheel from the current source tree")
+    def _compute_native_host(self, arr, *, kp, tau, coarsening, bin_max_fix, profile, t0,
+                             segments=None, metal=False, binarization=None, quantile=0.5) -> TransferEntropyResult:
+        """One compiled call from input rows to the final CPU or MPS matrix."""
+        if metal:
+            from tenex.kernels._loader import load_compiled
+            module = load_compiled("te_cpu")
+            if not hasattr(module, "te_matrix_metal"):
+                raise RuntimeError("Native Metal requires an Apple silicon wheel built with "
+                                   "TENEX_CPU_ONLY=1 TENEX_METAL=1. Select backend='torch' for staged Metal.")
+        else:
+            from tenex.kernels.cpu_kernel import _load_module
+            from tenex._cpu_math import cpu_math
+            module = _load_module()
+            if not hasattr(module, 'te_matrix'):
+                raise RuntimeError("the installed CPU extension tenex._ext.te_cpu has no te_matrix. "
+                                   "Rebuild the wheel from the current source tree.")
         n_vars, T = arr.shape
         if (T - tau) >= 2**31:
             raise ValueError(
@@ -4126,17 +4211,22 @@ class TransferEntropyEngine:
                     "Check that sources and variable_names share common entries."
                 )
             sources = torch.from_numpy(inds_source.astype(np.int64))
-        series = {} if segments is None else {'segments': torch.from_numpy(np.asarray(segments, dtype=np.int64))}
-        matrix, bins, n_per_var, bin_max_alg, bin_max, binning_seconds, te_seconds = module.te_matrix(
-            torch.from_numpy(np.ascontiguousarray(arr, dtype=np.float32)), float(kp), int(tau), int(bin_limit),
-            int(merge_to), sources, libm_log2=libm_log2, **series)
-        self._result_matrix = matrix.numpy()
+        series = None if segments is None else torch.from_numpy(np.asarray(segments, dtype=np.int64))
+        args = (torch.from_numpy(np.ascontiguousarray(arr, dtype=np.float32)), float(kp), int(tau),
+                int(bin_limit), int(merge_to), sources)
+        if metal:
+            result = module.te_matrix_metal(*args, series, (binarization or "").lower(), float(quantile))
+        else:
+            kwargs = {} if series is None else {"segments": series}
+            result = module.te_matrix(*args, libm_log2=cpu_math() != 'fixed', **kwargs)
+        matrix, bins, n_per_var, bin_max_alg, bin_max, binning_seconds, te_seconds = result
+        self._result_matrix = matrix if metal else matrix.numpy()
         self._last_pairs = None
         self._last_bin_arrs = bins.numpy()
         self._last_n_per_var = n_per_var.numpy()
         self._last_run_info = {
             'backend': 'native',
-            'kernel': 'CPU-Kernel',
+            'kernel': 'Metal' if metal else 'CPU-Kernel',
             'binning_backend': 'native',
             'bin_max_alg': int(bin_max_alg),
             'bin_max_fix': bin_max_fix,
@@ -4148,7 +4238,7 @@ class TransferEntropyEngine:
             'timings': ({'binning': binning_seconds, 'te': te_seconds} if profile else None),
             **_series_info(segments, T),
         }
-        vprint(f"[TENEX] native (CPU): bin_max_alg={bin_max_alg}, bin_max={bin_max}, {time.perf_counter() - t0:.2f} s")
+        vprint(f"[TENEX] native ({'Metal' if metal else 'CPU'}): bin_max_alg={bin_max_alg}, bin_max={bin_max}, {time.perf_counter() - t0:.2f} s")
         return self._wrap_result()
 
     def _compute_native(
@@ -4460,7 +4550,10 @@ class TransferEntropyEngine:
         from tenex._storage import current
         workspace = current.get()
         gemm_precision = _gemm_precision_level(gemm_precision)     # a level name (compute() has resolved it)
-        accel =self._accelerator if accelerator is None else accelerator
+        accel = self._accelerator if accelerator is None else accelerator
+        metal = self._check_accelerator(accel) == 'metal'
+        if self._check_accelerator(accel) == "mps":
+            raise ValueError("Gaussian TE does not support device='mps'")
         devs = self._devices if devices is None else devices
         device_ids = self._resolve_accelerator_and_devices(accel, devs)
         n_vars = self._n_vars
@@ -4475,6 +4568,14 @@ class TransferEntropyEngine:
                                            history_step=history_step, source_lags=source_lags,
                                            gemm_precision=gemm_precision, outputs=outputs, sparse=sparse,
                                            gpu=bool(device_ids), host_checks=False)
+        if metal:
+            if not segment_standardize or args['mode'] == 'on':
+                raise ValueError("Metal GaussianTE requires segment_standardize=True and sparse='auto' or False")
+            if args['requested_path'] not in ('auto', 'dgemm'):
+                raise ValueError("Metal supports Gaussian gemm_path='auto' or 'dgemm'")
+            if batch_targets is not None and (isinstance(batch_targets, (bool, np.bool_)) or
+                                              not isinstance(batch_targets, (int, np.integer)) or batch_targets < 1):
+                raise ValueError("Metal batch_targets must be a positive integer")
         # the runtime of the route (its imports, extensions and device kernels) before any check reads the available
         # memory, so that the checks count the memory that the runtime keeps (gaussian_te.initialize_route)
         # (the host bytes of a runtime that a failed small input left uninitialized, which the plans of the call count)
@@ -4566,6 +4667,7 @@ class TransferEntropyEngine:
                                   profile=profile, sample_major=sample_major, history_step=history_step,
                                   source_lags=source_lags, gemm_precision=gemm_precision, outputs=outputs,
                                   sparse=sparse, check_values=False, runtime=int(uninitialized),
+                                  **({'metal': True} if metal else {}),
                                   materialized=(n_vars * n_vars * (te_bytes + pc_bytes * bool(want_pc) + 8 * bool(want_pv))
                                                 if source_rows and not device_ids and workspace is None else 0))
         if workspace is not None and not want_pc:
@@ -4614,7 +4716,7 @@ class TransferEntropyEngine:
             partial_correlation=None if source_rows else partial, p_values=None if source_rows else p_values,
             n_samples=out['n_samples'], path_choice=path_choice,
             condition_names=condition_names, history_step=int(history_step), source_lags=out.get('source_lags'),
-            condition_sources=condition_sources, accelerator='cuda' if device_ids else 'cpu',
+            condition_sources=condition_sources, accelerator='metal' if metal else ('cuda' if device_ids else 'cpu'),
             pairs_above_bound=out.get('pairs_above_bound'))
         if source_rows:
             # the rows of the sources; the TE rows of a device-resident call become the values of its pairs

@@ -51,7 +51,7 @@ def test_absolute_directories_are_removed_from_a_linked_object(tmp_path, new_tag
     source.write_text("int tenex_runtime_path_test(void) { return 1; }\n")
     so = tmp_path / "libf.so"
     tags = "-Wl,--enable-new-dtags" if new_tags else "-Wl,--disable-new-dtags"
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     subprocess.run([compiler, "-shared", "-fPIC", tags,
                     "-Wl,-rpath,/build/conda/lib:$ORIGIN/../../torch/lib:/opt/x",
                     "-o", str(so), str(source)], check=True, env=env)

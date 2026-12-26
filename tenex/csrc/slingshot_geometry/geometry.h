@@ -4,7 +4,7 @@
 // integer status codes and the lineage cluster indices.
 #pragma once
 
-#include <torch/extension.h>
+#include "../torch_bindings.h"
 
 #include <cstdint>
 #include <string>

@@ -9,7 +9,7 @@
 // copy through the mapping and flush it.
 #pragma once
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>

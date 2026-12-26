@@ -1,16 +1,37 @@
-# Link Inference
+# Select network edges { #link-inference }
 
-A TE score measures directed dependence between two series. An edge selected
-from pseudotime-ordered cells is a candidate association. Additional evidence
-is needed to establish a causal regulatory relationship.
+Start with a [score matrix](compute.md). A selection rule keeps a subset
+of directed pairs. You can then trim indirect edges and export a network.
+A pair selected from pseudotime data needs independent evidence before
+you can interpret it as causal regulation.
 
-`tenex.inference` provides composable
-selectors (`FDR`, `SurrogateTest`, `TRACE`, `POINT`) and `tenex.transforms`
-provides score and edge transforms (`NetworkDeconvolution`, `CLR`).
+| Goal | Rule | Interpretation |
+| --- | --- | --- |
+| Inspect a fixed number of candidates | `FDR(top_k=10, dpi_trim=False)` | Ten highest scores when enough pairs are available |
+| Use the TENET cutoff | [`FDR()`](#default-z-score-threshold-fdr) | Nominal threshold on standardized scores |
+| Use analytic probabilities | [`FDR(use_p_values=True)`](#analytic-p-values) | Requires p-values from a compatible estimator |
+| Compare to shifted data | [`SurrogateTest`](#surrogate-based-statistical-test-surrogatetest) | Tests against a specified time-shift null |
+| Rank drivers or condition on other candidates | [TRACE](#key-driver-analysis-trace) or [POINT](#stepwise-conditional-te-point) | Method-specific driver or parent selection |
 
-All selectors return a device-native `NetworkResult` (or specialized subclass
-`SurrogateResult`, `TRACEResult`, `POINTResult`) whose `.grn` is a
-device-native `GRN`.
+## Start with a ranked list
+
+This example creates `scores` for the following sections. The strongest
+edge should point from A to B. Later CUDA examples require the matching
+wheel and a GPU.
+
+```python
+import numpy as np
+import tenex as tnx
+
+data = np.random.default_rng(42).normal(size=(3, 500)).astype("float32")
+data[1, 1:] = data[0, :-1]
+scores = tnx.HistogramTE()(data, variable_names=["A", "B", "C"], device="cpu")
+ranked = tnx.FDR(top_k=1, dpi_trim=False)(scores, device="cpu")
+print(ranked.grn.to_edge_list())
+```
+
+Use [results and exports](results.md) to write the network to disk.
+A positive `top_k` bypasses the nominal cutoff.
 
 ## Default z-score threshold (`FDR`)
 
@@ -38,10 +59,10 @@ tests the requested source rows and excludes self-pairs. It uses
 `source_indices` to identify each multivariate source, even when every gene
 is a source and the rows are reordered.
 
-For limited host RAM, [disk-backed selection](pipeline.md#disk-backed-gaussian-scores-and-fdr)
+On the development branch, [disk-backed selection](pipeline.md#disk-backed-gaussian-scores-and-fdr)
 supports both selection rules and optional DPI trimming.
 
-With the default `storage="inmem"`, the selector copies only the requested rows of scores and p-values to host
+With in-memory storage, the selector copies only the requested rows of scores and p-values to host
 memory, a block of rows per transfer. Its host plan holds these rows, the
 tested p-values, one block of rows and the selected edges at their largest
 number, with their DPI trim when `dpi_trim=True` (the default). With
@@ -53,7 +74,7 @@ n x n matrix. Before its first check the selector runs a small selection of
 its own, so that the modules and extensions that a first selection keeps are
 already in place when the check reads the available memory. A pipeline checks
 the plan before its estimator works, after the runtime of a Gaussian estimator
-is initialized (see [Compute](compute.md)). This check counts the host outputs
+is initialized (see [initialization costs](gaussian-performance.md#initialization-costs)). This check counts the host outputs
 that the estimator keeps while the selection runs, on the CPU and on a GPU whose
 outputs go to the host. The selector checks the plan again before it copies a
 row. If the host cannot hold the plan with a block of one row, either check
@@ -64,7 +85,7 @@ counted in one pass over the rows where they lie, at most every tested pair. On
 a GPU the check of the pipeline also counts the kernels that cuBLAS can load for
 the shapes of the products of the estimator, from the measured bound of its GEMM
 path and level, and the bound of a runtime that a failed small input left
-uninitialized (see [Compute](compute.md)). The
+uninitialized (see [memory planning](gaussian-performance.md#host-memory-planning)). The
 pipeline also raises `ValueError` before
 its estimator for an estimator without p-values or a score transform before
 FDR. The check reads the available memory on Linux (`MemAvailable`, or the
@@ -88,14 +109,14 @@ block.
 
 The example expects counts in `(cells, time, genes)` order, a list of gene
 names and a subset of those names as candidate sources. See the
-[assumptions of the multivariate test](compute.md#multivariate-gaussian-transfer-entropy).
+[assumptions of the multivariate test](multivariate.md#multivariate-gaussian-transfer-entropy).
 
 ```python
 pipe = (
     tnx.MultivariateGaussianTE(tau=3, half_life=33.8, n_components=18, p_values=True)
     | tnx.FDR(alpha=0.01, dpi_trim=False, use_p_values=True)
 )
-res = pipe(counts, sources=tf_names, variable_names=gene_names, device="cuda:0")
+mv_result = pipe(counts, sources=tf_names, variable_names=gene_names, device="cuda:0")
 ```
 
 ### Indirect-edge trimming (DPI)
@@ -121,14 +142,15 @@ of the same rule, which the tests use as the reference.
 ## Inspecting and exporting the network
 
 A `GRN` holds the retained directed edges as device-native tensors (`.pairs`,
-`.edge_scores`). Inspect it, export zero-copy GPU tensors, or write it to a
-host file:
+`.edge_scores`). Use the `res` object from the default FDR example to
+inspect its tensors or write an edge list. The small example can yield
+zero edges at `alpha=0.01`.
 
 ```python
 print(f"{len(res.pre_trim_grn)} edges (after trimming: {len(res.grn)})")
 
-# Zero-copy GPU tensors (on CUDA):
-gpu_arrays = res.grn.to_torch()     # {"pairs": ..., "edge_scores": ...}
+# Tensors on the compute device
+arrays = res.grn.to_torch()     # {"pairs": ..., "edge_scores": ...}
 
 # Explicit host exports:
 edges = res.grn.to_edge_list()      # [(source, target, score), ...]
@@ -244,8 +266,7 @@ and solves `(I + G) X = G`.
 - `spectral_norm="auto"` (default) consistently uses $O(n^2)$ Golub-Kahan-Lanczos
   bidiagonalization across every path (both eager calls and `Pipeline`, on GPU
   and CPU), scaling to 25,000+ genes in ~1–2 s.
-- `spectral_norm="svd"` explicitly requests full cuSOLVER/LAPACK SVD ($O(n^3)$)
-  and enables single-call C++ `native_workflow` fusion inside `Pipeline`.
+- `spectral_norm="svd"` requests a full cuSOLVER/LAPACK SVD ($O(n^3)$).
 - `solve="auto"` / `"library"` uses cuSOLVER/LAPACK; `solve="fixed"` uses
   fixed-order CUDA LU kernels for bit-identical outputs across GPU models.
 
@@ -266,7 +287,7 @@ res.grn        # the same directed edges with dimensionless ND weights
 ND scores are dimensionless; a selected edge can receive weight zero and still
 remain in the graph. The original test statistics and `raw_grn` are preserved
 on the same result. For scoring a fixed multivariate candidate set, see
-[Multivariate Gaussian TE](compute.md#multivariate-gaussian-transfer-entropy).
+[Multivariate Gaussian TE](multivariate.md#multivariate-gaussian-transfer-entropy).
 
 ## Restricting to transcription factors
 
@@ -347,4 +368,4 @@ float64 CUDA linear projections and also supports `segments`, `segment_ids`,
 runs by itself with its own `tau` (`estimator="gaussian"` selects the Gaussian
 density). `alpha` is a number
 in the open interval (0, 1) for both densities. For scoring a fixed candidate
-set jointly, see [Multivariate Gaussian TE](compute.md#multivariate-gaussian-transfer-entropy).
+set jointly, see [Multivariate Gaussian TE](multivariate.md#multivariate-gaussian-transfer-entropy).

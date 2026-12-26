@@ -10,16 +10,17 @@ import struct
 from pathlib import Path
 
 TAG_PREFIX = "TENEX_BUILD_TAG:"
-# The native sources: every C, C++ and CUDA source and header under tenex/csrc. All of them are package data, so
-# a wheel holds the same files as the tree it was built from.
-CODE_SUFFIXES = (".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp", ".inc")
+# The native sources: the compiled sources and headers under tenex/csrc. The native Metal library embeds
+# metal_hte.metal. PyTorch loads the other shaders from the package at runtime.
+CODE_SUFFIXES = (".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp", ".inc", ".mm")
 
 
 def source_digest(package_dir):
     """SHA-256 of the native sources of the package in ``package_dir`` (the folder of tenex/__init__.py)."""
     root = Path(package_dir) / "csrc"
     digest = hashlib.sha256()
-    files = sorted((path for path in root.rglob("*") if path.is_file() and path.suffix in CODE_SUFFIXES),
+    files = sorted((path for path in root.rglob("*") if path.is_file()
+                    and (path.suffix in CODE_SUFFIXES or path.name == "metal_hte.metal")),
                    key=lambda path: path.relative_to(root).as_posix())
     for path in files:
         # Line ends as git stores them, so that a checkout with CRLF line ends gives the same digest.

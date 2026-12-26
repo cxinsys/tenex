@@ -58,8 +58,19 @@ jobs:
           else
             uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           fi
-          uv pip install "setuptools>=77" wheel ninja numpy scipy statsmodels threadpoolctl tqdm pytest
+          uv pip install "setuptools>=77" ninja numpy pytest wheel
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            uv pip install "pandas>=2.3,<4" threadpoolctl
+          fi
 
+      - name: Enable ahead-of-time Metal compilation on Apple silicon
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+          echo "TENEX_METAL=1" >> "$GITHUB_ENV"
       - name: Compile the native CPU extensions and install TENEX (editable)
         if: runner.os != 'Windows'
         run: uv pip install -e . --no-build-isolation
@@ -86,6 +97,7 @@ jobs:
         if: runner.os != 'Linux'
         run: >-
           uv run --no-project pytest tests/test_cpu_fallback.py tests/test_cpu_kernel_te.py
+          tests/test_metal.py tests/test_metal_te.py tests/test_apple_pipeline.py tests/test_cpu_wheel_payload.py tests/test_apple_wheel_build.py
           tests/test_pseudotime_native_defaults.py tests/test_monocle3_release.py tests/test_slingshot_semantics.py
           tests/test_monocle3_preprocess.py::test_size_factors_equal_the_reference
           tests/test_monocle3_preprocess.py::test_preprocess_equals_the_reference
@@ -110,8 +122,11 @@ jobs:
         run: |
           uv venv --python 3.11
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install build "setuptools>=77" wheel
+          uv pip install build "setuptools>=77"
           uv run --no-project python -m build --sdist --no-isolation
+
+      - name: Verify distribution version, licenses and third-party sources
+        run: uv run --no-project python .github/scripts/wheel_release.py --directory dist --sdist
 
       - uses: actions/upload-artifact@v4
         with:

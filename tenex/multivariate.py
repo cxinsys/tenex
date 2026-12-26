@@ -1,4 +1,4 @@
-"""Native CUDA conditional Gaussian transfer entropy (TNX-mGTE) for segmented count series, and the result class
+"""Native conditional Gaussian transfer entropy (TNX-mGTE) for segmented count series, and the result class
 shared with the conditional histogram TE (TNX-mHTE, tenex.multivariate_histogram)."""
 
 from numbers import Integral, Real
@@ -7,14 +7,13 @@ import math
 import numpy as np
 import torch
 
-from tenex._current_device import cuda_available
 from tenex._current_device import keeps_current_device
-from tenex._device_calls import hold_for_call
 from tenex._device_calls import scoped
 from tenex._dtype import host_array
 from tenex._dtype import host_indices
 from tenex._dtype import output_precision
 from tenex._dtype import resolve_dtype
+from tenex._multivariate_devices import gather_columns, parallel_targets, resolve_counts, uses_cuda
 from tenex._row_sample import sample_rows
 from tenex.kernels._loader import selected_aot
 from tenex.inference.nd import DEFAULT_ND_SCALE
@@ -41,8 +40,7 @@ class MultivariateTEResult:
         The TE in bits, (sources, genes). A CUDA call leaves its outputs on the device; the NumPy copy is made on
         first access and kept (for a call on the CPU it is a view of the tensor of the call).
     matrix_device : torch.Tensor
-        The TE as the tensor of the call on the device it ran on (no copy): a CUDA tensor, or a CPU tensor for
-        ``multivariate_histogram_te(..., device="cpu")``.
+        The TE tensor on CPU or the first selected CUDA device.
     partial_correlation, partial_correlation_device
         TNX-mGTE: the signed partial correlation of each pair (NumPy and tensor). None for TNX-mHTE.
     p_values, p_values_device
@@ -243,7 +241,7 @@ def _p_value_module(dev):
 
 
 def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_in, count_bytes, counts_on_device,
-                  batch_cells, dev, held=0, local=0):
+                  batch_cells, dev, held=0, local=0, tests_enabled=True):
     """The plan of the native p-values (gaussian_te_multivariate_p_values.h) on ``dev``: the cells of a launch, the
     targets (genes) of a block of the tests within a launch, the targets of a block of the fits and of the fallback
     fits, and whether one launch of all cells keeps its series and design from the PCA to the tests (``resident``).
@@ -297,6 +295,8 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
     fits = need(d * p * g, d * m * g, d * kg, d * kg, kg, 4 * g, 4 * g)
     tests = need(d * g, *([d * kg] * 8), d * g + 64, d * length)
     last = need(d * kg, d * kg)
+    if not tests_enabled:
+        tests, last = need(d * g), 0
     # the host arrays of the fallback fits and of the design groups (the kept columns of each fallback target, its
     # pattern, the map of the patterns with a copy of each and its nodes, the lists of targets) and the sampled rows of
     # the PCA
@@ -343,6 +343,9 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
 
     def pass2_stage(b, gb, resident):
         r = b * t
+        if not tests_enabled:
+            block = need(d * r * gb, d * r * gb, d * b * gb)
+            return base + cross + inverse + fits + tests + max(series(b), launch_arrays(b) + block)
         spectra = (d * b * length * k, d * b * length * k) if bartlett else ()
         q = need(d * r * k, *spectra)
         group = need(m, d * m * m, d * m, 4 * m, d * m * m, d * m * m, d * r * k, *spectra)
@@ -362,14 +365,19 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
                    own_stage(ob, resident), pass2_stage(b, gb, resident), last_stage())
 
     held_bytes = int(held) + int(local) + (host_arrays if dev.type == "cpu" else 0)
-    available = _p_value_room(dev)
+    if tests_enabled:
+        available = _p_value_room(dev)
+    else:
+        from tenex.gaussian_te_degenerate import memory_available
+        available = int(memory_available(dev))
     room = available - held_bytes
     least = peak(1, 1, 1, 1, False)
     where = dev if dev.type == "cuda" else str(dev)
     memory = "host" if dev.type == "cpu" else "device"
     if room < least:
-        raise refusal(f"the TNX-mGTE p-values (one cell of {s} time points and {g} genes in a launch with the tests of "
-                      "one gene" + (f", the PCA covariance of {g} genes with its eigensolver" if pca else "")
+        kind = "p-values" if tests_enabled else "scores"
+        raise refusal(f"the TNX-mGTE {kind} (one cell of {s} time points and {g} genes in a launch"
+                      + (" with the tests of one gene" if tests_enabled else "") + (f", the PCA covariance of {g} genes with its eigensolver" if pca else "")
                       + f", the fit of one target of {p} columns, one fallback target)", least + held_bytes, available,
                       device=where, memory=memory)
     if dev.type == "cuda":
@@ -416,13 +424,13 @@ def _p_value_plan(*, cells, steps, genes, n_src, n_components, n_sub, tau, burn_
                 least_bytes=int(least + held_bytes), available_bytes=int(available), planned_with=planned_with)
 
 
-def _p_value_shape(counts, n_src, *, tau, burn_in, n_components, pca_rows, batch_cells, dev, held=0, local=0):
+def _p_value_shape(counts, n_src, *, tau, burn_in, n_components, pca_rows, batch_cells, dev, held=0, local=0, tests_enabled=True):
     """_p_value_plan for the counts of a call."""
     cells, steps, genes = (int(v) for v in counts.shape)
     return _p_value_plan(cells=cells, steps=steps, genes=genes, n_src=n_src, n_components=n_components,
                          n_sub=int(pca_rows.numel()) if n_components else 0, tau=tau, burn_in=burn_in,
                          count_bytes=int(counts.element_size()), counts_on_device=counts.device.type == dev.type,
-                         batch_cells=batch_cells, dev=dev, held=held, local=local)
+                         batch_cells=batch_cells, dev=dev, held=held, local=local, tests_enabled=tests_enabled)
 
 
 def _p_value_precheck(counts, n_src, *, tau, burn_in, n_components, pca_rows, batch_cells, dev, held, scores_setup):
@@ -525,7 +533,7 @@ def _multivariate_gaussian_p_values(
 
 # The calling thread gets its current CUDA context and the current device of PyTorch back, as from every entry, and the
 # call holds its GPU from the checks of the device to its end (one TENEX call at a time on each GPU, tenex._device_calls).
-@keeps_current_device(cuda_available)
+@keeps_current_device(uses_cuda, host_pool=False)
 @scoped
 def multivariate_gaussian_te(
     counts, sources, *, variable_names=None, tau=1, half_life=None, n_components=0, burn_in=0,
@@ -533,11 +541,15 @@ def multivariate_gaussian_te(
     output_dtype="float32", gemm_precision="float64", exact_form=False, p_values=False,
 ) -> MultivariateTEResult:
     """TNX-mGTE: the conditional Gaussian TE of each source to each target given the other candidate sources, in
-    C++/CUDA.
+    native code. The CPU uses the fixed-order regression shared with the
+    analytic tests. Analytic p-values always retain float64 precision.
+    Multiple CUDA GPUs divide the targets and gather on the first GPU.
+    The kernel and memory plan details below describe the CUDA path.
 
     ``counts`` is a contiguous nonnegative array of shape (cells, time, genes).
-    Accepts NumPy, CPU or CUDA PyTorch tensors, and CUDA DLPack producers
-    such as CuPy. CUDA inputs are read on their device in place.
+    Accepts NumPy arrays, CPU or CUDA PyTorch tensors and CUDA DLPack
+    producers such as CuPy. A single CUDA GPU reads its inputs in place.
+    Multiple GPUs replicate the input on the other selected devices.
     ``sources`` are distinct zero-based gene indices, or names of
     ``variable_names`` (one name for each gene), in the order of the output rows.
     Time is in units of the sample interval. Standardized log1p counts at
@@ -718,8 +730,7 @@ def multivariate_gaussian_te(
         if n_components > genes:
             raise ValueError("n_components cannot exceed the number of genes")
         if pca_sample_indices is None:
-            # Only indices are formed here. Centering, the fit and projection are
-            # all in CUDA.
+            # Centering, the fit and projection run in native code.
             rows = _default_pca_rows(total_rows)
         else:
             sample = np.asarray(pca_sample_indices)
@@ -728,27 +739,21 @@ def multivariate_gaussian_te(
             rows = torch.from_numpy(np.sort(sample).astype(np.int64))
     elif pca_sample_indices is not None:
         raise ValueError("pca_sample_indices requires n_components > 0")
-    if device is None:
-        device = counts.device if counts.is_cuda else torch.device("cuda")
-    elif isinstance(device, Integral) and not isinstance(device, bool):
-        device = torch.device("cuda", int(device))
-    else:
-        device = torch.device(device)
-    if device.type != "cuda" or counts.device.type not in ("cpu", "cuda"):
-        raise ValueError("multivariate_gaussian_te requires a CUDA device and CPU or CUDA counts")
-    if not torch.cuda.is_available():
-        raise RuntimeError("multivariate_gaussian_te requires an available CUDA device")
-    index = torch.cuda.current_device() if device.index is None else device.index
-    if counts.is_cuda and counts.device.index != index:
-        raise ValueError("CUDA counts must be on the requested CUDA device")
-    hold_for_call([index])
+    resolved = resolve_counts(counts, device, "MultivariateGaussianTE")
+    source_indices = tuple(indices.tolist())
+    if not resolved.is_cuda:
+        return _host_gaussian(counts, source_indices, names, int(tau), int(burn_in), half_life,
+                              int(n_components), rows, batch_cells, output_dtype, gemm_precision, p_values,
+                              deconvolve, deconvolution_scale)
+    index = resolved.index
     module = selected_aot("gaussian_te_cuda", ("multivariate",))
     if module is None:
         raise RuntimeError("multivariate Gaussian TE requires the compiled CUDA extension. Install a rebuilt TENEX wheel.")
-    source_indices = tuple(indices.tolist())
     p_value_dev = torch.device("cuda", index)
     made_handle = False
     if p_values:
+        if counts.is_cuda and counts.device.index != index:
+            counts = counts.to(p_value_dev)
         # The plan of the p-values before any work (from the shape; the outputs of the scores and the setup that the
         # scores keep counted as held): a call whose p-values cannot run refuses before the scores.
         # the outputs of the scores as the caching allocator holds them (each its block, in the segments that it takes
@@ -766,12 +771,30 @@ def multivariate_gaussian_te(
             scores_setup=dict(counts=counts, output_float64=output_dtype == "float64",
                               gemm_float32=gemm_precision == "float32", n_pc=int(n_components),
                               exact_form=exact_form))
-    try:
-        matrix, correlation, corrected, plan = module.multivariate(
-            counts, source_indices, int(tau), int(burn_in), 0.0 if half_life is None else float(half_life),
-            int(n_components), rows, deconvolve, output_dtype == "float64", gemm_precision == "float32",
-            index, 0 if batch_cells is None else int(batch_cells), deconvolution_scale, exact_form,
+    def compute(local, gpu, first, end, exact=exact_form):
+        return module.multivariate(
+            local, source_indices, int(tau), int(burn_in), 0.0 if half_life is None else float(half_life),
+            int(n_components), rows, deconvolve and not resolved.is_multi, output_dtype == "float64",
+            gemm_precision == "float32", gpu, 0 if batch_cells is None else int(batch_cells),
+            deconvolution_scale, exact, first, end,
         )
+
+    try:
+        if resolved.is_multi:
+            ranges, parts = parallel_targets(counts, resolved.indices, compute)
+            # The default precision gate is global. If any target triggered
+            # exact products, redo all remaining binary32 shards in exact form.
+            if len({part[3][11] for part in parts}) > 1:
+                del parts
+                ranges, parts = parallel_targets(counts, resolved.indices,
+                                                lambda *args: compute(*args, exact=True))
+            matrix = gather_columns(parts, ranges, 0)
+            correlation = gather_columns(parts, ranges, 1)
+            plan = parts[0][3]
+            del parts
+            corrected = module.multivariate_nd(correlation, source_indices, deconvolution_scale) if deconvolve else None
+        else:
+            matrix, correlation, corrected, plan = compute(counts, index, 0, genes)
     except BaseException:
         # (the scores refused or failed: the handle that the setup of the p-values made goes, as the scores destroy a
         # handle of their own when they refuse)
@@ -781,6 +804,8 @@ def multivariate_gaussian_te(
     memory_plan = dict(zip(("pca_cells_per_launch", "cells_per_launch", "smallest_bytes", "device_bytes",
                             "resident_series", "groups_in_flight", "rows_per_segment", "columns_per_tile",
                             "restarts", "planned_bytes", "targets_per_batch", "float32_products"), plan))
+    if resolved.is_multi:
+        memory_plan["target_ranges"] = tuple(ranges)
     pvals_dev = None
     if p_values:
         p_value_report = {}
@@ -803,3 +828,43 @@ def multivariate_gaussian_te(
     return MultivariateTEResult(estimator="TNX-mGTE", matrix=matrix, partial_correlation=correlation,
                                 p_values=pvals_dev, deconvolved_matrix=corrected, source_indices=source_indices,
                                 variable_names=names, memory_plan=memory_plan)
+
+def _host_gaussian(counts, sources, names, tau, burn, half_life, pcs, rows, batch_cells, output_dtype,
+                   precision, tests, nd, scale):
+    from tenex.kernels._loader import load_compiled
+    from tenex.multivariate_histogram import _check_host_counts, _decay
+
+    cells, steps, genes = counts.shape
+    if cells * (steps - burn - tau) <= len(sources) + pcs + 1:
+        raise ValueError("too few lagged rows for the requested predictors")
+    if pcs and (rows.numel() <= pcs or bool((rows[1:] == rows[:-1]).any())):
+        raise ValueError("PCA sample rows must be distinct, with more rows than components")
+    if half_life is not None and not 0 < _decay(float(half_life)) < 1:
+        raise ValueError("the decay of the half-life must lie strictly between zero and one")
+    _check_host_counts(counts, sources, half_life)
+    module = load_compiled("histogram_te_cpu", ("multivariate_gaussian",))
+    mixed = precision == "float32"
+    dev = torch.device("cpu")
+    held = len(sources) * genes * ((16 if output_dtype == "float64" else 8) + 4 * nd)
+    plan = _p_value_shape(counts, len(sources), tau=tau, burn_in=burn, n_components=pcs, pca_rows=rows,
+                          batch_cells=batch_cells, dev=dev, held=held, tests_enabled=tests)
+    matrix, corr, corrected, p = module.multivariate_gaussian(
+        counts, sources, tau, burn, 0.0 if half_life is None else float(half_life), pcs, rows,
+        plan["launch_cells"], plan["target_block"], plan["own_block"], plan["resident"], plan["gene_block"],
+        output_dtype == "float64", mixed, tests and not mixed, nd, scale)
+    test_plan = plan
+    if mixed and tests:
+        test_plan = {}
+        # The analytic test always uses a float64 fit, including for mixed scores.
+        p = _multivariate_gaussian_p_values(counts, sources, corr, tau=tau, burn_in=burn, half_life=half_life,
+                                            n_components=pcs, pca_rows=rows, batch_cells=batch_cells, dev=dev,
+                                            plan_report=test_plan)
+    info = dict(cells_per_launch=plan["launch_cells"], targets_per_batch=plan["target_block"],
+                planned_bytes=plan["planned_bytes"], resident_series=int(plan["resident"]),
+                float32_products=int(mixed))
+    if tests:
+        info.update(p_value_cells_per_launch=test_plan["launch_cells"], p_value_genes_per_block=test_plan["gene_block"],
+                    p_value_planned_bytes=test_plan["planned_bytes"])
+    return MultivariateTEResult(estimator="TNX-mGTE", matrix=matrix,
+                                partial_correlation=corr, p_values=p, deconvolved_matrix=corrected,
+                                source_indices=sources, variable_names=names, memory_plan=info)

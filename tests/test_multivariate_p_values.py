@@ -780,6 +780,7 @@ def test_flags_accept_numpy_bools():
     counts = np.ones((2, 6, 3), dtype=np.int32)
     with pytest.raises(TypeError, match="p_values must be a bool"):
         mv.multivariate_gaussian_te(counts, [0], p_values="yes", device="cpu")
-    with pytest.raises(ValueError, match="requires a CUDA device"):
-        mv.multivariate_gaussian_te(counts, [0], p_values=np.True_, deconvolve=np.False_, exact_form=np.False_,
-                                    device="cpu")
+    result = mv.multivariate_gaussian_te(counts, [0], p_values=np.True_, deconvolve=np.False_,
+                                         exact_form=np.False_, device="cpu")
+    np.testing.assert_array_equal(result.p_values, np.ones((1, 3)))
+    assert result.deconvolved_matrix is None

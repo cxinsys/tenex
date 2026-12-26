@@ -1,13 +1,11 @@
 from tenex.transferentropy import TransferEntropyEngine as _TransferEntropyEngine
 from tenex.inference.netweaver import NetWeaver as _NetWeaver
 """infer_network('surrogate_test', density='gaussian'): shift surrogates of the source for the Gaussian TE."""
-import os
 
 import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex import gaussian_te
 from tenex.inference import gaussian_surrogate as gs
 from tenex.inference.surrogate_testing import _pooled_p_values

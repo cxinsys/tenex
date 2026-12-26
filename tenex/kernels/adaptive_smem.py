@@ -39,7 +39,6 @@ floating-point order, which differs by < 3×10⁻⁷ in practice).
 """
 
 
-import math
 import threading
 from pathlib import Path
 from typing import Optional
@@ -3125,7 +3124,6 @@ class AdaptiveSMEMKernel(TEKernel):
                           n_per_var_cpu, tau, batch_size, device_ids,
                           **kwargs):
         """Tiered multi-GPU dispatch with pre-partitioning for Adaptive-SMEM."""
-        import math
         from tenex._worker_pool import ThreadPoolExecutor
 
         n_gpus = len(device_ids)

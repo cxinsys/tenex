@@ -1,6 +1,7 @@
 // The stochastic gradient descent of the UMAP layout (layout_optimizer.h). Build with -ffp-contract=off: every
 // binary32 and binary64 operation is rounded on its own; powf and the mixed binary32 / binary64 steps decide the bits.
 #include "layout_optimizer.h"
+#include "layout_power.h"
 
 #include <cfloat>
 #include <cmath>
@@ -99,7 +100,7 @@ Status optimize_layout(float* coords, int64_t n, const float* fixed, int64_t n_t
             {
                 const float d0 = y[0] - tk[0], d1 = y[1] - tk[1];
                 const float d2 = squared_distance(d0, d1);
-                const float pw = std::pow(d2, b);
+                const float pw = layout_power(d2, b);
                 const float coef = static_cast<float>(
                     static_cast<double>(attract * pw) /
                     (static_cast<double>(d2) * (static_cast<double>(a * pw) + 1.0)));
@@ -120,7 +121,7 @@ Status optimize_layout(float* coords, int64_t n, const float* fixed, int64_t n_t
                 const float d2 = squared_distance(d0, d1);
                 const float coef = static_cast<float>(
                     repulse / ((0.001 + static_cast<double>(d2)) *
-                               (static_cast<double>(a * std::pow(d2, b)) + 1.0)));
+                               (static_cast<double>(a * layout_power(d2, b)) + 1.0)));
                 const float g0 = clamp4(coef * d0), g1 = clamp4(coef * d1);
                 y[0] += alpha * g0;
                 y[1] += alpha * g1;

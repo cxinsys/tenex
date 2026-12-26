@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import importlib
 import os
 from pathlib import Path
 import subprocess
@@ -743,7 +742,9 @@ def test_public_single_cluster_matches_reference_raw_bits(
     from tenex.pseudotime import slingshot
 
     t = np.linspace(0.0, 1.0, n_cells, dtype=np.float64)
-    coordinates = np.column_stack((3.0 * t, np.sin(np.pi * t) + 0.1 * t * t))
+    from ._trajectory_inputs import vector
+    curve = vector("curve_151") if n_cells == 151 else np.sin(np.pi * t)
+    coordinates = np.column_stack((3.0 * t, curve + 0.1 * t * t))
     # Four cells have fewer distinct x values than the target df of the smoother.
     warns = (pytest.warns(UserWarning, match="target df is larger") if n_cells == 4
              else contextlib.nullcontext())

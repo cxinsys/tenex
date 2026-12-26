@@ -5,7 +5,6 @@ from decimal import Decimal, getcontext
 
 import numpy as np
 import pytest
-import tenex as tnx
 from tenex.kernels.cpu_kernel import _load_module
 
 

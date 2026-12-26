@@ -7,7 +7,6 @@ Original approach used in TENET (Kim et al., 2021) and FastTENET (Sung et al., 2
 import numpy as np
 import torch
 
-from tenex.inference import _bh_adjusted
 from tenex.inference import _candidate_threshold
 from tenex.inference import _FLOAT64_BLOCK
 from tenex.inference import _float32_moments_trusted
@@ -18,7 +17,6 @@ from tenex.inference import _host_zscores
 from tenex.inference import _select_candidates
 from tenex.inference import _note_scipy_fallback
 from tenex.inference import InferenceMethod
-from tenex.inference import build_pairs
 from tenex.inference import make_grn
 from tenex.inference import _source_index
 from tenex.inference import threshold_matrix

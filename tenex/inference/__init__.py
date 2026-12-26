@@ -1148,7 +1148,7 @@ def get_method(name: str) -> InferenceMethod:
 fdr_threshold_gpu = _fdr_threshold_device
 
 
-from tenex.inference.netweaver import NetWeaver  # noqa: E402
+from tenex.inference.netweaver import NetWeaver as NetWeaver  # noqa: E402
 from tenex.inference.results import (  # noqa: E402
     NetworkResult,
     POINTResult,

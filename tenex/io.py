@@ -7,7 +7,7 @@ Provides :class:`ExpressionData`, :func:`load_scrna`, :func:`log_total_counts`,
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Optional, Sequence
+from typing import Any, Literal, Optional
 
 import numpy as np
 import torch

@@ -32,7 +32,8 @@ def _numpy(value):
 def _single_cluster_inputs():
     rng = np.random.default_rng(20261013)
     t = rng.uniform(0, 4, 80)
-    x = np.c_[t, np.sin(t), 0.1 * rng.normal(size=80)]
+    from ._trajectory_inputs import vector
+    x = np.c_[t, vector("single"), 0.1 * rng.normal(size=80)]
     return x
 
 

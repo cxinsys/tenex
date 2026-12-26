@@ -1254,6 +1254,24 @@ void multivariate_deconvolution(const torch::Tensor& correlation, const int* sou
     GTE_CUDA_CHECK(cudaGetLastError());
 }
 
+// Multi-GPU calls apply ND once, after the primary GPU has all target columns.
+torch::Tensor multivariate_nd(const torch::Tensor& correlation, const std::vector<int>& sources, float scale) {
+    TORCH_CHECK_VALUE(correlation.is_cuda() && correlation.is_contiguous() && correlation.dim() == 2 &&
+                      correlation.size(0) > 0 && correlation.size(0) == int64_t(sources.size()) &&
+                      correlation.size(1) <= INT32_MAX / 3 && scale > 0.f && scale < 1.f,
+                      "expected CUDA correlations (sources, genes) and 0 < scale < 1");
+    for (int g : sources) TORCH_CHECK_VALUE(g >= 0 && g < correlation.size(1), "source out of range");
+    const c10::cuda::CUDAGuard guard(correlation.device());
+    const cudaStream_t stream = c10::cuda::getCurrentCUDAStream(correlation.get_device()).stream();
+    auto result = torch::empty(correlation.sizes(), correlation.options().dtype(torch::kFloat32));
+    MultivariateBuffer<int> indices(stream, sources.size());
+    GTE_CUDA_CHECK(cudaMemcpyAsync(indices.data, sources.data(), sources.size() * sizeof(int),
+                                  cudaMemcpyHostToDevice, stream));
+    multivariate_deconvolution(correlation, indices.data, stream, scale, result);
+    GTE_CUDA_CHECK(cudaStreamSynchronize(stream));
+    return result;
+}
+
 // The sampled rows of the PCA enter the covariance kPcaBlockRows at a time: one GEMM of the same shape for every
 // full block (the 4,096 rows of one sample block of the pairwise Gaussian TE), whatever the cells of a launch.
 constexpr int64_t kPcaBlockRows = kSamplesPerBlock;
@@ -1880,10 +1898,10 @@ template <bool kFloat>
 __global__ void multivariate_products(const double* design, const double* normalized, double* partial,
                                       const double* resumed, double* open, int64_t first_row, int64_t rows,
                                       int64_t total_rows, int64_t first_chunk, int64_t chunk_rows, int q, int genes,
-                                      int steps, int usable, int burn, int tau) {
+                                      int steps, int usable, int burn, int tau, int target_begin, int targets) {
     __shared__ double ds[32][8];
     __shared__ double xs[32][64];
-    const int columns = q + 2 * genes;
+    const int columns = q + 2 * targets;
     const int j = blockIdx.x * 64 + threadIdx.x;
     const int i0 = blockIdx.y * 8;
     const int64_t chunk = first_chunk + blockIdx.z;
@@ -1892,8 +1910,8 @@ __global__ void multivariate_products(const double* design, const double* normal
     const bool complete = chunk_end <= first_row + rows;
     const int64_t n0 = (resume ? first_row : chunk * chunk_rows) - first_row;
     const int64_t n1 = (complete ? chunk_end : first_row + rows) - first_row;
-    const int shift = j < q + genes ? burn : burn + tau;
-    const int gene = j < q + genes ? j - q : j - q - genes;
+    const int shift = j < q + targets ? burn : burn + tau;
+    const int gene = target_begin + (j < q + targets ? j - q : j - q - targets);
     double acc[8] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
     float part[8] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
     if (resume && j < columns) {
@@ -2087,7 +2105,7 @@ inline int multivariate_scale_exponent(double bound) {
 __global__ void multivariate_int8_digits(const double* design, const double* normalized, const int* exponents,
                                          int8_t* out, int64_t first, int64_t count, int column0, int columns,
                                          int columns_pad, int64_t rows_pad, int q, int genes, int steps, int usable,
-                                         int burn, int tau) {
+                                         int burn, int tau, int target_begin, int targets) {
     __shared__ int8_t tile[kMultivariateSlices][32][33];
     const int j0 = blockIdx.x * 32;
     const int64_t k0 = int64_t(blockIdx.y) * 32;
@@ -2104,8 +2122,8 @@ __global__ void multivariate_int8_digits(const double* design, const double* nor
             } else {
                 const int64_t cell = n / usable;
                 const int t = int(n - cell * usable);
-                x = c < q + genes ? normalized[(cell * steps + burn + t) * genes + (c - q)]
-                                  : normalized[(cell * steps + burn + tau + t) * genes + (c - q - genes)];
+                x = c < q + targets ? normalized[(cell * steps + burn + t) * genes + target_begin + (c - q)]
+                                  : normalized[(cell * steps + burn + tau + t) * genes + target_begin + (c - q - targets)];
             }
             m = llrint(ldexp(x, 7 * kMultivariateSlices - exponents[c]));      // to nearest, |m| < 2^63
         }
@@ -2644,7 +2662,7 @@ __global__ void multivariate_f32_cov_add(const float* c, int genes, int b0, int 
 // columns_pad x rows_pad (zero beyond count and columns)
 __global__ void multivariate_f32_columns(const double* design, const double* normalized, float* out, int64_t first,
                                          int64_t count, int column0, int columns, int columns_pad, int64_t rows_pad,
-                                         int q, int genes, int steps, int usable, int burn, int tau) {
+                                         int q, int genes, int steps, int usable, int burn, int tau, int target_begin, int targets) {
     const int64_t size = int64_t(columns_pad) * rows_pad;
     for (int64_t id = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; id < size; id += int64_t(gridDim.x) * blockDim.x) {
         const int j = int(id / rows_pad);
@@ -2658,8 +2676,8 @@ __global__ void multivariate_f32_columns(const double* design, const double* nor
             } else {
                 const int64_t cell = n / usable;
                 const int t = int(n - cell * usable);
-                v = float(c < q + genes ? normalized[(cell * steps + burn + t) * genes + (c - q)]
-                                        : normalized[(cell * steps + burn + tau + t) * genes + (c - q - genes)]);
+                v = float(c < q + targets ? normalized[(cell * steps + burn + t) * genes + target_begin + (c - q)]
+                                        : normalized[(cell * steps + burn + tau + t) * genes + target_begin + (c - q - targets)]);
             }
         }
         out[id] = v;
@@ -2876,7 +2894,8 @@ struct MultivariateExactProducts {};
 std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vector<int64_t>> multivariate_attempt(
         const torch::Tensor& counts, const std::vector<int>& sources, int tau, int burn, double half_life,
         int n_pc, const torch::Tensor& sample_rows_tensor, bool nd, bool output_float64, bool gemm_float32,
-        int device_index, int batch_cells, float nd_scale, size_t limit, int64_t restarts, MgteAttempts& attempts) {
+        int device_index, int batch_cells, float nd_scale, size_t limit, int64_t restarts, MgteAttempts& attempts,
+        int target_begin, int target_end) {
     // (the default form: binary32 regression products on the float64 path, unless this call computes them in the exact
     // form)
     const bool prod32_call = !gemm_float32 && !g_multivariate_exact_products;
@@ -2891,6 +2910,11 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
     TORCH_CHECK(counts.size(0) > 0 && counts.size(0) <= INT32_MAX && counts.size(1) <= INT32_MAX &&
                     counts.size(2) > 0 && counts.size(2) <= INT32_MAX / 3, "invalid count series dimensions");
     const int cells = counts.size(0), steps = counts.size(1), genes = counts.size(2);
+    if (target_end == -1) target_end = genes;
+    TORCH_CHECK_VALUE(target_begin >= 0 && target_begin < target_end && target_end <= genes,
+                      "invalid target range");
+    const int targets = target_end - target_begin;
+    TORCH_CHECK_VALUE(!nd || targets == genes, "deconvolution requires all targets");
     TORCH_CHECK(tau > 0 && tau < steps && burn >= 0 && burn < steps - tau,
                 "tau and burn_in must leave at least one valid lagged row in each cell");
     TORCH_CHECK(!sources.empty() && n_pc >= 0 && n_pc <= genes && int64_t(sources.size()) + n_pc + 1 <= INT32_MAX / 4,
@@ -2933,8 +2957,8 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
     const size_t d = sizeof(double);
     const size_t upload = counts.is_cuda() ? 0 : size_t(counts.element_size());
     const size_t cell_series = size_t(steps) * genes;
-    const size_t gram_size = size_t(q) * q, cross_size = 2 * size_t(genes) * q;
-    const size_t common = 2 * seg(size_t(k) * genes * (output_float64 ? 8 : 4)) +
+    const size_t gram_size = size_t(q) * q, cross_size = 2 * size_t(targets) * q;
+    const size_t common = 2 * seg(size_t(k) * targets * (output_float64 ? 8 : 4)) +
                           (nd ? seg(size_t(k) * genes * sizeof(float)) : 0) + seg(size_t(k) * sizeof(int)) +
                           seg(size_t(genes) * sizeof(int)) + seg(sizeof(int)) +
                           seg(size_t(kMultivariateLogTable) * d) + (gemm_float32 || prod32_call ? seg(sizeof(int)) : 0);
@@ -2989,7 +3013,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
     // without resident series the normalized, filtered and uploaded cells of each launch in flight
     const int64_t chunk_rows = multivariate_chunk_cells(usable) * usable;
     const int64_t total_rows = int64_t(cells) * usable;
-    const size_t columns = size_t(q) + 2 * size_t(genes);
+    const size_t columns = size_t(q) + 2 * size_t(targets);
     // the chunks that n cells of a launch touch at most
     auto launch_chunks_of = [&](int64_t n) { return (n * usable + chunk_rows - 1) / chunk_rows + 1; };
     // FP64 products on int8 tensor cores (exact integer sums): the 192-bit integer of each pair of a design and a
@@ -3201,7 +3225,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
     int64_t group_cells = plan_regression([&](int64_t n) { return need(resident, 1, 1, n, group_slots); }, capacity,
                                           regression_granule);
     // the targets of a batch of the scores: the most whose workspace fits within the plan
-    score_batch = most(genes, [&](int64_t b) {
+    score_batch = most(targets, [&](int64_t b) {
         score_batch = b;
         const bool fits = need(resident, pca_cells, launch_slots, group_cells, group_slots) <= capacity;
         score_batch = 1;
@@ -3210,8 +3234,8 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
     attempts.planned = need(resident, pca_cells, launch_slots, group_cells, group_slots);
     attempts.smallest = smallest;
 
-    auto correlation = torch::empty({k, genes}, options);
-    auto te = torch::empty({k, genes}, options);
+    auto correlation = torch::empty({k, targets}, options);
+    auto te = torch::empty({k, targets}, options);
     std::optional<torch::Tensor> deconvolved;
     if (nd) deconvolved = torch::empty({k, genes}, options.dtype(torch::kFloat32));
     MultivariateBuffer<int> sources_d(stream, k), source_of_gene_d(stream, genes), invalid(stream, 1);
@@ -3490,7 +3514,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
         // |z| <= sqrt(steps); PCs 2 sqrt(genes) times that)
         // (the default form: the binary32 design and columns of one canonical segment of a tile and the binary32 sums
         // of its sub-blocks in the same buffers; no integer sums)
-        const int n_columns = q + 2 * genes;
+        const int n_columns = q + 2 * targets;
         const bool fast_prod32 = prod32_call;
         const bool exact_sums = int8_products && !fast_prod32;
         MultivariateBuffer<int8_t> design_digits(stream, !int8_products ? 0 : fast_prod32
@@ -3630,14 +3654,14 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
                     const int64_t rows_pad = multivariate_round16(count), s0 = g0 - first * usable;
                     multivariate_f32_columns<<<multivariate_grid(q_pad * rows_pad), kThreads, 0, stream>>>(
                         design.data, normalized, design32, s0, count, 0, q, int(q_pad), rows_pad, q, genes, steps,
-                        usable, burn, tau);
+                        usable, burn, tau, target_begin, targets);
                     GTE_CUDA_CHECK(cudaGetLastError());
                     for (int c0 = 0; c0 < n_columns; c0 += int(f32_tile)) {
                         const int width = int(std::min<int64_t>(f32_tile, n_columns - c0));
                         const int64_t width_pad = multivariate_round16(width);
                         multivariate_f32_columns<<<multivariate_grid(width_pad * rows_pad), kThreads, 0, stream>>>(
                             design.data, normalized, columns32, s0, count, c0, width, int(width_pad), rows_pad, q,
-                            genes, steps, usable, burn, tau);
+                            genes, steps, usable, burn, tau, target_begin, targets);
                         GTE_CUDA_CHECK(cudaGetLastError());
                         const float one = 1.0f, zero = 0.0f;
                         // (sub-blocks of kMultivariateF32BlockRows rows: one strided batched SGEMM of the full ones,
@@ -3669,7 +3693,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
                     multivariate_int8_digits<<<dim3(unsigned((q_pad + 31) / 32), unsigned((rows_pad + 31) / 32)),
                                                dim3(32, 8), 0, stream>>>(
                         design.data, normalized, int8_exponents.data, design_digits.data, s0, count, 0, q, int(q_pad),
-                        rows_pad, q, genes, steps, usable, burn, tau);
+                        rows_pad, q, genes, steps, usable, burn, tau, target_begin, targets);
                     GTE_CUDA_CHECK(cudaGetLastError());
                     for (int c0 = 0; c0 < n_columns; c0 += int(column_tile)) {
                         const int width = int(std::min<int64_t>(column_tile, n_columns - c0));
@@ -3677,7 +3701,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
                         multivariate_int8_digits<<<dim3(unsigned((width_pad + 31) / 32), unsigned((rows_pad + 31) / 32)),
                                                    dim3(32, 8), 0, stream>>>(
                             design.data, normalized, int8_exponents.data, column_digits.data, s0, count, c0, width,
-                            int(width_pad), rows_pad, q, genes, steps, usable, burn, tau);
+                            int(width_pad), rows_pad, q, genes, steps, usable, burn, tau, target_begin, targets);
                         GTE_CUDA_CHECK(cudaGetLastError());
                         const int32_t alpha = 1, beta = 0;
                         const int64_t m = int64_t(kMultivariateSlices) * q_pad, n = int64_t(kMultivariateSlices) * width_pad;
@@ -3696,7 +3720,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
                 // (the cells of the moments are those of the launch on this path)
                 multivariate_products<true><<<grid, 64, 0, stream>>>(
                     design.data, normalized, product_parts.data, resumed_products, open_products_out, first_row, rows,
-                    total_rows, first_chunk, chunk_rows, q, genes, steps, usable, burn, tau);
+                    total_rows, first_chunk, chunk_rows, q, genes, steps, usable, burn, tau, target_begin, targets);
             }
             // (a launch of segments within one cell adds no moments: the launch that holds the first row of the cell
             // adds them)
@@ -3754,14 +3778,15 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
         score_batch = batch;                 // the targets of a batch that ran (the plan reports it)
         MultivariateBuffer<double> work(stream, size_t(batch) * multivariate_score_doubles(p, k));
         MultivariateBuffer<int> flags(stream, size_t(batch) * 2 * p);
-        for (int first = 0; first < genes; first += batch) {
-            const int count = std::min(batch, genes - first);
+        for (int first = 0; first < targets; first += batch) {
+            const int count = std::min(batch, targets - first);
             AT_DISPATCH_FLOATING_TYPES(correlation.scalar_type(), "multivariate Gaussian TE outputs", [&] {
                 tenex_stack::note_launch(tenex_stack::groups::kGaussianMultivariateScores);
                 multivariate_scores<<<count, 128, 0, stream>>>(
-                    gram, products.data + gram_size, moment_sums.data, source_of_gene_d.data,
+                    gram, products.data + gram_size, moment_sums.data + 3 * target_begin,
+                    source_of_gene_d.data + target_begin,
                     correlation.data_ptr<scalar_t>(), te.data_ptr<scalar_t>(), unstable.data,
-                    gemm_float32 ? 0x1p-11 : 0x1p-6, gemm_float32 ? 0x1p-11 : 0x1p-3, genes, k, q,
+                    gemm_float32 ? 0x1p-11 : 0x1p-6, gemm_float32 ? 0x1p-11 : 0x1p-3, targets, k, q,
                     1.0 / observations, first, work.data, flags.data);
             });
             GTE_CUDA_CHECK(cudaGetLastError());
@@ -3773,7 +3798,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
         // Retry in the exact form when the binary32 fragility gate trips (low residual or column pivot).
         if (prod32_call && unstable_target != genes) throw MultivariateExactProducts();
         TORCH_CHECK_VALUE(unstable_target == genes, "FP32 cross products cannot resolve the fit of target ",
-                          unstable_target, ". Use gemm_precision=\"float64\" (its exact form, which it takes by "
+                          target_begin + unstable_target, ". Use gemm_precision=\"float64\" (its exact form, which it takes by "
                           "itself for such fits) for collinear predictors or nearly exact predictions.");
     }
     products.release();
@@ -3819,7 +3844,7 @@ inline bool multivariate_memory_taken(const c10::Error& error) {
 std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vector<int64_t>> multivariate(
         const torch::Tensor& counts, const std::vector<int>& sources, int tau, int burn, double half_life,
         int n_pc, const torch::Tensor& sample_rows_tensor, bool nd, bool output_float64, bool gemm_float32,
-        int device_index, int batch_cells, float nd_scale, bool exact_form) {
+        int device_index, int batch_cells, float nd_scale, bool exact_form, int target_begin, int target_end) {
     const tenex_stack::StageKernels stage(tenex_stack::groups::kGaussianMultivariateScores);   // (kernel_stack_stage.h)
     // (the form of this call on this thread, restored when it returns or raises)
     struct Form {
@@ -3835,7 +3860,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
             try {
                 return multivariate_attempt(counts, sources, tau, burn, half_life, n_pc, sample_rows_tensor, nd,
                                             output_float64, gemm_float32, device_index, batch_cells, nd_scale, limit,
-                                            restarts, attempts);
+                                            restarts, attempts, target_begin, target_end);
             } catch (const MultivariateExactProducts&) {
                 // (the fragility test of the binary32 products tripped: the same call with the exact products)
                 struct Exact {
@@ -3846,7 +3871,7 @@ std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::vect
                 attempts.planned = 0;
                 return multivariate_attempt(counts, sources, tau, burn, half_life, n_pc, sample_rows_tensor, nd,
                                             output_float64, gemm_float32, device_index, batch_cells, nd_scale, limit,
-                                            restarts, attempts);
+                                            restarts, attempts, target_begin, target_end);
             }
         } catch (const c10::Error& error) {
             if (!multivariate_memory_taken(error)) throw;

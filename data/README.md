@@ -5,6 +5,18 @@ layout expected by the benchmark harness. Pass another location with
 `benchmarks/run_benchmark.py --data-root /path/to/data`. No source-code edit is
 required.
 
+## Data reuse
+
+The Apache-2.0 license for TENEX covers the software and its original
+documentation. Check the terms of each data source before using or
+redistributing the data, including in commercial products. The TENEX
+wheel and Python source distribution omit the benchmark data.
+
+For mESC, the original TENET repository cited below gives no explicit
+license for the files copied through FastTENET. Confirm permission for
+your intended use or supply your own data. The Gene Ontology annotations
+have separate [attribution requirements](https://geneontology.org/docs/go-citation-policy/).
+
 ## Datasets included in this repository
 
 The mESC dataset (`data/mesc/`) contains expression profiles of mouse embryonic

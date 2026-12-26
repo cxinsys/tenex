@@ -8,6 +8,7 @@ from typing import Literal
 import numpy as np
 import torch
 
+from tenex._device import metal_requested
 from tenex._device import DeviceSpec, detect_input_device, resolve_device
 from tenex.inference.clr import STATISTICS, _library_scores, clr_scores
 from tenex.te.result import ScoreMatrix
@@ -40,8 +41,14 @@ class CLR(Transform):
 
     def _transform_tensor(self, scores: torch.Tensor | np.ndarray, device: DeviceSpec | None) -> torch.Tensor:
         input_dev = detect_input_device(scores)
+        metal = metal_requested(device)
+        if metal:
+            from tenex.kernels.backends import backends
+            backends.get("metal").capabilities(())
+            if self.statistics != "fixed":
+                raise ValueError("Metal CLR requires statistics='fixed'")
         resolved = resolve_device(
-            device,
+            "cpu" if metal else device,
             input_device=input_dev,
             allow_multi=False,
             allow_cpu=True,
@@ -58,7 +65,7 @@ class CLR(Transform):
         if matrix.shape[0] < 2:
             raise ValueError("CLR needs at least two variables")
         if self.statistics == "fixed":
-            return clr_scores(matrix)
+            return clr_scores(matrix, metal=metal)
         return _library_scores(matrix)
 
     def __call__(self, target, *, device: DeviceSpec | None = None):

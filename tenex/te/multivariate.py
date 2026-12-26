@@ -1,4 +1,4 @@
-"""Multivariate (conditional) Gaussian Transfer Entropy estimator on CUDA."""
+"""Multivariate (conditional) Gaussian Transfer Entropy estimator."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Union
 import numpy as np
 import torch
 
-from tenex._device import DeviceSpec, detect_input_device, resolve_device
+from tenex._device import DeviceSpec
 from tenex._log import verbose_mode
 from tenex.inference.nd import DEFAULT_ND_SCALE
 from tenex.io import ExpressionData
@@ -48,16 +48,17 @@ def _resolve_source_indices(
 
 @dataclass(frozen=True)
 class MultivariateGaussianTE(TEEstimator):
-    """Native CUDA conditional Gaussian Transfer Entropy for segmented count series.
+    """Native conditional Gaussian Transfer Entropy for segmented count series.
 
     Estimates each candidate source's contribution conditioned on the target's
     own lag, all other candidate sources at lag ``t``, and optional PCA
-    components. All output matrices stay on the target CUDA GPU.
+    components. CPU calls return host scores. CUDA devices divide the
+    target columns and collect results on the first GPU.
 
     Set ``exact_form=True`` with ``gemm_precision="float64"`` for reproducible
-    scores across GPU models. With ``p_values=True``, the result includes
-    two-sided p-values for each source and target, computed in the CUDA
-    extension. The test treats cells as independent and uses a Bartlett
+    scores across CUDA GPU models. With ``p_values=True``, the result includes
+    two-sided p-values for each source and target, computed by the
+    native extension. The test treats cells as independent and uses a Bartlett
     adjustment for small samples. Use ``FDR(use_p_values=True)`` before any
     score transform to select edges.
     """
@@ -99,16 +100,6 @@ class MultivariateGaussianTE(TEEstimator):
         else:
             counts = data
 
-        input_dev = detect_input_device(counts)
-        resolved = resolve_device(
-            device,
-            input_device=input_dev,
-            allow_multi=False,
-            allow_cpu=False,
-            allow_cuda=True,
-            context="MultivariateGaussianTE",
-        )
-
         shape = tuple(int(s) for s in counts.shape) if hasattr(counts, "shape") else ()
         if len(shape) != 3:
             raise ValueError(
@@ -139,7 +130,7 @@ class MultivariateGaussianTE(TEEstimator):
                 deconvolve=self.deconvolve,
                 deconvolution_scale=self.nd_scale,
                 pca_sample_indices=self.pca_sample_indices,
-                device=resolved.primary,
+                device=device,
                 batch_cells=self.batch_cells,
                 output_dtype=self.output_dtype,
                 gemm_precision=self.gemm_precision,

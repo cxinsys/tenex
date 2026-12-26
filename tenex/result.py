@@ -22,14 +22,14 @@ from tenex._dtype import output_precision
 
 
 def _is_device_array(value) -> bool:
-    """True for a CUDA torch tensor (a device-resident output)."""
+    """True for a device-resident output."""
     if value is None or isinstance(value, np.ndarray):
         return False
     try:
         import torch
     except ImportError:  # pragma: no cover - torch is a dependency
         return False
-    return isinstance(value, torch.Tensor) and value.is_cuda
+    return isinstance(value, torch.Tensor) and value.device.type in ("cuda", "mps")
 
 
 _HOST_COPY_PIECE = 32 << 20     # bytes of a page-locked piece of a large host copy
@@ -48,7 +48,7 @@ def _to_host(value):
         # NumPy has uint16; the copy goes through the signed view of the same bits.
         return _to_host(value.view(torch.int16)).view(np.uint16)
     nbytes = value.numel() * value.element_size()
-    if nbytes < _HOST_COPY_MIN or value.dim() == 0 or not value.is_contiguous():
+    if not value.is_cuda or nbytes < _HOST_COPY_MIN or value.dim() == 0 or not value.is_contiguous():
         return value.cpu().numpy()
     from tenex._worker_pool import ThreadPoolExecutor
     flat = value.reshape(-1)
@@ -268,7 +268,7 @@ class TransferEntropyResult:
     ----------
     matrix         : (n, n) ndarray — pairwise TE values (float32 by default, copied from the
                      device on first access when the result is device-resident).
-    matrix_device  : the TE matrix as a CUDA torch tensor, or None.
+    matrix_device  : the TE matrix as a CUDA or MPS torch tensor, or None.
     bins_device    : the bins as a CUDA torch tensor, or None.
     variable_names : (n,) str ndarray — variable (e.g. gene) names.
     bins           : (n, T, K) ndarray — discretized bin arrays (uint8/int16/int32).
@@ -299,7 +299,7 @@ class TransferEntropyResult:
     timings        : dict | None — phase-level timing breakdown (if profile=True).
     backend        : str — 'native' or 'torch', the implementation that computed
                      the matrix.
-    accelerator    : str or None — 'cpu' or 'cuda', where engine.compute() computed
+    accelerator    : str or None — 'cpu', 'cuda', 'metal' or 'mps', where engine.compute() computed
                      the matrix (None for a result built by hand). NetWeaver
                      analyses a result computed on the CPU on the CPU unless a
                      device is requested.
@@ -439,7 +439,7 @@ class TransferEntropyResult:
 
     @property
     def matrix_device(self):
-        """The TE matrix as a CUDA torch tensor when it is device-resident, else None (no copy). A result of a
+        """The TE matrix as a CUDA or MPS tensor when it is device-resident, else None (no copy). A result of a
         run with sources holds the values of its computed pairs; the (n, n) device matrix is made on first
         access."""
         if isinstance(self._matrix, _PairRows):
@@ -447,7 +447,7 @@ class TransferEntropyResult:
         return self._matrix.device
 
     def _resident_te(self):
-        """The device-resident TE without making an (n, n) matrix: a CUDA tensor, a PairBlock, or None."""
+        """Return the CUDA or MPS tensor, PairBlock or None without expanding a block to a square matrix."""
         if isinstance(self._matrix, _PairRows):
             return self._matrix.resident()
         return self._matrix.device
@@ -494,7 +494,7 @@ class TransferEntropyResult:
 
     @property
     def device(self):
-        """The CUDA device of the device-resident outputs (torch.device), or None."""
+        """The device of the resident outputs (torch.device), or None."""
         tensor = self._resident_te()
         return None if tensor is None else tensor.device
 

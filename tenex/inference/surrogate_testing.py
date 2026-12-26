@@ -178,7 +178,6 @@ import numpy as np
 import torch
 from tenex.kernels import device_shared_limit as _device_shared_limit
 
-from tenex.inference import GRN
 from tenex.inference import InferenceMethod
 from tenex.inference import bh_fdr_gpu
 from tenex.inference import build_pairs
@@ -262,7 +261,7 @@ def _te_error_bounds(bin_data: np.ndarray, n_per_var: np.ndarray, tau: int, kern
         occupied[j] = int(c2a.size)
     cells = np.minimum(N, occupied[None, :] * counts[:, None]).astype(np.float64)     # [source, target]
     big = N >= (1 << 24)                 # counts above 2**24 are rounded when they become float32
-    if kernel_name == 'CPU-Kernel':
+    if kernel_name in ('CPU-Kernel', 'Metal-Exact'):
         u = _UNIT64 * 1.001
         alpha = (u / np.log(2.0)) * (1.0 + u)
         beta = 5.0 * u
@@ -287,7 +286,7 @@ def _te_error_bounds(bin_data: np.ndarray, n_per_var: np.ndarray, tau: int, kern
     gamma = h * u / (1.0 - h * u)
     total = a * (1.0 + beta) + alpha
     bound = alpha + beta * a + gamma * total + division * (1.0 + gamma) * total
-    if kernel_name == 'CPU-Kernel':
+    if kernel_name in ('CPU-Kernel', 'Metal-Exact'):
         bound = bound * (1.0 + _UNIT32) + _UNIT32 * 1.001 * (entropy[None, :] + bound)
     return bound
 
@@ -3348,6 +3347,16 @@ def _check_kernel_of_test(kernel_name, options, n_time, device, on_gpu, n_kernel
     try:
         kernel = get_kernel(kernel_name)
     except KeyError:
+        return
+    from tenex.kernels.metal import MetalKernel
+    if isinstance(kernel, MetalKernel):
+        from tenex.kernels.backends import backends
+        if on_gpu:
+            raise ValueError("Metal surrogate kernels cannot run on CUDA")
+        backends.get('metal').capabilities(())
+        b = options.get('b_max')
+        if isinstance(b, (int, np.integer)) and not kernel.accepts_bins(int(b)):
+            raise ValueError(f"kernel {kernel_name!r} cannot hold b_max={b} bins on Metal")
         return
     if kernel.name == 'CPU-Kernel' and on_gpu:
         # on a GPU the surrogates take the kernel that compute() selects there (_kernel_of_device)

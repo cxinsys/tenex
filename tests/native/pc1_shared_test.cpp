@@ -22,6 +22,11 @@
 #include "openblas_native/include/openblas034_native.h"
 #include "openblas_native/src/ob_lapack_internal.h"
 #include "slingshot_pc1/pc1_svd.h"
+#include "reference_float80.h"
+
+// Use the separate curve accumulator as the binary80 reference on hosts
+// where long double is binary64. PC1 uses the cluster-tree accumulator.
+using tnx_cpu::ReferenceFloat;
 
 namespace pc1_cases {
 
@@ -42,10 +47,10 @@ inline Reference reference(const Case& c) {
     const int minimum = rows < cols ? rows : cols;
     std::vector<double> centered(static_cast<size_t>(c.rows * c.cols));
     for (int64_t col = 0; col < c.cols; ++col) {
-        long double sum = 0.0L;
+        ReferenceFloat sum = 0.0L;
         for (int64_t row = 0; row < c.rows; ++row)
-            sum += static_cast<long double>(c.x[row * c.cols + col]);
-        const double center = static_cast<double>(sum / static_cast<long double>(c.rows));
+            sum += static_cast<ReferenceFloat>(c.x[row * c.cols + col]);
+        const double center = static_cast<double>(sum / static_cast<ReferenceFloat>(c.rows));
         for (int64_t row = 0; row < c.rows; ++row)
             centered[col * c.rows + row] = c.x[row * c.cols + col] - center;
     }
@@ -257,9 +262,9 @@ int main(int argc, char** argv) {
         const double s1 = sp::dnrm2_s<sp::SoftBinary80>(n, x.data(), inc);
         const double s2 = sp::dnrm2_s<sp::HostBinary80>(n, x.data(), inc);
         CHECK(std::memcmp(&r, &s1, 8) == 0 && std::memcmp(&r, &s2, 8) == 0, "dnrm2 n=%lld", static_cast<long long>(n));
-        long double sum = 0.0L;
-        for (int64_t i = 0; i < n; ++i) sum += static_cast<long double>(x[i * inc]);
-        const double mean = static_cast<double>(sum / static_cast<long double>(n));
+        ReferenceFloat sum = 0.0L;
+        for (int64_t i = 0; i < n; ++i) sum += static_cast<ReferenceFloat>(x[i * inc]);
+        const double mean = static_cast<double>(sum / static_cast<ReferenceFloat>(n));
         const double m1 = sp::SoftBinary80::column_mean(n, x.data(), inc);
         const double m2 = sp::HostBinary80::column_mean(n, x.data(), inc);
         CHECK(std::memcmp(&mean, &m1, 8) == 0 && std::memcmp(&mean, &m2, 8) == 0, "mean n=%lld", static_cast<long long>(n));
@@ -268,6 +273,7 @@ int main(int argc, char** argv) {
     // Binary80 lane sums (integer emulation against the x87 unit), including integer data
     // whose sums meet many exact ties, and the binary80 column sums and quotients.
     {
+#if defined(PC1_HOST_X87)
         auto f80_of = [](long double v, tnx_dpt::F80& out) {
             unsigned char bytes[16] = {};
             std::memcpy(bytes, &v, 10);
@@ -277,6 +283,7 @@ int main(int argc, char** argv) {
             out.m = sig;
             out.e = sig == 0 ? 0 : exp - 16383;
         };
+#endif
         int64_t lanes_checked = 0, ties = 0;
         for (int64_t c = 0; c < 4 * blas_cases; ++c) {
             const int64_t n = 1 + rng() % (c % 3 == 0 ? 5000 : 200);
@@ -314,18 +321,35 @@ int main(int argc, char** argv) {
             // Column sums and quotients.
             using namespace tnx_traj::mst::detail;
             Ext80 sum;
+#if defined(PC1_HOST_X87)
             long double hsum = 0.0L;
+#else
+            namespace curve = tnx_traj::curve;
+            auto hsum = curve::ext80_zero();
+#endif
             for (int64_t i = 0; i < n; ++i) {
                 const double v = (mode == 0) ? x[i] : ((rng() & 1) ? -x[i] : x[i]);
                 sum = ext80_add(sum, ext80_from_double(v));
+#if defined(PC1_HOST_X87)
                 hsum += static_cast<long double>(v);
+#else
+                hsum = curve::detail::add(hsum, curve::detail::from_double(v, false));
+#endif
             }
             const Ext80 quotient = sp::ext80_divide_count(sum, static_cast<uint64_t>(n));
-            const long double hq = hsum / static_cast<long double>(n);
             tnx_dpt::F80 hs, hqq;
+#if defined(PC1_HOST_X87)
+            const long double hq = hsum / static_cast<long double>(n);
             f80_of(hsum < 0 ? -hsum : hsum, hs);
             f80_of(hq < 0 ? -hq : hq, hqq);
-            CHECK(sum.sig == hs.m && (hs.m == 0 || (sum.exp + 63 == hs.e && sum.neg == (hsum < 0))),
+            const bool negative = hsum < 0;
+#else
+            const auto hq = curve::detail::divide(hsum, curve::detail::from_double(double(n), false));
+            hs = {hsum.significand, curve::detail::exponent_of(hsum) - curve::detail::k_bias};
+            hqq = {hq.significand, curve::detail::exponent_of(hq) - curve::detail::k_bias};
+            const bool negative = curve::detail::sign_of(hsum);
+#endif
+            CHECK(sum.sig == hs.m && (hs.m == 0 || (sum.exp + 63 == hs.e && sum.neg == negative)),
                   "binary80 column sum n=%lld mode=%d", static_cast<long long>(n), mode);
             CHECK(quotient.sig == hqq.m && (hqq.m == 0 || quotient.exp + 63 == hqq.e),
                   "binary80 quotient n=%lld mode=%d", static_cast<long long>(n), mode);

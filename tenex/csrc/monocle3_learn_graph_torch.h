@@ -2,7 +2,7 @@
 // monocle3_learn_graph_torch.cpp.
 #pragma once
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 
 namespace tnx_pt {
 

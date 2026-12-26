@@ -8,6 +8,7 @@ from typing import Literal, Union
 import numpy as np
 import torch
 
+from tenex._device import metal_requested
 from tenex._device import DeviceSpec, detect_input_device, resolve_device
 from tenex._log import verbose_mode
 from tenex.io import ExpressionData
@@ -67,11 +68,12 @@ class MultivariateHistogramTE(TEEstimator):
         else:
             counts = data
 
+        metal = metal_requested(device)
         input_dev = detect_input_device(counts)
         resolved = resolve_device(
-            device,
+            "cpu" if metal else device,
             input_device=input_dev,
-            allow_multi=False,
+            allow_multi=True,
             allow_cpu=True,
             allow_cuda=True,
             context="MultivariateHistogramTE",
@@ -109,7 +111,7 @@ class MultivariateHistogramTE(TEEstimator):
                 conditioning=self.conditioning,
                 clr=self.clr,
                 pca_sample_indices=self.pca_sample_indices,
-                device=resolved.primary,
+                device="metal" if metal else resolved,
                 batch_cells=self.batch_cells,
                 batch_targets=self.batch_targets,
                 output_dtype=self.output_dtype,

@@ -77,7 +77,6 @@ def _cases():
 @pytest.mark.parametrize("backend", ["native", "torch"])
 @pytest.mark.parametrize(("method", "kp", "num_bins"), _cases())
 def test_bins_of_both_paths_match_fasttenet_source(method, kp, num_bins, backend, devices):
-    import tenex as tnx
 
     if len(devices) > torch.cuda.device_count():
         pytest.skip("needs two GPUs")

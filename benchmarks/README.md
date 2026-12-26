@@ -1,7 +1,8 @@
 # TENEX benchmarks
 
 Measure TE computation on aligned input with the scripts and datasets below.
-The timing excludes cell ordering and network selection.
+The estimator timings exclude cell ordering and network selection.
+The Apple pipeline and route benchmarks include network selection.
 
 ## Install
 
@@ -12,6 +13,53 @@ unavailable. Verify the version before benchmarking.
 ```bash
 python -c "import tenex as tnx; print(tnx.__version__)"
 ```
+
+## CPU and Apple Metal
+
+Install the local Apple Silicon wheel as described in [INSTALL.md](../INSTALL.md).
+Run the following from the repository root with the installed wheel.
+
+```bash
+python benchmarks/benchmark_metal.py --dataset mesc --archive /path/to/real.tar.gz --repeats 5
+python benchmarks/benchmark_metal.py --dataset skin --archive /path/to/real.tar.gz --repeats 5
+python benchmarks/benchmark_metal.py --dataset zebrafish --data-root /path/to/real
+```
+
+The archive option reads the mESC or Skin inputs from the TENEX Zenodo
+layout. The other datasets require the separately prepared matrices.
+Input digests must match the repository manifests. Loading and ordering
+are outside the timer. Each trial uses the selected public estimator
+on both devices, alternating order. Trial zero warms up both paths. The
+median covers estimation through return of the host score matrix. Each histogram run
+compares all bins exactly and scores at rtol 1e-5 and atol 8e-7. No bins
+are coarsened automatically. Use `--threads` to vary CPU parallelism.
+An optional `--bin-max-fix` applies the same explicit FSBW-L limit to both
+devices and is recorded in the JSON lines.
+
+The default `--mode fast` uses float32 Metal reductions. With `--mode exact`
+or `--mode gaussian` the harness requires bitwise equality for all output
+matrices. Add `--check-network` to compare the last trial's FDR networks
+outside the timer. Gaussian runs here use analytic p-values with all genes
+as sources.
+
+To time a complete workflow including network selection, use the same
+[verified inputs](../data/README.md) with one of these scripts.
+
+```bash
+python benchmarks/benchmark_apple_pipeline.py --data-root /path/to/real --mode exact
+python benchmarks/benchmark_apple_routes.py --data-root /path/to/real --mode histogram
+python benchmarks/benchmark_apple_routes.py --data-root /path/to/real --mode gaussian
+```
+
+The pipeline benchmark selects and validates an execution plan for repeated
+runs. The route benchmark measures each implementation separately, rotates
+the order between trials and excludes the warm-up. Use `--mode binary --coreml`
+with either script for the optional Core ML comparison. Binary detection
+changes the input states, so compare times only within the same mode.
+
+For the native and PyTorch implementations of `device="mps"`, run
+`python benchmarks/metal_hte.py` with the [native Metal build](../docs/installation.md#apple-silicon-from-source).
+This test uses synthetic data and checks bins and scores before timing.
 
 ## What is measured
 
@@ -49,8 +97,10 @@ RUN_FASTTENET=1 bash benchmarks/run_paper_benchmarks.sh \
 The third argument is the largest GPU count and the final argument is the
 number of TENEX benchmark repetitions. The paper used one warm-up followed by
 five benchmark repetitions. `RUN_FASTTENET=1` also runs the one-GPU FastTENET
-baseline without a warm-up and with three repetitions; omit it to run only the
-TENEX grid. The largest GPU count was eight on Systems 1 and 2 and four on
+baseline with three repetitions and no warm-up for every dataset. Omit it
+to run only the TENEX grid. To reproduce the paper's FastTENET settings
+for mESC and skin, use the [per-dataset command](#compare-against-fasttenet)
+below. The largest GPU count was eight on Systems 1 and 2 and four on
 Systems 3 to 5.
 
 Every cell in the grid is an independent invocation of this form:
@@ -133,15 +183,16 @@ python benchmarks/run_benchmark.py \
     --repeats 5 \
     --compare-fasttenet \
     --fasttenet-batch-size 2048 \
-    --fasttenet-warmup 0 \
-    --fasttenet-repeats 3 \
+    --fasttenet-warmup 1 \
+    --fasttenet-repeats 5 \
     --json-out benchmark-results/skin_fasttenet.json
 ```
 
 The comparison runs both engines on the same aligned data and prints the speedup
-and the Pearson correlation between the two TE matrices. The settings above
-match the paper: five timed TENEX runs after one warm-up and three FastTENET
-runs without a warm-up. The exact FastTENET batch sizes are 2,048 for mESC
+and the Pearson correlation between the two TE matrices. For mESC and skin, the
+paper used one warm-up and five timed runs for each engine. For zebrafish
+and CeNGEN, keep the TENEX settings and use `--fasttenet-warmup 0` and
+`--fasttenet-repeats 3`. The exact FastTENET batch sizes are 2,048 for mESC
 and skin, 32,768 for zebrafish, and 4,096 for CeNGEN. They were selected per
 dataset for the paper and are never changed silently. A failed FastTENET
 invocation returns a nonzero status instead of silently omitting the comparison.
@@ -166,7 +217,7 @@ python benchmarks/run_benchmark.py --dataset cengen --data-root /path/to/data \
 |------|---------|
 | `run_benchmark.py` | native CUDA paper timing and established-path validation harness |
 | `datasets.py` | exact filename registry resolved by `--data-root` |
-| `run_paper_benchmarks.sh` | exact native CUDA timing-grid wrapper used by the paper |
+| `run_paper_benchmarks.sh` | native CUDA timing grid with an optional three-run FastTENET comparison |
 | `monitor_native_resources.py` | sampled GPU utilization, GPU memory, and process RSS for the native path |
 
 ## Notes

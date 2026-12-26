@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: >-
-  If you use TENEX, please cite this software as below. A paper describing TENEX
-  is in preparation, and its citation will be added upon publication.
+  Please cite TENEX and include the release version or source commit used
+  in your analysis.
 title: "TENEX: TENET eXtremely optimized"
 abstract: >-
   TENEX is a GPU-accelerated framework for computing pairwise and multivariate
@@ -12,9 +12,7 @@ authors:
   - family-names: "Lee"
     given-names: "Daewon"
     email: "dwlee@cau.ac.kr"
-version: "0.2.1"
-date-released: 2026-12-16
-license-url: "https://github.com/cxinsys/tenex/blob/main/LICENSE"
+license: Apache-2.0
 repository-code: "https://github.com/cxinsys/tenex"
 url: "https://github.com/cxinsys/tenex"
 keywords:

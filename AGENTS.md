@@ -5,20 +5,15 @@ This guide is written for AI coding agents that help researchers **use** or
 hold, and the workflow for changing the code. Read it before proposing edits or
 generating example code.
 
-(The same content lives in `AGENTS.md` at the repository root, which most agents
-discover automatically.)
-
 ---
 
 ## 1. What TENEX is
 
-**TENEX** (TENET eXtremely optimized) computes pairwise **transfer entropy (TE)**
-on the GPU to infer **gene regulatory networks (GRNs)** from single-cell RNA-seq
-data. It is a high-performance GPU implementation of TENET-style TE that
-reproduces the results of [FastTENET](https://github.com/cxinsys/fasttenet)
-(itself a fast version of TENET).
+**TENEX** computes pairwise and multivariate **transfer entropy (TE)** on
+CPUs and NVIDIA GPUs. It supports time series and **gene regulatory network
+(GRN)** inference from single-cell RNA-seq data.
 
-The core idea: estimating TE for every ordered gene pair reduces to counting a
+For the pairwise histogram estimator, each ordered gene pair requires a
 **3-D joint histogram** over three discretized values per cell, namely the
 future level of the target gene, its own present level, and the present level
 of the candidate regulator. This counting is the bottleneck. TENEX accelerates it by
@@ -47,8 +42,8 @@ tenex/
 │   ├── __init__.py          HistogramTE, GaussianTE, MultivariateGaussianTE, MultivariateHistogramTE, ScoreMatrix
 │   ├── histogram.py         HistogramTE estimator
 │   ├── gaussian.py          GaussianTE estimator
-│   ├── multivariate.py      MultivariateGaussianTE estimator (TNX-mGTE, CUDA)
-│   ├── multivariate_histogram.py  MultivariateHistogramTE estimator (TNX-mHTE, CUDA/CPU)
+│   ├── multivariate.py      MultivariateGaussianTE estimator (TNX-mGTE, CPU and single- or multi-GPU CUDA)
+│   ├── multivariate_histogram.py  MultivariateHistogramTE estimator (TNX-mHTE, CPU, single- or multi-GPU CUDA and Metal)
 │   └── result.py            ScoreMatrix container
 ├── transforms/            score and edge transforms
 │   ├── __init__.py          NetworkDeconvolution, CLR
@@ -117,7 +112,7 @@ explicit development JIT.
 
 ## 4. Public API (top-level `tenex` & structured submodules)
 
-TENEX exposes a modular, PyTorch-style API organized into six focused submodules
+The Python API groups operations into six submodules
 (`tenex.io`, `tenex.te`, `tenex.transforms`, `tenex.inference`,
 `tenex.pseudotime`, `tenex.kernels`) with curated top-level exports. All result
 tensors (`ScoreMatrix`, `GRN`, `NetworkResult`, `PseudotimeResult`) are
@@ -222,7 +217,7 @@ returns the first supported kernel in priority order:
 
 | Kernel | Selected when | Mechanism |
 |--------|---------------|-----------|
-| `GEMM-B2` | `bin_max_alg == 2`, CUDA, no source/TF filter | binary counts become 3 matrix multiplications + 1 fused Triton kernel; no per-pair histogram |
+| `GEMM-B2` | `backend="torch"`, `bin_max_alg == 2`, `K == 1`, CUDA, no source/TF filter | three matrix products followed by a compiled CUDA kernel |
 | `Full-SMEM` | `bin_max_alg**3 <= 65536` and the histogram fits the device shared-memory capacity | full 3-D histogram in on-chip shared memory (SMEM), one gene pair per CUDA block, fast SMEM atomics |
 | `Adaptive-SMEM` | CUDA available, larger `bin_max_alg` | per-pair histogram sized `b_i*b_i*b_j` instead of the global max; high-cardinality genes are coarsened to fit |
 | `CPU-Kernel` | CPU selected, 1-1024 bins for each gene | native C++ histograms and independent-pair workers; default CPU TE |
@@ -303,7 +298,7 @@ GEMM-B2 splits output rows.
   Before replacing distribution binaries, run
   `python benchmarks/verify_wheel_architectures.py dist/*.whl` and retain the
   result. Passing tests on SM120 does not validate execution on other GPUs.
-- **Docs:** `mkdocs serve` (config in `mkdocs.yml`, sources under `docs/`).
+- **Docs:** `mkdocs serve` to preview, `mkdocs build --strict --clean` to check the site. See `CONTRIBUTING.md`.
 - **CI:** `.github/workflows/build-wheels.yml` builds the wheel matrix
   (PyTorch x CUDA x Python); `docs.yml` deploys the docs; `publish-index.yml`
   publishes the wheel index.
@@ -397,5 +392,7 @@ These are hard constraints. Violating them is a regression.
 
 - Paper: a manuscript describing TENEX (citation will be added on publication).
 - Upstream: FastTENET (Sung et al.) and TENET.
-- License: TENEX Non-Commercial License (see `LICENSE`). Non-commercial use only.
-  The third-party code listed in `THIRD_PARTY_NOTICES` keeps its own license.
+- The original TENEX code and documentation use Apache-2.0, including for
+  commercial use. Preserve `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`.
+  Third-party components keep their own terms. See `docs/licensing.md` and
+  `data/README.md` for the scope of the software license and data provenance.

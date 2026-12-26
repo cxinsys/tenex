@@ -1,10 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.2.1rc1
 
-Build from the current source to use these changes. The published 0.2.1
-wheels contain the features listed under 0.2.1 below.
+The original TENEX code and documentation now use Apache-2.0. Commercial
+use is permitted without a separate agreement. Third-party components
+retain their own licenses. Earlier releases retain the terms distributed
+with them.
 
+This candidate is for testing on TestPyPI. The existing GitHub release
+and its wheels are unchanged.
+
+- `MultivariateGaussianTE` now runs on the CPU, including partial
+  correlations, analytic p-values and network deconvolution.
+- `MultivariateHistogramTE` and `MultivariateGaussianTE` accept GPU lists
+  and `device="cuda:all"`. Each GPU scores a subset of targets against the
+  full set of sources. The first GPU gathers the results before CLR,
+  deconvolution, analytic tests and network selection.
+- Apple Silicon now supports explicit `HistogramTE(...)(data, device="metal")`
+  with binary, tiled and sparse histogram shaders, host binning and host scores.
+  Automatic CPU/CUDA selection is unchanged. The arm64 macOS CPU kernel
+  also uses NEON for dense joint counts.
+  Use `device="mps"` to keep pairwise histogram scores on the Apple GPU.
+  Build with `TENEX_METAL=1` to embed the native Metal library.
+- The `pseudotime-reference` extra now installs only `threadpoolctl`.
+  The source and wheel distributions omit unused Eigen and Spectra headers.
+- CPU and Metal builds no longer offer a CUDA-only CuPy dependency.
+  Source builds use the wheel builder included with setuptools.
 - `monocle3(..., device="cuda", reference=True)` keeps GPU neighbor searches
   and uses the CPU reference arithmetic for SimplePPT. This preserves cell
   order when small rounding differences would change the principal graph.
@@ -35,8 +56,10 @@ wheels contain the features listed under 0.2.1 below.
   Blackwell Max-Q (12.0), a GeForce RTX 4090 (8.9) and a GeForce RTX 2080 Ti
   (7.5) with an empty kernel cache of the CUDA driver, plus the largest range
   of the readings of one option set between processes. The probes of the GEMM
-  paths count when no fresh probe file of the device exists. The small inputs
-  of a route check no plan of their own. Other builds and GPU architectures
+  paths count when no fresh probe file of the device exists, and the samples
+  of the small inputs take larger terms when their exact filter adds the
+  group of the pooled samples of short segments. The small inputs of a route
+  check no plan of their own. Other builds and GPU architectures
   take the largest reading of each part.
 - Gaussian TE plans its host memory before any work, on the CPU (smaller
   target blocks when the host is short) and on a GPU (the copies, the host
@@ -49,6 +72,19 @@ wheels contain the features listed under 0.2.1 below.
   in sparse form and the products of the filter of the Gaussian surrogate
   test. The memory plan of the exact test counts the target side of each row
   of a block. The results do not change.
+- With several standardized segments that are shorter than the columns of
+  the model, the exact filter adds a group of the pooled samples, so that the
+  exact test no longer runs for every pair. A pair whose segments have
+  irrational scale ratios is decided segment by segment when one segment pins
+  the coefficients of its columns, by the segments together when one free
+  coefficient remains, on a support of a few columns, or by the signs of two
+  determinants when the pooled samples are as many as the columns, without
+  the minors of every set of its columns. The decisions do not change. The
+  bordering of minors that a pair may still need is planned from a bound of
+  its host memory before the scores.
+- The Gaussian surrogate test runs the exact test of its surrogate pairs
+  before its scores and checks the host memory of that test beside the host
+  arrays of its passes, so that it refuses before any score.
 - A pipeline with `FDR(use_p_values=True)` checks the host memory of the
   selection before its estimator works (the selected edges at their largest
   number with their DPI trim, the host outputs that the estimator keeps and

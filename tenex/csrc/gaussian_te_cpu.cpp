@@ -4,7 +4,7 @@
 // factorization per target and one forward substitution per source. The function of the pair values (log1p of the
 // TE) is that of gaussian_te_fixed_math.h, so the bits do not depend on the host. library_math takes that of the C
 // library instead (whose last bits can differ between hosts).
-#include <torch/extension.h>
+#include "torch_bindings.h"
 #include <ATen/Parallel.h>
 
 #include <algorithm>
@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "degenerate_field.h"
 #include "gaussian_te_bartlett.h"
 #include "gaussian_te_common.h"
 #include "gaussian_te_fixed_math.h"
@@ -113,7 +114,9 @@ void unstandardized_pairs(const std::vector<double>& x, int64_t time, const std:
 std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
         torch::Tensor data, torch::Tensor conditions, torch::Tensor starts_t, torch::Tensor sources_t,
         int64_t tau, int64_t history, bool standardize, int64_t history_step, torch::Tensor source_lags,
-        bool library_math, int64_t target_block, const std::vector<torch::Tensor>& buffers) {
+        bool library_math, int64_t target_block, const std::vector<torch::Tensor>& buffers,
+        const pybind11::object& cross_moments) {
+    TORCH_CHECK(standardize || cross_moments.is_none(), "cross moments require standardized segments");
     TORCH_CHECK(data.device().is_cpu() && data.dim() == 2 && data.scalar_type() == torch::kFloat64,
                 "data must be a 2-D float64 CPU tensor (variables x time)");
     TORCH_CHECK(conditions.device().is_cpu() && conditions.dim() == 2 && conditions.scalar_type() == torch::kFloat64,
@@ -237,8 +240,19 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
         center_rows(P.data(), k * nb, N, mP.data());
         SF.assign(nv * nb, 0.0);
         SP.assign(k * nv * nb, 0.0);
-        moments(S.data(), nv, F.data(), nb, N, SF.data());
-        for (int64_t j = 0; j < k; ++j) moments(S.data(), nv, P.data() + j * nb * N, nb, N, SP.data() + j * nv * nb);
+        // Staged backends supply only the two large products. The synchronous
+        // callback may not retain views of the vectors beyond this block.
+        auto cross = [&](double* y, double* result) {
+            if (cross_moments.is_none()) {
+                moments(S.data(), nv, y, nb, N, result);
+            } else {
+                cross_moments(torch::from_blob(S.data(), {nv, N}, opts),
+                              torch::from_blob(y, {nb, N}, opts),
+                              torch::from_blob(result, {nv, nb}, opts));
+            }
+        };
+        cross(F.data(), SF.data());
+        for (int64_t j = 0; j < k; ++j) cross(P.data() + j * nb * N, SP.data() + j * nv * nb);
         FC.assign(nb * std::max<int64_t>(mc, 1), 0.0);
         PC.assign(k * nb * std::max<int64_t>(mc, 1), 0.0);
         if (mc) {
@@ -1719,7 +1733,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                pybind11::arg("data"), pybind11::arg("conditions"), pybind11::arg("starts"), pybind11::arg("sources"),
                pybind11::arg("tau"), pybind11::arg("history"), pybind11::arg("standardize"),
                pybind11::arg("history_step"), pybind11::arg("source_lags"), pybind11::arg("library_math"),
-               pybind11::arg("target_block") = 256, pybind11::arg("buffers") = std::vector<torch::Tensor>{});
+               pybind11::arg("target_block") = 256, pybind11::arg("buffers") = std::vector<torch::Tensor>{},
+               pybind11::arg("cross_moments") = pybind11::none());
     module.def("series_kurtosis", &series_kurtosis,
                "kurtosis of every variable over its series (float64), 0 for a variable without variation");
     module.def("series_moments", &series_moments,
@@ -1763,4 +1778,11 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "target t: (d_zero, flat_free), the sum over the groups of kind 1 of det(U[t, g] Y[s, g]^T) 0 mod every "
                "prime, and no group of kind 2 with such a determinant other than 0 (constant: groups to skip, where "
                "every determinant of the source is 0)");
+    module.def("degenerate_field_null", &degenerate_field::null_spaces,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "(U_a, U_b, full): the left null spaces in F_(p^2) of the pooled target parts of the exact filter");
+    module.def("degenerate_field_flags", &degenerate_field::pair_flags,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "the pairs that pass the pooled group of the exact filter: det(U[t] Y[s]^T) 0 in F_(p^2) for every "
+               "prime where the target part has full rank and the source an image");
 }

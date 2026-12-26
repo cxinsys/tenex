@@ -1055,13 +1055,22 @@ struct Launch {
 // n, count, values, vectors), checkpoint(), release() (the unused cached memory back to the device between the parts
 // of the call; nothing on the host). The driver allocates through PyTorch and copies between
 // the host and the device, but runs no kernel of PyTorch: every value comes from the element functions above.
+// The host score path shares the design, drop rules and residuals with the tests.
+// Score-only calls skip all influence columns, Fourier transforms and test accumulators.
+struct ScoreRequest {
+    at::Tensor te;
+    bool tests;
+    bool mixed;
+};
+
 template <class Backend>
 std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& counts_in,
                                                  const std::vector<int64_t>& source_list,
                                                  const at::Tensor& correlation_in, int64_t tau, int64_t burn_in,
                                                  double decay, bool filtered, int64_t pcs,
                                                  const std::vector<int64_t>& pca_rows, const Plan& plan,
-                                                 at::Tensor* tested_out = nullptr) {
+                                                 at::Tensor* tested_out = nullptr, ScoreRequest* scores = nullptr) {
+    const bool tests = !scores || scores->tests;
     const auto f64 = at::TensorOptions().dtype(at::kDouble).device(be.device);
     const auto i32 = at::TensorOptions().dtype(at::kInt).device(be.device);
     const auto u8 = at::TensorOptions().dtype(at::kByte).device(be.device);
@@ -1255,8 +1264,8 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
         at::Tensor part = at::empty({chunk * outputs}, f64);
         for (int64_t c = 0; c < n; c += chunk) {
             const int64_t cn = std::min(chunk, n - c);
-            be.foreach(cn * outputs, CrossPartOp{l.z.data_ptr<double>(), l.u.data_ptr<double>(),
-                                                 part.data_ptr<double>(), S, G, m, T, f0, f1, c});
+            be.cross(cn, CrossPartOp{l.z.data_ptr<double>(), l.u.data_ptr<double>(),
+                                              part.data_ptr<double>(), S, G, m, T, f0, f1, c});
             be.foreach(outputs, CrossAddOp{part.data_ptr<double>(), zz.data_ptr<double>(), zy.data_ptr<double>(),
                                            zn.data_ptr<double>(), cn, G, m});
         }
@@ -1354,7 +1363,7 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
     std::map<std::vector<unsigned char>, int64_t> pattern_of;
     std::vector<unsigned char> patterns;     // groups x m
     std::vector<int64_t> group_of(own.size(), 0);
-    for (size_t b = 0; b < own.size(); ++b) {
+    for (size_t b = 0; tests && b < own.size(); ++b) {
         std::vector<unsigned char> pattern(own_keep.begin() + b * p + 1, own_keep.begin() + (b + 1) * p);
         auto it = pattern_of.find(pattern);
         if (it == pattern_of.end()) {
@@ -1377,7 +1386,7 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
     // the targets of each design and test (in the order of the genes): cell-cluster or Bartlett by the kept columns
     at::Tensor p_act_host = p_act.cpu();
     std::vector<std::vector<int64_t>> cluster_of(size_t(1 + groups)), bartlett_of(size_t(1 + groups));
-    {
+    if (tests) {
         std::vector<int64_t> own_index(size_t(G), -1);
         for (size_t b = 0; b < own.size(); ++b) own_index[size_t(own[b])] = int64_t(b);
         for (int64_t g = 0; g < G; ++g) {
@@ -1395,10 +1404,11 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
 
     // ---- pass 2: the residuals, the cell-cluster sums and the Bartlett sums, for blocks of genes (the targets) of
     // each launch; the sums of a target run over the cells in their order whatever the blocks
-    at::Tensor rss = zeros(G), u2 = zeros(k * G), w1 = zeros(k * G), w2 = zeros(k * G);
-    at::Tensor bcross = zeros(k * G), bsource = zeros(k * G), single_v = zeros(k * G);
-    at::Tensor cell_f = filled(k * G, -infinity());
-    at::Tensor cell_nu = filled(k * G, infinity());
+    const int64_t pairs = tests ? k * G : 0;
+    at::Tensor rss = zeros(G), u2 = zeros(pairs), w1 = zeros(pairs), w2 = zeros(pairs);
+    at::Tensor bcross = zeros(pairs), bsource = zeros(pairs), single_v = zeros(pairs);
+    at::Tensor cell_f = filled(pairs, -infinity());
+    at::Tensor cell_nu = filled(pairs, infinity());
     int bits = 0;
     int64_t length = 1;
     at::Tensor twiddle;
@@ -1453,7 +1463,7 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
             at::Tensor e_ss = at::empty({n * gb}, f64);
             be.foreach(n * gb, CellSquaresOp{e.data_ptr<double>(), e_ss.data_ptr<double>(), gb, T});
             be.foreach(gb, RssOp{e_ss.data_ptr<double>(), rss.data_ptr<double>(), n, gb, g0});
-            if (k == 0) continue;
+            if (!tests) continue;
             bool block_bartlett = false;
             for (int64_t d = 0; d <= groups; ++d)
                 block_bartlett = block_bartlett || within(bartlett_of[size_t(d)], g0, g1).second > 0;
@@ -1518,6 +1528,12 @@ std::tuple<at::Tensor, std::vector<int64_t>> run(Backend& be, const at::Tensor& 
     }
 
     cache = Launch();
+
+    if (scores) {
+        be.scores(cross, fits, rss, correlation_in, *scores);
+        if (!tests) return {at::Tensor(), {launch, report_launches[0], 0, 0, int64_t(own.size()), 0,
+                                          own_used, gene_block}};
+    }
 
     // ---- the p-values
     at::Tensor correlation = correlation_in.device() == be.device ? correlation_in : correlation_in.to(be.device);

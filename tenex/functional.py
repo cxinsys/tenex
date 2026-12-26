@@ -69,15 +69,18 @@ def transfer_entropy(
     ----------
     data : ExpressionData, AnnData, array-like, torch.Tensor, CuPy, or scipy.sparse
         Input expression or multivariate time-series data.
-    method : ``"histogram"`` | ``"gaussian"`` | ``"multivariate"`` | TEEstimator
-        Estimator family (default ``"histogram"``).
+    method : str or TEEstimator
+        Choose ``"histogram"`` (default), ``"gaussian"``, ``"multivariate_histogram"``
+        or ``"multivariate_gaussian"`` (alias ``"multivariate"``).
     variable_names, sources : optional
         Variable labels and optional source subset.
     device : DeviceSpec
         Target device (``"auto"``, ``"cpu"``, ``"cuda"``, ``"cuda:i"``, ``[0, 1]``, ``"cuda:all"``).
+        See the device guide for estimator-specific Metal support.
     **kwargs
         Estimator keyword arguments forwarded to :class:`~tenex.te.HistogramTE`,
-        :class:`~tenex.te.GaussianTE`, or :class:`~tenex.te.MultivariateGaussianTE`.
+        :class:`~tenex.te.GaussianTE`, :class:`~tenex.te.MultivariateHistogramTE`
+        or :class:`~tenex.te.MultivariateGaussianTE`.
     """
     if isinstance(method, TEEstimator):
         if kwargs:
@@ -86,7 +89,7 @@ def transfer_entropy(
     elif isinstance(method, str):
         key = method.strip().lower()
         if key not in _ESTIMATORS:
-            raise ValueError(f"Unknown method {method!r}; choose from 'histogram', 'gaussian', 'multivariate'")
+            raise ValueError(f"Unknown method {method!r}; choose from {', '.join(_ESTIMATORS)}")
         estimator = _ESTIMATORS[key](**kwargs)
     else:
         raise TypeError(f"method must be a string or TEEstimator; got {type(method).__name__}")

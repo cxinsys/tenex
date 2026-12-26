@@ -206,7 +206,7 @@ def _infer_uses_cuda(weaver, method='fdr', devices=None, verbose=None, **kwargs)
     if weaver._released_from is not None and method in NetWeaver._DEVICE_METHODS and kind in (None, 'cuda'):
         return True
     if kind is None:
-        on_cpu = getattr(weaver._result, 'accelerator', None) == 'cpu' or not torch.cuda.is_available()
+        on_cpu = weaver._host_default() or not torch.cuda.is_available()
         kind = 'cpu' if on_cpu else 'cuda'
     return kind == 'cuda'
 
@@ -229,7 +229,7 @@ class NetWeaver:
         """
         Parameters
         ----------
-        result        : TransferEntropyResult of engine.compute(), or an (n, n) TE matrix (a NumPy array or a CUDA
+        result        : TransferEntropyResult of engine.compute(), or an (n, n) TE matrix (a NumPy array or a torch
                         tensor) with variable_names.
         variable_names: (n,) names of the variables of an array (with a TransferEntropyResult: taken from it, and
                         giving them raises TypeError).
@@ -261,7 +261,7 @@ class NetWeaver:
         else:
             if variable_names is None:
                 raise TypeError("an (n, n) TE matrix needs variable_names= (the name of each row)")
-            if isinstance(result, torch.Tensor) and result.is_cuda:
+            if isinstance(result, torch.Tensor) and result.device.type in ('cuda', 'mps'):
                 matrix = result
             else:
                 try:
@@ -314,9 +314,16 @@ class NetWeaver:
         return getattr(self._result, 'density', 'histogram')
 
     def _resident_matrix(self):
-        """The device-resident TE, or None: the device copy of the TE matrix, or for a result of a run with
-        sources the values of its computed pairs (PairBlock), without making the (n, n) matrix."""
-        return None if self._result is None else self._result._resident_te()
+        """Only CUDA inference can read the device matrix or PairBlock directly."""
+        resident = None if self._result is None else self._result._resident_te()
+        return resident if resident is not None and resident.device.type == 'cuda' else None
+
+    def _host_default(self):
+        """Metal computes scores only. Select the CPU before inference and copy on first use."""
+        if self._result is not None:
+            return (self._result.accelerator in ('cpu', 'metal', 'mps') or
+                    getattr(self._result.device, 'type', None) == 'mps')
+        return isinstance(self._matrix, torch.Tensor) and self._matrix.device.type == 'mps'
 
     # Methods that read a device-resident result on its device.
     _DEVICE_METHODS = frozenset({'fdr', 'clr', 'nd', 'trace', 'surrogate_test'})
@@ -338,7 +345,7 @@ class NetWeaver:
             found.append(self._matrix.device)
         if device is not None:
             found.append(device)
-        elif not found and getattr(self._result, 'accelerator', None) != 'cpu' and torch.cuda.is_available():
+        elif not found and not self._host_default() and torch.cuda.is_available():
             found.append(0)
         return found
 
@@ -476,7 +483,7 @@ class NetWeaver:
         elif self._resident_matrix() is not None or self._released_from is not None:
             on_cuda = True
         else:
-            on_cuda = getattr(self._result, 'accelerator', None) != 'cpu' and torch.cuda.is_available()
+            on_cuda = not self._host_default() and torch.cuda.is_available()
         if on_cuda:
             # a malformed shared memory limit is refused before anything is released, on both paths
             from tenex.kernels import _check_shared_memory_limit
@@ -516,8 +523,9 @@ class NetWeaver:
         Parameters
         ----------
         method  : 'fdr' (default), 'surrogate_test', 'trace', 'point', 'clr' or 'nd'.
-        devices : where the method runs. None: the device of a device-resident result, the CPU for a result
-                  computed on the CPU, otherwise 'cuda:0' (the CPU without CUDA). The CPU ('cpu'), one device (an
+        devices : where the method runs. None uses the device of a CUDA result, the CPU for CPU or Metal results,
+                  otherwise 'cuda:0' (the CPU without CUDA). Metal scores are copied to the host on first use.
+                  The CPU ('cpu'), one device (an
                   index, 'cuda:N' or a torch.device) or a list of GPU indices: the surrogate test and POINT take the
                   list; TRACE runs on the whole list when every GPU of it holds the bins of the result, else on its
                   first GPU; the other methods run on its first GPU. A type that is not a device and an index
@@ -600,8 +608,7 @@ class NetWeaver:
             if resident is not None:
                 # A device-resident result is analyzed on its device.
                 device = resident.device
-            elif getattr(self._result, 'accelerator', None) == 'cpu':
-                # A result computed on the CPU is analyzed on the CPU.
+            elif self._host_default():
                 device = torch.device('cpu')
             else:
                 device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')
@@ -764,7 +771,7 @@ class NetWeaver:
         if device is None:
             if resident is not None:
                 device = resident.device
-            elif getattr(self._result, 'accelerator', None) == 'cpu':
+            elif self._host_default():
                 device = torch.device('cpu')
             else:
                 device = torch.device('cuda:0' if torch.cuda.is_available() else 'cpu')

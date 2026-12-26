@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 
 cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason='needs CUDA')
 

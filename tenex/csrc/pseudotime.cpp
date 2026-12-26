@@ -31,7 +31,7 @@
 #include "stage_plan_report.h"
 #include "device_calls_api.h"
 #include <ATen/Parallel.h>
-#include <torch/extension.h>
+#include "torch_bindings.h"
 #include "test_hooks.h"
 #include <torch/version.h>
 #include "kernel_stack_bindings.h"
@@ -134,6 +134,21 @@ void sk_emulate_row(const T* X, const double* xx, int64_t n, int64_t d, int64_t 
     simultaneous_sort(out_v, out_i, k_heap, static_cast<int>(opt.sort_variant));
 }
 
+// Only the explicit Apple comparison profile takes a PyTorch CPU dot.
+// scikit-learn promotes float32 coordinates before computing the norms.
+template <typename T>
+double row_dot(const T* x, int64_t d, int64_t profile) {
+#if defined(__APPLE__)
+    if (profile == 6) {
+        if (!d) return 0.0;
+        const auto type = std::is_same<T, float>::value ? torch::kFloat32 : torch::kFloat64;
+        auto row = torch::from_blob(const_cast<T*>(x), {d}, type).to(torch::kFloat64);
+        return at::dot(row, row).template item<double>();
+    }
+#endif
+    return ddot_self(x, d, static_cast<int>(profile & 1), static_cast<int>(profile >> 1));
+}
+
 // Shared setup and output of the two CPU scans below.
 template <typename T>
 struct KnnCpuOutputs {
@@ -156,7 +171,7 @@ void knn_cpu_prepare(const torch::Tensor& Xc, const KnnOptions& opt, KnnCpuOutpu
     double* xx = o->xx.data();
     tnx_pt::bridge::parallel_for(0, n, 256, [&](int64_t b, int64_t e) {
         for (int64_t i = b; i < e; ++i)
-            xx[i] = ddot_self(X + i * d, d, static_cast<int>(opt.ddot_kernel & 1), static_cast<int>(opt.ddot_kernel >> 1));
+            xx[i] = row_dot(X + i * d, d, opt.ddot_kernel);
     });
     // Every pair value is finite for squared row norms inside the range of
     // trajectory/common/coordinate_range.h (the same check as knn_cuda).
@@ -926,11 +941,11 @@ torch::Tensor row_norms_cpu(const torch::Tensor& X, int64_t ddot_kernel) {
     if (Xc.scalar_type() == torch::kFloat64) {
         const double* p = Xc.data_ptr<double>();
         for (int64_t i = 0; i < n; ++i)
-            o[i] = ddot_self(p + i * d, d, static_cast<int>(ddot_kernel & 1), static_cast<int>(ddot_kernel >> 1));
+            o[i] = row_dot(p + i * d, d, ddot_kernel);
     } else {
         const float* p = Xc.data_ptr<float>();
         for (int64_t i = 0; i < n; ++i)
-            o[i] = ddot_self(p + i * d, d, static_cast<int>(ddot_kernel & 1), static_cast<int>(ddot_kernel >> 1));
+            o[i] = row_dot(p + i * d, d, ddot_kernel);
     }
     return xx;
 }
@@ -1388,6 +1403,25 @@ std::vector<double> to_vec(const torch::Tensor& t) {
 
 }  // namespace
 
+// Profile 6 is a separately verified PyTorch CPU dot for Accelerate-based NumPy.
+// This diagnostic never changes the default production reduction.
+static double profile_dot(const std::vector<double>& x, const std::vector<double>& y,
+                          int64_t kernel, int64_t n_threads, bool quick_divide) {
+    TORCH_CHECK(x.size() == y.size(), "dot product requires equal lengths");
+    const int64_t n = static_cast<int64_t>(x.size());
+#if defined(__APPLE__)
+    if (kernel == 6) {
+        if (!n) return 0.;
+        auto view = [n](const std::vector<double>& v) {
+            return torch::from_blob(const_cast<double*>(v.data()), {n}, torch::kFloat64);
+        };
+        return at::dot(view(x), view(y)).item<double>();
+    }
+#endif
+    return openblas_ddot(x.data(), y.data(), n, static_cast<int>(kernel & 1),
+                         static_cast<int>(n_threads), quick_divide, static_cast<int>(kernel >> 1));
+}
+
 // The Pearson correlation of x and y as the BLAS dot product (OpenBLAS DDOT of the BLAS profile) of the centered
 // vectors, each divided by its norm; the norm is taken with the scaling of scipy.stats.pearsonr (the largest absolute
 // deviation times the norm of the deviations divided by it). NaN for a constant vector; clipped to [-1, 1]. SciPy
@@ -1396,6 +1430,7 @@ double pearson_normalized_dot(const torch::Tensor& x, const torch::Tensor& y, in
                               bool quick_divide) {
     const std::vector<double> a = to_vec(x), b = to_vec(y);
     const int64_t n = static_cast<int64_t>(a.size());
+    TORCH_CHECK(a.size() == b.size(), "Pearson correlation requires equal lengths");
     bool const_a = true, const_b = true;
     for (int64_t i = 1; i < n; ++i) {
         const_a = const_a && a[i] == a[0];
@@ -1422,8 +1457,7 @@ double pearson_normalized_dot(const torch::Tensor& x, const torch::Tensor& y, in
     std::vector<double> xa, yb;
     centered(a, xa);
     centered(b, yb);
-    double r = d_add(0.0, openblas_ddot(xa.data(), yb.data(), n, static_cast<int>(kernel & 1),
-                                        static_cast<int>(n_threads), quick_divide, static_cast<int>(kernel >> 1)));
+    double r = d_add(0.0, profile_dot(xa, yb, kernel, n_threads, quick_divide));
     if (r > 1.0) r = 1.0;
     if (r < -1.0) r = -1.0;
     return r;
@@ -1448,8 +1482,7 @@ std::tuple<torch::Tensor, torch::Tensor> scanpy_eigpost(const torch::Tensor& eva
 double blas_ddot(const torch::Tensor& x, const torch::Tensor& y, int64_t kernel, int64_t n_threads,
                  bool quick_divide) {
     const std::vector<double> a = to_vec(x), b = to_vec(y);
-    return openblas_ddot(a.data(), b.data(), static_cast<int64_t>(a.size()), static_cast<int>(kernel & 1),
-                         static_cast<int>(n_threads), quick_divide, static_cast<int>(kernel >> 1));
+    return profile_dot(a, b, kernel, n_threads, quick_divide);
 }
 
 std::tuple<torch::Tensor, torch::Tensor> scanpy_post_cpu(const torch::Tensor& idx, const torch::Tensor& dist,

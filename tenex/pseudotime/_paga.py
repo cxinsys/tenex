@@ -39,7 +39,6 @@ from tenex.pseudotime._diffmap import _subspace_dim
 from tenex.pseudotime._arguments import cell_index
 from tenex.pseudotime._arguments import choice
 from tenex.pseudotime._arguments import coordinates
-from tenex.pseudotime._arguments import default_device
 from tenex.pseudotime._arguments import flag
 from tenex.pseudotime._arguments import gpu_array
 from tenex.pseudotime._arguments import host_array

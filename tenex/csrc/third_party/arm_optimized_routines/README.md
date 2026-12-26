@@ -17,6 +17,8 @@ Upstream source files followed (SHA256):
 - `math/exp2f_data.c` `b8974df5886979f7bdd0fd83b0b7453786b9f715d36e593174ab94f0f9438d71`
 - `math/log.c` `10e3774a72279c75d3842bc651a9d81e8fe31f9717caac736a603170ed509530`
 - `math/log_data.c` `327cf1819870930486eecb5491c68d5887a712b954e5ec82f3f70bfd9e46fdd3`
+- `math/powf.c` `5d782f7fa226131c2ad95a23544aedd7a9050608f917c03dcd4180904f560473`
+- `math/powf_log2_data.c` `004528bbf2d4f6c6953d526b8c8274014bf96b4d4a71bcbfe74d56b360014a2c`
 - `math/pow.c` `4497df6d64e0043c04df2cb308ae2918922b0f53e10f133006fba4e9eb5e8fb7`
 - `math/pow_log_data.c` `d28818bd95355e6854766a3818a6ec0866f7afcef592fe1e836d05d3f465392e`
 
@@ -28,6 +30,7 @@ TENEX files that port code from, or reproduce the numerical behavior of, this pr
 - `tenex/csrc/dpt_arnaud/dense/random_state.h`: arm_log (math/log.c)
 - `tenex/csrc/trajectory/elementary/elementary.h, elementary_tables.h`: ports of math/exp.c, math/expf.c, math/log.c, math/pow.c (pow(16, y)) and their data tables (math/exp_data.c, math/exp2f_data.c, math/log_data.c, math/pow_log_data.c); the notice is reproduced in both file headers
 - `tenex/csrc/trajectory/smoothing_spline/spline_pow16.h`: selects the pow(16, y) of `elementary.h` for the smoothing-spline lambda
+- `tenex/csrc/trajectory/monocle3_cells/layout_power.h`: layout_power (math/powf.c, math/powf_log2_data.c, math/exp2f_data.c)
 - `tenex/csrc/fdr_select.h`: caller (exp_f64 in the CUDA p-values of the FDR thresholding)
 
 No code of this project is linked or called at run time. The license applies to the derived portions only and does not change the license of TENEX. All third-party notices are collected in `THIRD_PARTY_NOTICES` at the top of the source distribution (installed as `tenex/THIRD_PARTY_NOTICES`).

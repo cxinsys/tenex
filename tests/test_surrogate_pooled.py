@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex.inference.surrogate_testing import _bin_sparsity
 from tenex.inference.surrogate_testing import _pair_strata
 from tenex.inference.surrogate_testing import _pooled_p_values

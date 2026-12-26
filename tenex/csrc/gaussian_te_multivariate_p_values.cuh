@@ -91,6 +91,12 @@ struct CudaBackend {
     void copy(void* target, const void* source, size_t bytes) {
         if (bytes > 0) GTE_CUDA_CHECK(cudaMemcpyAsync(target, source, bytes, cudaMemcpyDeviceToDevice, stream));
     }
+    void cross(int64_t cells, const mp::CrossPartOp& op) {
+        foreach(cells * op.m * (op.m + 2 * op.genes), op);
+    }
+    void scores(const mp::Cross&, const mp::Fits&, const at::Tensor&, const at::Tensor&, mp::ScoreRequest&) {
+        TORCH_CHECK(false, "CUDA scores use multivariate_scores");
+    }
     void pca_scatter(const mp::PcaScatterOp& op) {
         const int64_t tiles = (op.genes + kScatterTile - 1) / kScatterTile;
         const int64_t blocks = tiles * (tiles + 1) / 2;

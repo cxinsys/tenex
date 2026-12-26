@@ -6,7 +6,7 @@ License: MPL-2.0 (`LICENSE`), Copyright (C) 2016-2019 Yixuan Qiu.
 
 Files in this directory:
 
-- `Spectra/`: copies of `include/Spectra` of the release without its `contrib/` folder (`contrib/LOBPCGSolver.h`, MIT, and `contrib/PartialSVDSolver.h`, which TENEX does not use, are excluded). The files are unmodified except `MatOp/internal/ArnoldiOp.h`, whose constructor of the specialization for the identity B operator is declared with the plain class name (line 108), as C++20 requires; the code is unchanged.
+- `Spectra/` contains `SymEigsSolver.h`, `SymEigsShiftSolver.h` and the headers they include. Only `MatOp/internal/ArnoldiOp.h` differs from the release. Its constructor for the identity B operator uses the plain class name (line 108) for C++20 compatibility.
 - `LICENSE`: the license file of the release
 - `README.md`: this file
 

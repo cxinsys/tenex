@@ -10,10 +10,9 @@ from typing import Any, Literal
 import numpy as np
 import torch
 
-from tenex._device import DeviceSpec, detect_input_device, maybe_warn_small_cuda, resolve_device
-from tenex._log import verbose_mode, vprint
-from tenex.inference import bh_fdr_gpu, make_grn
-from tenex.inference.grn import GRN
+from tenex._device import DeviceSpec, metal_requested, detect_input_device, resolve_device
+from tenex._log import verbose_mode
+from tenex.inference import make_grn
 from tenex.inference.results import NetworkResult, POINTResult, SurrogateResult, TRACEResult
 from tenex.io import normalize_input
 from tenex.io import series_from_segments
@@ -1016,8 +1015,17 @@ class SurrogateTest(Selector):
             )
         self._check_n_surrogates("histogram")
 
+        metal = metal_requested(device)
+        kernel = scores.kernel
+        if metal:
+            from tenex.kernels.backends import backends
+            backends.get("metal").capabilities(())
+            if not kernel.startswith("Metal-"):
+                kernel = "Metal-Exact"
+        elif kernel.startswith("Metal-") and device is not None:
+            kernel = "CPU-Kernel"  # CUDA requests select their device kernel in _kernel_of_device.
         resolved = resolve_device(
-            device,
+            "cpu" if metal else device,
             input_device=scores.device,
             allow_multi=True,
             allow_cpu=True,
@@ -1049,7 +1057,7 @@ class SurrogateTest(Selector):
                 bin_max=scores.bin_max,
                 bin_max_alg=scores.bin_max_alg,
                 tau=scores.tau,
-                kernel=scores.kernel,
+                kernel=kernel,
                 timings=scores.timings,
                 sources=eff_sources,
                 backend=scores.backend,

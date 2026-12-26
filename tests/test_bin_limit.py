@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex.fasttenet_discretizer import discretize
 
 cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason='needs CUDA')

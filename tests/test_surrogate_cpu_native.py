@@ -4,9 +4,7 @@ without the store of the surrogate values: the moments, p-values and edges of th
 one tile or several."""
 import numpy as np
 import pytest
-import torch
 
-import tenex as tnx
 from tenex.inference import NetWeaver
 from tenex.inference import surrogate_testing as st
 

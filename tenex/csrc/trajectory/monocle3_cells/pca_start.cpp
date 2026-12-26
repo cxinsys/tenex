@@ -12,6 +12,7 @@
 #include "pca_start.h"
 
 #include <algorithm>
+#include "../../reference_float80.h"
 #include <cmath>
 #include <new>
 
@@ -21,7 +22,7 @@
 namespace tnx_traj::mcells {
 namespace {
 
-using Wide = long double;   // the x87 extended format
+using Wide = tnx_cpu::ReferenceFloat;   // the x87 extended format
 
 constexpr int kComponents = 2;              // principal components returned
 constexpr int kBasisMargin = 7;             // Lanczos vectors kept beyond the components
@@ -36,6 +37,9 @@ constexpr double kBreakdown = 0x1.51cb453b95363p-42;   // (2^-52)^(4/5): a norm 
 double euclidean_norm(const double* v, int64_t len) {
     if (len < 1) return 0.0;
     if (len == 1) return std::fabs(v[0]);
+#if LDBL_MANT_DIG != 64 || defined(TNX_FORCE_PORTABLE_FLOAT80)
+    return tnx_dpt::f80_nrm2_sequential(len, v);
+#else
     Wide part[4] = {0.0L, 0.0L, 0.0L, 0.0L};
     const int64_t body = len - len % 8;
     int64_t i = 0;
@@ -49,6 +53,7 @@ double euclidean_norm(const double* v, int64_t len) {
     }
     const Wide total = part[3] + ((part[0] + part[2]) + part[1]);
     return static_cast<double>(sqrtl(total));
+#endif
 }
 
 // Inner product of unit-stride vectors: blocks of 32 on four 8-lane fused sums, then blocks of 16 on four 4-lane

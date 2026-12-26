@@ -5,10 +5,12 @@ Builds the CUDA extensions ahead of time (AOT) into the wheel. This needs
 PyTorch with CUDA and nvcc, so install PyTorch first and build with
 ``pip install . --no-build-isolation`` so the build sees your torch. Set
 ``TENEX_CPU_ONLY=1`` to build the CPU AOT extension without a CUDA toolkit.
-Both builds require a compatible PyTorch Python package at build time.
+On arm64 macOS, add ``TENEX_METAL=1`` to include the Metal kernels.
+All builds require a compatible PyTorch Python package at build time.
 """
 import os
 import threading
+import subprocess
 import json
 from pathlib import Path
 import shutil
@@ -16,7 +18,7 @@ import sys
 import platform
 import re
 import runpy
-from setuptools import setup, find_packages
+from setuptools import setup
 from setuptools.command.build_py import build_py
 
 # The version of the package is the __version__ of tenex/__init__.py, its one source: the build tag of the
@@ -29,12 +31,23 @@ PACKAGE_VERSION = re.search(r'^__version__ = "([^"]+)"$',
                             flags=re.M).group(1)
 VERSION = os.environ.get("TENEX_VERSION", PACKAGE_VERSION)
 
+# tools/build_apple_te.py creates this marker only in its isolated staging tree.
+TE_ONLY = Path(__file__).resolve().with_name("tenex").joinpath("_ext", "_te_only.py").is_file()
 CPU_ONLY = os.environ.get("TENEX_CPU_ONLY", "").lower() in ("1", "true", "yes")
+
+if TE_ONLY:
+    if not CPU_ONLY or sys.platform != "darwin" or platform.machine() != "arm64":
+        raise RuntimeError("The TE-only build requires Apple Silicon and TENEX_CPU_ONLY=1")
+    VERSION = PACKAGE_VERSION + "+applete"
+METAL = os.environ.get("TENEX_METAL", "0").lower() in ("1", "true", "yes")
+if METAL and (sys.platform != "darwin" or platform.machine().lower() != "arm64" or not CPU_ONLY):
+    raise RuntimeError("TENEX_METAL=1 requires native arm64 macOS and TENEX_CPU_ONLY=1 (no CUDA)")
+
 
 # The extensions are built against the installed PyTorch. An isolated build environment (pip without
 # --no-build-isolation) has none, and a PyTorch installed there could differ from the one that runs TENEX.
 try:
-    import torch  # noqa: F401
+    import torch
 except ImportError as error:
     raise SystemExit(
         "TENEX builds its extensions against the installed PyTorch, and this build environment has none. "
@@ -265,6 +278,10 @@ def native_ext_modules(cpu_only=False):
         extra_link_args=strip_debug,
         runtime_library_dirs=cpu_rpath,
     )
+    if METAL:
+        te_cpu.extra_compile_args.append("-DTENEX_METAL_AOT")
+        te_cpu.extra_link_args = [*te_cpu.extra_link_args, "-framework", "Metal", "-framework", "Foundation"]
+        te_cpu.depends.extend(["tenex/csrc/metal_hte.h", "tenex/csrc/metal_hte.mm", "tenex/csrc/metal_hte.metal"])
     gaussian_te_cpu = CppExtension(
         name="tenex._ext.gaussian_te_cpu", sources=["tenex/csrc/gaussian_te_cpu.cpp"],
         depends=["tenex/csrc/mapped_fdr.h"],
@@ -280,7 +297,7 @@ def native_ext_modules(cpu_only=False):
     histogram_te_cpu = CppExtension(
         name="tenex._ext.histogram_te_cpu", sources=["tenex/csrc/histogram_te_multivariate_cpu.cpp"],
         depends=["tenex/csrc/gaussian_te_multivariate_p_values.h", "tenex/csrc/gaussian_te_bartlett.h",
-                 "tenex/csrc/histogram_te_eigen_host.h"],
+                 "tenex/csrc/histogram_te_eigen_host.h", "tenex/csrc/gaussian_te_multivariate_host.h"],
         include_dirs=[os.path.join(os.path.dirname(os.path.abspath(__file__)), "tenex", "csrc")],
         extra_compile_args=["/O2", "/fp:strict"] if os.name == "nt" else ["-O3", "-ffp-contract=off"] + openmp,
         extra_link_args=strip_debug + openmp,
@@ -295,7 +312,8 @@ def native_ext_modules(cpu_only=False):
         runtime_library_dirs=cpu_rpath,
     )
     if cpu_only:
-        return add_build_tag([cpu, te_cpu, gaussian_te_cpu, histogram_te_cpu, network_deconvolution_cpu])
+        modules = [te_cpu, gaussian_te_cpu, histogram_te_cpu, network_deconvolution_cpu]
+        return add_build_tag(modules if TE_ONLY else [cpu, *modules])
     pseudotime = CUDAExtension(
         name="tenex._ext.pseudotime", sources=pt_sources,
         include_dirs=[csrc_root] + eigen_includes + cuda_includes,
@@ -397,32 +415,7 @@ def native_ext_modules(cpu_only=False):
     ])
 
 
-_LOCAL_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
-
-
-def local_headers(sources, root):
-    """The headers of the package that ``sources`` include, directly or through other such headers (each resolved
-    next to the file that includes it, else in tenex/csrc), as paths relative to ``root``: the depends of an extension,
-    so that a build without ninja compiles it again when one of them changed."""
-    csrc = root / "tenex" / "csrc"
-    found = set()
-    stack = [root / source for source in sources]
-    while stack:
-        path = stack.pop()
-        try:
-            text = path.read_text(errors="replace")
-        except OSError:
-            continue
-        for name in _LOCAL_INCLUDE.findall(text):
-            for folder in (path.parent, csrc):
-                header = (folder / name).resolve()
-                if header.is_file():
-                    if header not in found:
-                        found.add(header)
-                        stack.append(header)
-                    break
-    return sorted(str(header.relative_to(root)).replace(os.sep, "/") for header in found
-                  if root in header.parents)
+local_headers = runpy.run_path(str(Path(__file__).resolve().parent / "tenex" / "_build_paths.py"))["local_headers"]
 
 
 def add_build_tag(extensions):
@@ -484,6 +477,34 @@ def windows_compiler_flags(flags, nvcc=False):
     return result
 
 
+def compile_metal(extension, build_temp):
+    """Embed the offline Metal library in the native host extension."""
+    root = Path(__file__).resolve().parent
+    src = root / "tenex" / "csrc"
+    target = Path(build_temp).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    air = target / "metal_hte.air"
+    library = target / "metal_hte.metallib"
+    host = target / "metal_hte.o"
+    tool = ["xcrun", "-sdk", "macosx"]
+    subprocess.run(tool + ["metal", "-std=macos-metal2.3", "-c", str(src / "metal_hte.metal"), "-o", str(air)],
+                   check=True)
+    subprocess.run(tool + ["metallib", str(air), "-o", str(library)], check=True)
+    blob = library.read_bytes()
+    if not blob:
+        raise RuntimeError("Metal compiler produced an empty library")
+    with (target / "tenex_metallib.inc").open("w", encoding="ascii") as out:
+        out.write("static const unsigned char metallib[] = {\n")
+        for i in range(0, len(blob), 32):
+            out.write(",".join(map(str, blob[i:i + 32])) + ",\n")
+        out.write("};\n")
+    flags = ["-I" + str(Path(folder).resolve()) for folder in extension.include_dirs]
+    subprocess.run(tool + ["clang++", "-arch", "arm64", "-std=c++17", "-O3", "-fobjc-arc", "-fblocks",
+                           "-fvisibility=hidden", "-I" + str(target), *flags, "-c", str(src / "metal_hte.mm"),
+                           "-o", str(host)], check=True)
+    extension.extra_objects = [*extension.extra_objects, str(host)]
+
+
 class TenexBuildExtension(BuildExtension):
     """Build each extension in its own temporary directory, several extensions at once."""
 
@@ -509,6 +530,8 @@ class TenexBuildExtension(BuildExtension):
         # Separate caches prevent them from replacing each other's objects.
         self._thread.build_temp = os.path.join(self.__dict__["_build_temp_base"], extension.name.replace(".", "_"))
         try:
+            if extension.name == "tenex._ext.te_cpu" and METAL:
+                compile_metal(extension, self.build_temp)
             super().build_extension(extension)
         finally:
             self._thread.build_temp = None
@@ -531,6 +554,11 @@ class TenexBuildExtension(BuildExtension):
             for extension in self.extensions:
                 add_file_prefix_maps(extension)
                 add_hidden_visibility(extension)
+                # Python adds -g to every object. Release wheels keep no debug
+                # sections. Respect explicit requests for debug information.
+                if (sys.platform == "darwin" and CPU_ONLY and not self.debug
+                        and not any("-g" in os.environ.get(key, "") for key in ("CFLAGS", "CXXFLAGS"))):
+                    extension.extra_compile_args = [*extension.extra_compile_args, "-g0"]
         else:
             for extension in self.extensions:
                 arguments = extension.extra_compile_args
@@ -617,21 +645,25 @@ cmdclass = {"build_ext": TenexBuildExtension, "build_py": TenexBuildPy}
 # with Python 3.10). Upper bounds: the next major versions, which no workflow tests. The package does not import
 # pandas (FSBQ computes the rule of pandas.qcut itself). The tests use it, so the dev extra names it.
 runtime_requirements = ["numpy>=1.26,<3", "scipy>=1.15,<2"]
-import torch
 torch_line = ".".join(torch.__version__.split("+")[0].split(".")[:2])
 next_minor = str(int(torch_line.split(".")[1]) + 1)
 # The extensions work with the PyTorch line they were built against only.
 torch_requirement = f"torch>={torch_line},<{torch_line.split('.')[0]}.{next_minor}"
-cuda_major = torch.version.cuda.split(".")[0] if torch.version.cuda and not CPU_ONLY else "13"
+# Retain existing install spellings without repeating a base requirement.
+torch_extra = [] if CPU_ONLY else [torch_requirement]
 extras_require = {
-    "cuda": [torch_requirement],
-    "cpu": [torch_requirement],
-    "cupy": [f"cupy-cuda{cuda_major}x>=13.0"],
-    "kmeans": [],  # k-means binning needs no extra package. The name stays so that install commands keep working.
-    "dev": ["pytest", torch_requirement, "scikit-learn", "pandas>=2.3,<4"],
-    "pseudotime-reference": ["scikit-learn", "numba", "threadpoolctl"],
+    "cuda": torch_extra,
+    "cpu": torch_extra,
+    "kmeans": [],  # Native k-means needs no extra package.
+    "dev": ["pytest", *torch_extra, "scikit-learn", "pandas>=2.3,<4"],
+    "pseudotime-reference": ["threadpoolctl"],
 }
-if CPU_ONLY:
+if TE_ONLY:
+    del extras_require["pseudotime-reference"]
+if not CPU_ONLY:
+    cuda_major = torch.version.cuda.split(".")[0]
+    extras_require["cupy"] = [f"cupy-cuda{cuda_major}x>=13.0"]
+else:
     runtime_requirements.append(torch_requirement)
     if sys.platform == "darwin" and X86_64:
         runtime_requirements[0] = "numpy>=1.26,<2"  # The upstream Intel Mac torch line uses NumPy 1.x.
@@ -642,48 +674,7 @@ setup(
     install_requires=runtime_requirements,
     extras_require=extras_require,
     options={"build": {"build_base": os.path.join(
-        "build", "cpu-portable" if CPU_ONLY and PORTABLE_CPU else "cpu" if CPU_ONLY else "cuda")}},
-    packages=find_packages(include=["tenex", "tenex.*"]),
+        "build", "metal" if METAL else "cpu-portable" if CPU_ONLY and PORTABLE_CPU else "cpu" if CPU_ONLY else "cuda")}},
     ext_modules=ext_modules,
     cmdclass=cmdclass,
-    package_data={
-        "tenex": [
-            "csrc/*.cu", "csrc/*.cpp", "csrc/*.h", "assets/*.png",
-            "csrc/dpt_arnaud/*.h", "csrc/dpt_arnaud/*.cpp", "csrc/dpt_arnaud/*.cu",
-            "csrc/dpt_arnaud/README.md", "csrc/dpt_arnaud/dense/*",
-            # Device headers: the classes of the histogram kernels (te_classes.cuh, included
-            # by full_smem.cu, adaptive_smem.cu and gmem.cu) and the SoftFloat-derived
-            # binary80 helper (slingshot_ext80_cuda.cuh, pseudotime_cuda.cu and others).
-            "csrc/*.cuh",
-            # Slingshot curve fitting stage (compiled into tenex._ext.pseudotime).
-            "csrc/slingshot_curves/*.h", "csrc/slingshot_curves/*.cpp",
-            # Cluster distances and cluster graph of the Slingshot path (shared host and
-            # device code, compiled into tenex._ext.pseudotime).
-            "csrc/slingshot_geometry/*.h", "csrc/slingshot_geometry/*.cpp",
-            "csrc/slingshot_geometry/*.cu",
-            # First principal component of a single-cluster lineage on CUDA (shared host
-            # and device code, compiled into tenex._ext.pseudotime).
-            "csrc/slingshot_pc1/*.h", "csrc/slingshot_pc1/*.cuh", "csrc/slingshot_pc1/*.cu",
-            # Trajectory modules compiled into tenex._ext.pseudotime (and by the
-            # explicitly selected JIT of tenex/pseudotime/_ext.py).
-            "csrc/trajectory/*/*.h", "csrc/trajectory/*/*.cpp", "csrc/trajectory/*/*.cu",
-            "csrc/trajectory/*/*.inc",
-            # Native reproduction of the OpenBLAS 0.3.33 and 0.3.34 routines of the
-            # exact Monocle 3 and Slingshot paths (compiled into tenex._ext.pseudotime).
-            "csrc/openblas_native/include/*.h", "csrc/openblas_native/src/*.h",
-            "csrc/openblas_native/src/*.cpp",
-            # Block kernels of the CPU k-nearest-neighbor scan (compiled into the
-            # pseudotime modules).
-            "csrc/knn_cpu/*.h", "csrc/knn_cpu/*.cpp",
-            # Every file at every depth of every third_party directory: the license
-            # texts and READMEs, the Annoy headers, and the Eigen 3.4.0 and
-            # Spectra 0.9.0 headers of the spectral start of the UMAP step. The build
-            # tag hashes each of these headers, so none may be left out of a wheel.
-            "csrc/third_party/**/*",
-            # Copy of the top-level THIRD_PARTY_NOTICES, so that wheels carry
-            # all third-party notices. Keep this list equal to
-            # [tool.setuptools.package-data] in pyproject.toml.
-            "THIRD_PARTY_NOTICES",
-        ]
-    },
 )

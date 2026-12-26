@@ -13,7 +13,6 @@ import pytest
 import torch
 
 import gaussian_analytic_reference as REF
-import tenex as tnx
 from tenex import gaussian_te
 
 CUDA = torch.cuda.is_available()
@@ -433,6 +432,8 @@ def _block_rules_only(monkeypatch):
 def _small_bounds(monkeypatch):
     """Blocks of one row, the source periodograms made again for every block of targets."""
     _block_rules_only(monkeypatch)
+    # Supply a known budget even where /proc/meminfo is unavailable.
+    monkeypatch.setattr('tenex._memory_plan.host_room', lambda: 8 << 30)
     monkeypatch.setattr(gaussian_te, 'ANALYTIC_HOST_SHARE', 1e-12)
     if CUDA:
         monkeypatch.setattr(gaussian_te, 'ANALYTIC_SHARE', 2e5 / gaussian_te.device_bound(0))

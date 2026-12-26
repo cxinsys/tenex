@@ -1,17 +1,26 @@
-# API Reference
+# API reference
 
-TENEX provides a modular, PyTorch-style API organized into six focused
-submodules (`tenex.io`, `tenex.te`, `tenex.transforms`, `tenex.inference`,
-`tenex.pseudotime`, and `tenex.kernels`) with curated top-level exports in
-`tenex`.
+Import TENEX with `import tenex as tnx`. Signatures below use the full
+package name. In examples, `data` is an ordered matrix of variables by
+observations. For `adata`, see [AnnData input](inputs.md#use-anndata).
+For runnable code from installation to export, see the
+[quick start](quickstart.md).
 
-All numerical outputs (`ScoreMatrix`, `GRN`, `NetworkResult`,
-`PseudotimeResult`) are **device-native**: tensors remain on their compute
-device (`torch.Tensor` on CUDA or CPU). Some operations use host memory,
-including the evaluation and selection of analytic p-values. Use `.to_numpy()` for explicit host export and `.to_torch()`,
-`.to_cupy()`, or DLPack (`__dlpack__`) for zero-copy GPU interoperability.
+| Task | Entry points |
+| --- | --- |
+| Prepare observations | [ExpressionData](#tenexexpressiondata) · [load_scrna](#tenexioload_scrna-also-tenexload_scrna) |
+| Order cells | [pseudotime.run](#tenexpseudotimerun) · [trajectory_grn](#tenextrajectory_grn) |
+| Compute pairwise TE | [HistogramTE](#tenexhistogramte) · [GaussianTE](#tenexgaussiante) |
+| Condition on multiple regulators | [MultivariateGaussianTE](#tenexmultivariategaussiante) · [MultivariateHistogramTE](#tenexmultivariatehistogramte) |
+| Transform scores | [CLR](#tenexclr) · [NetworkDeconvolution](#tenexnetworkdeconvolution) |
+| Select edges | [FDR](#tenexfdr) · [SurrogateTest](#tenexsurrogatetest) · [TRACE](#tenextrace) · [POINT](#tenexpoint) |
+| Combine steps | [Pipeline](#tenexpipeline) · [transfer_entropy](#tenextransfer_entropy) · [infer_network](#tenexinfer_network) |
+| Inspect results | [ScoreMatrix](#tenexscorematrix) · [GRN](#tenexgrn) · [NetworkResult](#tenexnetworkresult-subclasses) |
 
----
+!!! note "Development builds"
+    [Build from this checkout](installation.md#development-features) for
+    CPU mGTE, multi-GPU mGTE and mHTE, disk-backed Gaussian scoring and FDR,
+    and the CUDA reference option for Monocle 3.
 
 ## Namespace Overview
 
@@ -21,7 +30,7 @@ including the evaluation and selection of analytic p-values. Use `.to_numpy()` f
 | `tenex.te` | `HistogramTE`, `GaussianTE`, `MultivariateGaussianTE`, `MultivariateHistogramTE`, `ScoreMatrix` | Transfer entropy estimators and device-native score matrices |
 | `tenex.transforms` | `NetworkDeconvolution`, `CLR` | Score-matrix and GRN edge transforms |
 | `tenex.inference` | `FDR`, `SurrogateTest`, `TRACE`, `POINT`, `GRN`, `NetworkResult`, `SurrogateResult`, `TRACEResult`, `POINTResult`, `TrajectoryResult` | Network selectors and structured result containers |
-| `tenex` (composition) | `Pipeline`, `transfer_entropy`, `infer_network`, `trajectory_grn` | Composable `|` pipelines, automatic C++/CUDA fusion, functional shortcuts |
+| `tenex` (composition) | `Pipeline`, `transfer_entropy`, `infer_network`, `trajectory_grn` | Pipelines, execution plans, and convenience functions |
 | `tenex.pseudotime` | `pseudotime` *(submodule)* | Native GPU/CPU pseudotime (`run`, `dpt`, `paga`, `slingshot`, `monocle3`, `ops`) |
 | `tenex.kernels` | `kernels` *(submodule)* | TE kernel registry and selection (`TEKernel`, `registered_kernels`, `get_kernel`, `select_kernel`) |
 | `tenex` (runtime) | `SmallDataCUDAWarning`, `set_verbose`, `is_verbose`, `verbose_mode` | Unified device warnings and thread-safe logging |
@@ -36,6 +45,7 @@ Every execution entry point accepts a single `device` parameter:
 |---|---|
 | `None` or `"auto"` *(default)* | Keep the input's CUDA device if the input is already on CUDA; otherwise use the current default CUDA GPU if available, else `"cpu"`. Every function of `tenex.pseudotime` (`run`, the methods and the steps) differs for `None`, which keeps the device of the input (the CPU for NumPy input), and follows this rule for `"auto"`; the Monocle 3 functions default to `"cpu"`, their exact path. See [pseudotime](pseudotime.md). |
 | `"cpu"` / `torch.device("cpu")` | Force CPU execution. |
+| `"metal"` | [Metal scoring](compute.md#apple-gpu-scoring) for HTE, GTE and mHTE with results on the CPU. |
 | `"cuda"` | Current default CUDA GPU (single GPU). |
 | `"cuda:i"` / `i` (`int`) / `torch.device("cuda", i)` | Specific single CUDA GPU `i`. |
 | `[0, 1]` / `["cuda:0", "cuda:1"]` | Explicit multi-GPU list (multi-GPU capable operations only). |
@@ -56,7 +66,7 @@ Every execution entry point accepts a single `device` parameter:
 | `tenex.is_verbose` | `is_verbose() -> bool` | Return whether verbose logging is active in the current scope. |
 | `tenex.verbose_mode` | `verbose_mode(value=True)` | Thread-safe context manager (`contextvars`) temporarily overriding verbosity. Per-call `verbose=` arguments use `verbose_mode` internally and never clobber global state. |
 | `tenex.SmallDataCUDAWarning` | `class SmallDataCUDAWarning(UserWarning)` | Emitted once when a small CPU-originated dataset is dispatched to CUDA. |
-| `tenex.__version__` | `str` | Installed TENEX package version string (e.g. `"0.2.1"`). |
+| `tenex.__version__` | `str` | Version of the imported TENEX module. |
 
 ```python
 import warnings
@@ -71,7 +81,11 @@ warnings.filterwarnings("ignore", category=tnx.SmallDataCUDAWarning)
 
 ---
 
-## Data Loading & I/O (`tenex.io`)
+## Data loading & I/O (`tenex.io`)
+
+Use `ExpressionData` for ordered arrays. Use `load_scrna` when cell
+order comes from pseudotime and branch vectors. See the [input layout
+table](inputs.md) before passing an array.
 
 ### `tenex.ExpressionData`
 
@@ -105,7 +119,7 @@ propagated automatically through estimators, selectors, and `Pipeline`.
 
 ### `tenex.io.load_scrna` *(also `tenex.load_scrna`)*
 
-```python
+```text
 tenex.io.load_scrna(
     expression,
     pseudotime,
@@ -140,7 +154,7 @@ order of `PseudotimeResult.order` and `trajectory_grn` follows the same rule.
 
 ### `tenex.io.log_total_counts` *(also `tenex.log_total_counts`)*
 
-```python
+```text
 tenex.io.log_total_counts(counts, *, axis=None) -> np.ndarray
 ```
 
@@ -150,7 +164,7 @@ Computes exact `int64` total counts and IEEE-reproducible `float64`
 
 ### `tenex.io.binarize` & `tenex.io.available_binarizers`
 
-```python
+```text
 tenex.io.binarize(arr, method="detection", *, device=None, backend="numpy", quantile=0.5, devices=None) -> tuple
 tenex.io.available_binarizers() -> list[str]
 ```
@@ -169,8 +183,8 @@ tensor on `device`.
 All estimators inherit from `tenex.te.TEEstimator`, accept keyword-only
 hyperparameters at construction, are immutable and reusable across datasets,
 support `|` pipeline composition, and return a device-native `ScoreMatrix`.
-See [Computing Transfer Entropy](compute.md) for detailed explanations,
-benchmarks, and reproducibility guarantees.
+See [computing transfer entropy](compute.md) for examples and reproducibility
+settings. The [benchmarks](benchmarks.md) specify timing boundaries and hardware.
 
 ### `tenex.HistogramTE`
 
@@ -191,7 +205,9 @@ tenex.HistogramTE(
 )
 ```
 
-FastTENET-exact histogram Transfer Entropy estimator.
+Computes histogram TE using FastTENET binning. Automatic
+[bin coarsening](kernels.md#bin-coarsening) can change the scores.
+Use `coarsening=False` without a fixed cap to preserve the original bins.
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -201,16 +217,16 @@ FastTENET-exact histogram Transfer Entropy estimator.
 | `num_bins` | `None` | Fixed bin count for `FSBN`, `FSBQ`, `"k-means"`, or `"log"`. |
 | `binarization` | `None` | Optional binarization method (`"detection"`, `"mean"`, `"median"`, `"quantile"`). |
 | `binarization_kwargs` | `None` | `{"q": quantile}` for `binarization="quantile"` (e.g., `{"q": 0.75}`; default `0.5`). `"q"` is the only key; another key raises `ValueError`. |
-| `coarsening` | `None` | The default and `True` merge bins as needed. Use `False` without a fixed cap to preserve the original partition. |
+| `coarsening` | `None` | The default and `True` merge bins as needed on CUDA. Metal only merges bins for an explicit fixed cap. Use `False` without a fixed cap to preserve the original partition. |
 | `bin_max_fix` | `None` | Fixed cap of 2 to 255 bins. By default, merge adjacent occupied bins. With `coarsening=False`, limit bins during FSBW-L discretization without binarization. See [bin coarsening](kernels.md#bin-coarsening). |
-| `backend` | `"auto"` | `"auto"` (the native C++/CUDA or CPU backend, as `"native"`), `"native"`, or `"torch"`. A setting that only `"torch"` runs (`kernel`, `binning_backend="numpy"`, `binarization_backend`, and on the CPU binarization or a binning other than FSBW-L) raises `ValueError` with `"auto"` or `"native"`; give `backend="torch"` for it. |
-| `kernel` | `None` | Force a TE kernel by name. Runs on `backend="torch"` only (`ValueError` with `"auto"` or `"native"`). The default coarsening still applies to its bins; give `coarsening=False` to keep every bin. |
+| `backend` | `"auto"` | `"auto"` selects `"native"` on CPU and CUDA. On MPS it selects `"native"` for FSBW-L, detection, median and quantile with the default binning backends. See [backend options](compute.md#choosing-the-backend) for restrictions. |
+| `kernel` | `None` | Choose a [kernel](kernels.md) by name with `backend="torch"`. MPS accepts only `None` or `"Metal"`. |
 | `binning_backend` | `"auto"` | `"auto"`, `"cuda"`, or `"numpy"`. |
 | `binarization_backend` | `None` | `"numpy"`, `"torch"`, `"cupy"`, or `"cuda"`. |
 
 **Call signature:**
 
-```python
+```text
 te(data, *, variable_names=None, sources=None, device="auto", profile=False, verbose=None) -> ScoreMatrix
 ```
 
@@ -227,6 +243,10 @@ scores = te(data, device="cuda")
 ```
 
 ### `tenex.GaussianTE`
+
+See [Gaussian TE](gaussian.md) for multiple recordings and conditions.
+For [disk-backed scoring](pipeline.md#disk-backed-gaussian-scores-and-fdr),
+pass `storage`, `storage_dir`, and `max_host_memory` at call time.
 
 ```python
 tenex.GaussianTE(
@@ -266,7 +286,7 @@ Pairwise linear Gaussian Transfer Entropy (`-0.5 * log2(1 - r^2)` in bits).
 
 **Call signature:**
 
-```python
+```text
 gte(
     data,
     *,
@@ -277,9 +297,6 @@ gte(
     total_counts_over_given_genes=None,
     device="auto",
     profile=False,
-    storage="inmem",
-    storage_dir=None,
-    max_host_memory=None,
     verbose=None,
 ) -> ScoreMatrix
 ```
@@ -308,7 +325,7 @@ tenex.MultivariateGaussianTE(
 )
 ```
 
-Native CUDA conditional Gaussian TE (TNX-mGTE) on 3-D `(cells, time, genes)`
+Conditional Gaussian TE (TNX-mGTE, [device options](multivariate.md#choosing-a-device)) on 3-D `(cells, time, genes)`
 count series, conditioning each target on its own lag, all other candidate
 sources, and optional top principal components.
 
@@ -321,20 +338,20 @@ sources, and optional top principal components.
 | `pca_sample_indices` | `None` | Optional sample indices used to fit the PCA covariance. |
 | `deconvolve` | `False` | If `True`, also compute deconvolved TF-by-gene scores (`.deconvolved`). |
 | `nd_scale` | `0.99` | Deconvolution scaling factor strictly in `(0, 1)` when `deconvolve=True`. |
-| `batch_cells` | `None` | At most this many cells per launch. In the default form a regression launch still holds the cells of one segment of 16,384 lagged rows. The [native p-value calculation](compute.md#precision-and-memory) keeps its summation order for every batch size, so the p-values do not depend on it. |
+| `batch_cells` | `None` | At most this many cells per launch. In the default CUDA form a regression launch still holds the cells of one segment of 16,384 lagged rows. The [native p-value calculation](multivariate.md#precision-and-memory) keeps its summation order for every batch size, so the p-values do not depend on it. |
 | `gemm_precision` | `"float64"` | Regression cross-product precision (`"float64"` or `"float32"`). |
 | `output_dtype` | `"float32"` | Storage dtype for `.matrix` and `.partial_correlation` (`"float32"` or `"float64"`). |
-| `exact_form` | `False` | With the default `gemm_precision="float64"`, set this to `True` for reproducible scores across GPU models. Explicit float32 regression products remain float32. |
-| `p_values` | `False` | Return two-sided float64 p-values for each source and target. See [multivariate Gaussian TE](compute.md#multivariate-gaussian-transfer-entropy) for assumptions, test selection and precision. |
+| `exact_form` | `False` | With the default `gemm_precision="float64"`, set this to `True` for reproducible scores across CUDA GPU models. CPU and Apple use a fixed summation order. Explicit float32 regression products remain float32. |
+| `p_values` | `False` | Return two-sided float64 p-values for each source and target. See [multivariate Gaussian TE](multivariate.md#multivariate-gaussian-transfer-entropy) for assumptions, test selection and precision. |
 
 **Call signature:**
 
-```python
+```text
 mvte(data, *, sources=None, variable_names=None, device="auto", profile=False, verbose=None) -> ScoreMatrix
 ```
 
 `sources` accepts integer gene indices or string names (when `variable_names`
-is provided). Returns a CUDA-resident `ScoreMatrix` with `.matrix`,
+is provided). Returns a `ScoreMatrix` with `.matrix`,
 `.partial_correlation`, `.p_values` (when `p_values=True`), `.deconvolved`
 (when `deconvolve=True`), and `.source_indices`. Matrix rows follow the
 requested source order, even when all genes are sources. Columns follow
@@ -359,7 +376,7 @@ tenex.MultivariateHistogramTE(
 )
 ```
 
-Native CUDA/CPU conditional histogram TE (TNX-mHTE) on 3-D `(cells, time, genes)`
+Conditional histogram TE (TNX-mHTE, [device options](multivariate.md#choosing-a-device)) on 3-D `(cells, time, genes)`
 count series, computing $I(x_i(t); F_g \mid \hat{y}, \hat{x})$ in bits with exact
 quantile binning and linear summary conditioning (or `conditioning="target"` for
 pairwise histogram TE on the same rows). Produces bit-identical scores across
@@ -371,7 +388,7 @@ CUDA GPUs, CPU, and batch plans.
 | `half_life` | `None` | Optional exponential moving average half-life for source counts. |
 | `n_components` | `0` | Number of top principal components added to the conditioning set. |
 | `burn_in` | `0` | Leading time steps excluded after EMA smoothing. |
-| `num_bins` | `2` | Quantile bin count per variable and summary (`>= 2`). |
+| `num_bins` | `2` | Quantile bin count per variable and summary (2, 3 or 4). |
 | `target_form` | `"change"` | `"change"` ($y_g(t+\tau) - y_g(t)$) or `"level"` ($y_g(t+\tau)$). |
 | `conditioning` | `"summaries"` | `"summaries"` (TNX-mHTE) or `"target"` (pairwise TNX-HTE on the same rows). |
 | `clr` | `False` | If `True`, also compute CLR scores (`.clr`) on the TE matrix. |
@@ -381,19 +398,21 @@ CUDA GPUs, CPU, and batch plans.
 
 **Call signature:**
 
-```python
+```text
 mvhte(data, *, sources=None, variable_names=None, device="auto", profile=False, verbose=None) -> ScoreMatrix
 ```
 
 ### `tenex.ScoreMatrix`
 
-Unified device-native score container returned by all TE estimators and score
-transforms. Matrix convention: `scores.matrix[i, j] = TE(i -> j)`.
+Estimators return a matrix with source rows and target columns. For
+pairwise scores, `scores.matrix[i, j]` measures TE from `i` to `j`.
+For a multivariate fit, the source for row `i` is `scores.source_indices[i]`.
+See [results and exports](results.md).
 
 | Attribute / Method | Description |
 |---|---|
 | `.matrix` *(alias `.values`)* | `torch.Tensor` on `.device` (materialized on GPU from compact pair storage on first access when source-filtered). |
-| `.variable_names`, `.sources`, `.source_indices` | Variable names, active source names, and integer source indices. |
+| `.variable_names`, `.sources`, `.source_indices` | Variable names, active source names, and integer source indices for multivariate fits. Pairwise results can have `source_indices=None` even when `sources` is set. |
 | `.estimator`, `.transforms` | Estimator name and tuple of applied score transform names. |
 | `.device`, `.shape`, `.dtype`, `.n_vars`, `.tau` | Tensor metadata and time lag. |
 | `.backend`, `.backend_reason`, `.kernel`, `.timings` | Execution diagnostics and per-phase timing breakdown (`profile=True`). `.timings` maps phases to seconds, except the counts `binning_blocks` and `te_tiles` and the 0/1 flag `te_class_execution` of the native CUDA path. |
@@ -469,6 +488,11 @@ selector.
 
 ### `tenex.FDR`
 
+The default selector ranks scores using nominal probabilities. This rule
+does not guarantee false discovery control. For the meaning of `alpha`,
+see [edge selection](inference.md). See [disk-backed selection](pipeline.md#disk-backed-gaussian-scores-and-fdr)
+for storage options with analytic p-values.
+
 ```python
 tenex.FDR(
     alpha=0.01,
@@ -492,13 +516,12 @@ Data Processing Inequality (DPI) trimming.
 
 **Call signature:**
 
-```python
-fdr(scores, *, sources=None, device=None, keep_scores=False, storage="inmem",
-    storage_dir=None, max_host_memory=None, verbose=None) -> NetworkResult
+```text
+fdr(scores, *, sources=None, device=None, keep_scores=False, verbose=None) -> NetworkResult
 ```
 
 Always returns `NetworkResult` with `.grn` (final) and `.pre_trim_grn` (before
-DPI when `dpi_trim=True`). The `plan["storage"]` entry records `"inmem"` or
+DPI when `dpi_trim=True`). `plan["storage"]` records `"inmem"` or
 `"mmap"`. Only `FDR(use_p_values=True)` supports `"mmap"`.
 
 `sources` must be a subset of the sources of
@@ -549,7 +572,7 @@ transfer entropy (`observed_te - mean_surrogate_te`).
 
 **Call signature:**
 
-```python
+```text
 surr(scores, *, sources=None, device=None, keep_scores=False, return_statistics=True, verbose=None) -> SurrogateResult
 ```
 
@@ -633,7 +656,7 @@ settings given next to an estimator raise `ValueError`. POINT runs on the native
 
 **Call signature:**
 
-```python
+```text
 point(
     data,
     *,
@@ -704,13 +727,13 @@ Immutable workflow composing
   for `storage="mmap"`, the scratch directory and the host memory of the working blocks.
 - `pipe | step` or `pipe.add(*steps)` returns a new validated `Pipeline`.
 - `pipe.explain(*, device="auto", trajectory=False) -> dict` inspects the
-  planned execution mode (`"native_workflow"`, `"native_surrogate"`,
+  planned execution mode (`"native_surrogate"`,
   `"native_trajectory"`, `"native_point"`, `"native_gaussian_surrogate"`, or
   `"staged_device"`) without executing.
 
 **Call signature:**
 
-```python
+```text
 pipe(
     data,
     *,
@@ -723,9 +746,6 @@ pipe(
     keep_statistics=False,
     return_intermediates=False,
     profile=False,
-    storage="inmem",
-    storage_dir=None,
-    max_host_memory=None,
     verbose=None,
 ) -> ScoreMatrix | NetworkResult
 ```
@@ -738,7 +758,7 @@ res = pipe(data, device="cuda")
 
 ### `tenex.transfer_entropy`
 
-```python
+```text
 tenex.transfer_entropy(
     data,
     *,
@@ -752,13 +772,18 @@ tenex.transfer_entropy(
 ) -> ScoreMatrix
 ```
 
-Functional shortcut dispatching to `HistogramTE` (`method="histogram"`),
-`GaussianTE` (`method="gaussian"`), `MultivariateGaussianTE`
-(`method="multivariate"`), or a pre-built `TEEstimator` instance.
+Use an estimator instance as `method` or supply a name.
+
+| Method | Estimator |
+| --- | --- |
+| `"histogram"` | [HistogramTE](#tenexhistogramte) |
+| `"gaussian"` | [GaussianTE](#tenexgaussiante) |
+| `"multivariate"` or `"multivariate_gaussian"` | [MultivariateGaussianTE](#tenexmultivariategaussiante) |
+| `"multivariate_histogram"` | [MultivariateHistogramTE](#tenexmultivariatehistogramte) |
 
 ### `tenex.infer_network`
 
-```python
+```text
 tenex.infer_network(
     data,
     *,
@@ -781,9 +806,11 @@ tenex.infer_network(
 ) -> NetworkResult
 ```
 
-Functional shortcut that builds and runs a `Pipeline` in one call. Accepts
-either string names (`"histogram"`, `"gaussian"`, `"fdr"`, `"surrogate_test"`,
-`"trace"`, `"point"`, `"nd"`, `"clr"`) or configured component objects.
+This shortcut builds and runs a `Pipeline` in one call. By default it
+computes histogram TE and selects edges with `FDR()`. Pass a configured
+estimator or use `"histogram"` or `"gaussian"`. Selectors accept `"fdr"`,
+`"surrogate_test"` or `"surrogate"`, `"trace"`, and `"point"`. Transforms
+accept `"nd"` or `"deconvolution"` and `"clr"`.
 With `selector="point"` and the estimator given by name without
 `estimator_kwargs`, POINT runs on the data by itself with its own `tau` and
 discretization (`estimator="gaussian"` or `POINT(density="gaussian")` selects
@@ -792,7 +819,7 @@ the Gaussian density). An estimator instance or `estimator_kwargs` builds
 
 ### `tenex.trajectory_grn`
 
-```python
+```text
 tenex.trajectory_grn(
     expression,
     trajectory,
@@ -810,8 +837,7 @@ tenex.trajectory_grn(
 ) -> TrajectoryResult
 ```
 
-Runs pseudotime cell ordering and GRN inference end-to-end on one GPU with zero
-host copy. When `pipeline` is omitted, defaults to `HistogramTE() | FDR()`
+Orders cells and infers a network on one GPU. See the [data transfers](pseudotime.md#from-pseudotime-to-a-gene-regulatory-network-on-one-gpu). When `pipeline` is omitted, defaults to `HistogramTE() | FDR()`
 (accepting estimator/selector overrides in `**options`). Histogram TE provides
 no analytic p-values. A pipeline with `FDR(use_p_values=True)` raises `ValueError`.
 
@@ -824,7 +850,7 @@ numerical parity tables, and `AnnData` integration.
 
 ### `tenex.pseudotime.run`
 
-```python
+```text
 tenex.pseudotime.run(
     method,
     data,
@@ -854,9 +880,11 @@ tenex.pseudotime.run(
 
 - `tenex.pseudotime.dpt(data, root, *, n_neighbors=15, n_comps=15, n_dcs=10, device=None, random_state=0, n_threads=None, eigensolver="native", subspace_dim=None, output="torch", return_details=False, **knn_kwargs)`
 - `tenex.pseudotime.paga(data, clusters, root, *, n_neighbors=15, n_comps=15, n_dcs=10, device=None, random_state=0, n_threads=None, eigensolver="native", subspace_dim=None, output="torch", return_details=False, **knn_kwargs)`
-- `tenex.pseudotime.slingshot(data, clusters, *, start_cluster=None, end_cluster=None, cluster_names=None, approx_points=None, shrink=True, extend="y", reweight=True, reassign=True, max_iterations=15, threshold=1e-3, stretch=2.0, smoother="smoothing_spline", df=5.0, tol=1e-4, shrink_method="cosine", shrinkage_profile=None, allow_breaks=True, dist_method="slingshot", use_median=False, omega=False, omega_scale=1.5, singular_policy="reference", device=None, output="torch", return_details=False, return_result=False)`
-- TENEX 0.2.1 adds `counts`, `preprocess_options` and the two preprocessing operations below. See [Monocle 3 from raw counts](pseudotime.md#from-raw-counts-the-size-factors-and-preprocess_cds).
-- `tenex.pseudotime.monocle3(embedding=None, root_cells=None, *, counts=None, preprocess_options=None, clusters=None, partitions=None, reduce_dimension=None, umap_options=None, cluster_options=None, cell_names=None, random_seed=None, rng_state=None, use_partition=True, close_loop=True, prune_graph=True, ncenter=None, minimal_branch_len=10, euclidean_distance_ratio=1.0, geodesic_distance_ratio=1/3, maxiter=10, eps=1e-5, gamma=0.5, sigma=0.01, partition_qval=0.05, device="cpu", return_details=False, neighbor_search=None, louvain_draws=True, reference=False)`. On CUDA, [`reference=True`](pseudotime.md#comparing-cell-order-with-monocle-3-in-r) selects the serial UMAP layout, Annoy searches and the reference CPU arithmetic for SimplePPT. `embedding` is the UMAP coordinates or, with other than two columns (or `reduce_dimension=True`), the principal components, from which `ops.umap_embedding` runs first; without `clusters` and `partitions`, `ops.cluster_cells` runs first. `counts` (raw counts, cells x genes, mutually exclusive with `embedding`) runs the pathway from `ops.estimate_size_factors` and `ops.preprocess_cds` (with `preprocess_options`; with `{"method": "LSI"}` the UMAP step runs from the LSI matrix); `root_cells` is required.
+- `tenex.pseudotime.slingshot(data, clusters=<omitted>, *, start_cluster=None, end_cluster=None, cluster_names=None, approx_points=None, shrink=True, extend="y", reweight=True, reassign=True, max_iterations=15, threshold=1e-3, stretch=2.0, smoother="smoothing_spline", df=5.0, tol=1e-4, shrink_method="cosine", shrinkage_profile=None, allow_breaks=True, dist_method="slingshot", use_median=False, omega=False, omega_scale=1.5, singular_policy="reference", device=None, output="torch", return_details=False, return_result=False)`
+  When you omit `clusters`, all cells form a single cluster. Explicit
+  `None` is invalid. See [cluster labels](slingshot.md#labels-and-lineage-membership).
+- To [start Monocle 3 from raw counts](monocle3.md#from-raw-counts-the-size-factors-and-preprocess_cds), pass `counts` and set `preprocess_options` as needed.
+- `tenex.pseudotime.monocle3(embedding=None, root_cells=None, *, counts=None, preprocess_options=None, clusters=None, partitions=None, reduce_dimension=None, umap_options=None, cluster_options=None, cell_names=None, random_seed=None, rng_state=None, use_partition=True, close_loop=True, prune_graph=True, ncenter=None, minimal_branch_len=10, euclidean_distance_ratio=1.0, geodesic_distance_ratio=1/3, maxiter=10, eps=1e-5, gamma=0.5, sigma=0.01, partition_qval=0.05, device="cpu", return_details=False, neighbor_search=None, louvain_draws=True, reference=False)`. On CUDA, [`reference=True`](monocle3.md#comparing-cell-order-with-monocle-3-in-r) selects the serial UMAP layout, Annoy searches and the reference CPU arithmetic for SimplePPT. `embedding` is the UMAP coordinates or, with other than two columns (or `reduce_dimension=True`), the principal components, from which `ops.umap_embedding` runs first; without `clusters` and `partitions`, `ops.cluster_cells` runs first. `counts` (raw counts, cells x genes, mutually exclusive with `embedding`) runs the pathway from `ops.estimate_size_factors` and `ops.preprocess_cds` (with `preprocess_options`; with `{"method": "LSI"}` the UMAP step runs from the LSI matrix); `root_cells` is required.
 - `tenex.pseudotime.monocle3_simpleppt_approximate(embedding, root, *, clusters=None, n_nodes=None, kmeans_iterations=100, max_iterations=10, tolerance=1e-5, gamma=0.5, sigma=0.01, device=None, output="torch", return_details=False, path="auto", tile_cells=None)`
 
 ### `PseudotimeResult`
@@ -879,12 +907,12 @@ tenex.pseudotime.run(
 `PrincipalComponents`, `LatentSemanticIndexing`, `UMAPEmbedding`,
 `CellClusters`, `to_cupy`.
 
-- `tenex.pseudotime.ops.estimate_size_factors(counts, *, round_exprs=True, method="mean-geometric-mean-total", device="cpu") -> SizeFactors`: Monocle 3 1.4.27 `estimate_size_factors()` of cells x genes raw counts (exact on the CPU and on a CUDA device). `SizeFactors` holds `size_factors`, `device` and `details` (`cell_totals`).
-- `tenex.pseudotime.ops.preprocess_cds(counts, *, size_factors=None, method="PCA", num_dim=50, norm_method="log", use_genes=None, pseudo_count=None, scaling=True, gene_names=None, device="cpu", return_details=False) -> PrincipalComponents | LatentSemanticIndexing`: Monocle 3 1.4.27 `preprocess_cds(method = "PCA")` or `preprocess_cds(method = "LSI")` of cells x genes raw counts (exact on the CPU and on a CUDA device). `PrincipalComponents` holds `pca`, `svd_v`, `svd_sdev`, `svd_center`, `svd_scale`, `prop_var_expl`, `genes_kept`, `rng_state`, `converged`, `device` and `details`. `LatentSemanticIndexing` (`method="LSI"`) holds `lsi`, `svd_v`, `svd_sdev`, `col_sums`, `row_sums`, `num_cols`, `scale_factor`, `genes_kept`, `rng_state`, `converged`, `device` and `details`. See [Pseudotime](pseudotime.md#from-raw-counts-the-size-factors-and-preprocess_cds).
+- `tenex.pseudotime.ops.estimate_size_factors(counts, *, round_exprs=True, method="mean-geometric-mean-total", device="cpu") -> SizeFactors`: Monocle 3 `estimate_size_factors()` of cells x genes raw counts (exact on the CPU and on a CUDA device). `SizeFactors` holds `size_factors`, `device` and `details` (`cell_totals`).
+- `tenex.pseudotime.ops.preprocess_cds(counts, *, size_factors=None, method="PCA", num_dim=50, norm_method="log", use_genes=None, pseudo_count=None, scaling=True, gene_names=None, device="cpu", return_details=False) -> PrincipalComponents | LatentSemanticIndexing`: Monocle 3 `preprocess_cds(method = "PCA")` or `preprocess_cds(method = "LSI")` of cells x genes raw counts (exact on the CPU and on a CUDA device). `PrincipalComponents` holds `pca`, `svd_v`, `svd_sdev`, `svd_center`, `svd_scale`, `prop_var_expl`, `genes_kept`, `rng_state`, `converged`, `device` and `details`. `LatentSemanticIndexing` (`method="LSI"`) holds `lsi`, `svd_v`, `svd_sdev`, `col_sums`, `row_sums`, `num_cols`, `scale_factor`, `genes_kept`, `rng_state`, `converged`, `device` and `details`. See [Pseudotime](monocle3.md#from-raw-counts-the-size-factors-and-preprocess_cds).
 
-- `tenex.pseudotime.ops.umap_embedding(pcs, *, n_neighbors=15, n_trees=50, search_k=None, seed=2016, n_epochs=None, dtype="float64", device="cpu", neighbor_search=None, layout=None, return_details=False) -> UMAPEmbedding`: Monocle 3 1.4.27 `reduce_dimension(reduction_method = "UMAP")` with its defaults (exact on the CPU). `UMAPEmbedding` holds `embedding`, `rng_state`, `start`, `device` and `details`.
-- `tenex.pseudotime.ops.cluster_cells(embedding, *, k=20, resolution=1e-4, num_iter=2, random_seed=42, partition_qval=0.05, device="cpu", neighbor_search=None, return_details=False) -> CellClusters`: Monocle 3 1.4.27 `cluster_cells()` with its defaults (exact on the CPU). `CellClusters` holds one-based `clusters` and `partitions`, `n_clusters`, `n_partitions`, `modularity`, `device` and `details`.
-- `neighbor_search` (`None`, `"annoy"` or `"exact"`) and `layout` (`None`, `"serial"` or `"parallel"`) choose the CUDA path options; `"exact"` and `"parallel"` raise `ValueError` on the CPU. See [Pseudotime](pseudotime.md#from-principal-components-the-umap-step-and-cluster_cells).
+- `tenex.pseudotime.ops.umap_embedding(pcs, *, n_neighbors=15, n_trees=50, search_k=None, seed=2016, n_epochs=None, dtype="float64", device="cpu", neighbor_search=None, layout=None, return_details=False) -> UMAPEmbedding`: Monocle 3 `reduce_dimension(reduction_method = "UMAP")` with its defaults (exact on the CPU). `UMAPEmbedding` holds `embedding`, `rng_state`, `start`, `device` and `details`.
+- `tenex.pseudotime.ops.cluster_cells(embedding, *, k=20, resolution=1e-4, num_iter=2, random_seed=42, partition_qval=0.05, device="cpu", neighbor_search=None, return_details=False) -> CellClusters`: Monocle 3 `cluster_cells()` with its defaults (exact on the CPU). `CellClusters` holds one-based `clusters` and `partitions`, `n_clusters`, `n_partitions`, `modularity`, `device` and `details`.
+- `neighbor_search` (`None`, `"annoy"` or `"exact"`) and `layout` (`None`, `"serial"` or `"parallel"`) choose the CUDA path options; `"exact"` and `"parallel"` raise `ValueError` on the CPU. See [Pseudotime](monocle3.md#from-principal-components-the-umap-step-and-cluster_cells).
 
 ---
 

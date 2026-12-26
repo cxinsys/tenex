@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 
 LEVELS = {
     'float64': ['float64', 'double', ' Float64 ', 'FLOAT64', 'DOUBLE', np.float64, np.double,

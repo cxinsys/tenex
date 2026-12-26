@@ -2,6 +2,8 @@
 #include "embedding_graph.h"
 
 #include <algorithm>
+#include "../../pseudotime_common.h"
+#include "../../reference_float80.h"
 #include <cfloat>
 #include <cmath>
 #include <limits>
@@ -14,9 +16,9 @@ namespace tnx_traj::mcells {
 namespace {
 
 // The running mean m_t = m_{t-1} + (v_t - m_{t-1}) / t of the x87 format.
-long double running_mean(const double* v, int64_t count) {
-    long double m = 0.0L;
-    for (int64_t t = 1; t <= count; ++t) m = m + (static_cast<long double>(v[t - 1]) - m) / static_cast<long double>(t);
+tnx_cpu::ReferenceFloat running_mean(const double* v, int64_t count) {
+    tnx_cpu::ReferenceFloat m = 0.0L;
+    for (int64_t t = 1; t <= count; ++t) m = m + (static_cast<tnx_cpu::ReferenceFloat>(v[t - 1]) - m) / static_cast<tnx_cpu::ReferenceFloat>(t);
     return m;
 }
 
@@ -64,7 +66,7 @@ Status membership_strengths(const double* dist, int64_t n, int64_t k, int local_
                     double s = 0.0;
                     for (int64_t j = 1; j < k; ++j) {
                         const double r = d[j] - rho;
-                        s = s + (r <= 0.0 ? 1.0 : std::exp(-r / sigma));
+                        s = s + (r <= 0.0 ? 1.0 : tnx_pt::exp_f64(-r / sigma, true));
                     }
                     const double gap = std::fabs(s - target);
                     if (gap < 1e-5) {
@@ -92,7 +94,7 @@ Status membership_strengths(const double* dist, int64_t n, int64_t k, int local_
                 double* w = out->weight.data() + i * k;
                 for (int64_t j = 0; j < k; ++j) {
                     const double r = d[j] - rho;
-                    w[j] = r <= 0.0 ? 1.0 : std::exp(-r / sigma);
+                    w[j] = r <= 0.0 ? 1.0 : tnx_pt::exp_f64(-r / sigma, true);
                 }
             }
         });

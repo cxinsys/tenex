@@ -22,6 +22,9 @@ _site/
 # Input caches that tenex.io writes next to the data files
 *.tenex_cache
 .uv/
+.venv/
+.venv-metal/
+/benchmark-results/
 
 # IDE
 .vscode/

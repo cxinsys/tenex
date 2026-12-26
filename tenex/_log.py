@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import contextvars
-import warnings
 
 _global_verbose: bool = False
 _scoped_verbose: contextvars.ContextVar[bool | None] = contextvars.ContextVar(

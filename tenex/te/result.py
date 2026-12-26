@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -413,19 +412,20 @@ class ScoreMatrix:
         )
 
     def release_device(self) -> None:
-        """Move any CUDA tensors to CPU in place and release GPU references."""
+        """Move GPU tensors to CPU in place and release GPU references."""
         if self._matrix is None and self._pair_block is not None:
             self._matrix = torch.from_numpy(self._pair_block.to_host())
             self._pair_block = None
         elif self._matrix is None and self._te_rows is not None:
             self._matrix = torch.from_numpy(self._te_rows.host())
             self._te_rows = None
-        elif self._matrix is not None and self._matrix.is_cuda:
+        elif self._matrix is not None and self._matrix.device.type in ("cuda", "mps"):
             self._matrix = self._matrix.detach().cpu()
         self._workflow_buffer = None
         for attr in ("bins", "n_per_var", "_partial_correlation", "_p_values", "deconvolved", "clr"):
             val = getattr(self, attr)
-            if isinstance(val, _SourceRowsOutput) or (isinstance(val, torch.Tensor) and val.is_cuda):
+            if isinstance(val, _SourceRowsOutput) or (
+                    isinstance(val, torch.Tensor) and val.device.type in ("cuda", "mps")):
                 setattr(self, attr, _cpu_output(val))
 
     def with_matrix(self, new_matrix: torch.Tensor, *, transform: str | None = None, _workflow_buffer=None) -> "ScoreMatrix":

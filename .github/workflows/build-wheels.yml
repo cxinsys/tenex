@@ -6,13 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Expected TENEX version on the selected ref (for example 0.2.0)"
+        description: "TENEX version in the selected branch or tag"
         required: true
         type: string
       scope:
-        description: "Build and test only. Publication requires a new version tag push."
+        description: "Only testpypi publishes a candidate. The other choices build and test only."
         type: choice
-        options: [linux-cpu, desktop-cpu, full]
+        options: [linux-cpu, desktop-cpu, full, testpypi]
         default: linux-cpu
 
 permissions:
@@ -113,7 +113,7 @@ jobs:
       - name: Install build dependencies
         run: |
           PY='${{ steps.pybin.outputs.bin }}'
-          "$PY" -m pip install --upgrade pip "setuptools>=77" wheel ninja numpy auditwheel patchelf
+          "$PY" -m pip install --upgrade pip "setuptools>=77" ninja numpy auditwheel patchelf
           "$PY" -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/${{ matrix.cuda_tag }}
 
       - name: Build the wheel
@@ -210,7 +210,7 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" wheel numpy ninja
+          python -m pip install --upgrade pip "setuptools>=77" numpy ninja
           python -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/${{ matrix.cuda_tag }}
           python -c "import torch; print(torch.__version__, torch.version.cuda)"
 
@@ -244,9 +244,9 @@ jobs:
 
       - name: Load every extension of the installed wheel (no GPU on the runner)
         run: |
-          python -m pip install dist/*.whl
-          python -m pip install --force-reinstall --no-deps dist/*.whl
+          wheel_dir="$PWD/dist"
           cd "$RUNNER_TEMP"
+          python -m pip install "$wheel_dir"/*.whl
           python - <<'PY'
           import importlib
           import importlib.util
@@ -284,7 +284,7 @@ jobs:
       MAX_JOBS: "2"
     strategy:
       matrix:
-        python: ${{ fromJSON(inputs.scope == 'linux-cpu' && '["3.12"]' || '["3.10","3.11","3.12","3.13"]') }}
+        python: ${{ fromJSON(inputs.scope == 'linux-cpu' && '["3.12","3.13"]' || '["3.10","3.11","3.12","3.13"]') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -297,7 +297,7 @@ jobs:
         run: |
           uv venv --python ${{ matrix.python }}
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install build "setuptools>=77" wheel ninja numpy auditwheel patchelf
+          uv pip install build "setuptools>=77" ninja numpy auditwheel patchelf
           uv run --no-project python -m build --wheel --no-isolation
 
       - name: Repair the CPU wheel without bundling PyTorch libraries
@@ -322,7 +322,7 @@ jobs:
   # Native CPU wheels include C++ TE and pseudotime, not a pure-Python substitute.
   cpu-native-desktop:
     needs: version
-    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu'
+    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu' || inputs.scope == 'testpypi'
     name: CPU ${{ matrix.target.tag }} py${{ matrix.python }}
     runs-on: ${{ matrix.target.os }}
     strategy:
@@ -352,11 +352,19 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install build dependencies and matching CPU PyTorch
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" wheel ninja pytest
+          python -m pip install --upgrade pip "setuptools>=77" ninja pytest
           python -m pip install torch==${{ matrix.target.torch }}
           if [ "${{ matrix.target.tag }}" = "macos-x86_64" ]; then
             python -m pip install "numpy<2"
           fi
+      - name: Enable ahead-of-time Metal compilation on Apple silicon
+        if: matrix.target.tag == 'macos-arm64'
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+          echo "TENEX_METAL=1" >> "$GITHUB_ENV"
       - name: Build CPU AOT wheel for the runner architecture
         run: |
           # ARCHFLAGS controls clang, but sysconfig can still label the wheel universal2.
@@ -371,17 +379,18 @@ jobs:
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
       - name: Install the wheel outside the source import path
         run: |
-          python -m pip install dist/*.whl
-          python -m pip install --force-reinstall --no-deps dist/*.whl
           # Child processes add the test root to PYTHONPATH. Keep Python sources
           # out of that root while retaining the fixtures and native test inputs.
           test_dir="$RUNNER_TEMP/wheel-tests"
           mkdir -p "$test_dir"
           git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
+          wheel_dir="$PWD/dist"
           cd "$test_dir"
+          python -m pip install "$wheel_dir"/*.whl
           TEST_ROOT=tests
           python -c "import tenex; print(tenex.__file__)"
-          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+          # The CPU tests of the desktop source builds (ci.yml): the Monocle 3 reference cases and the FDR row selection too.
+          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_metal.py" "$TEST_ROOT/test_metal_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" "$TEST_ROOT/test_monocle3_preprocess.py::test_size_factors_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_preprocess_equals_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_extra_runs_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_coo_duplicates_are_added_in_float64" "$TEST_ROOT/test_monocle3_preprocess.py::test_large_coo_integers_are_checked_before_conversion" "$TEST_ROOT/test_fdr_p_value_rows.py" --import-mode=importlib -q -k "not cuda"
       - name: Verify distribution version
         run: |
           python .github/scripts/wheel_release.py --directory dist
@@ -395,7 +404,7 @@ jobs:
   # and tests its wheel uploads it, and the publishing jobs include the wheels that are there.
   cpu-native-windows:
     needs: version
-    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu'
+    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu' || inputs.scope == 'testpypi'
     name: CPU windows-x86_64 py${{ matrix.python }}
     runs-on: windows-latest
     strategy:
@@ -424,7 +433,7 @@ jobs:
           "DISTUTILS_USE_SDK=1" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Install build dependencies and matching CPU PyTorch
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" wheel ninja pytest
+          python -m pip install --upgrade pip "setuptools>=77" ninja pytest
           python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
       - name: Build Windows CPU AOT wheel with the MSVC linker
         shell: pwsh
@@ -433,18 +442,19 @@ jobs:
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
       - name: Install the wheel outside the source import path
         run: |
-          python -m pip install dist/*.whl
-          python -m pip install --force-reinstall --no-deps dist/*.whl
           # Child processes add the test root to PYTHONPATH. Keep Python sources
           # out of that root while retaining the fixtures and native test inputs.
           # Git Bash tar needs a POSIX path for its working directory.
           test_dir="$(cygpath -u "$RUNNER_TEMP")/wheel-tests"
           mkdir -p "$test_dir"
           git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
+          wheel_dir="$PWD/dist"
           cd "$test_dir"
+          python -m pip install "$wheel_dir"/*.whl
           TEST_ROOT=tests
           python -c "import tenex; print(tenex.__file__)"
-          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+          # The CPU tests of the desktop source builds (ci.yml): the Monocle 3 reference cases and the FDR row selection too.
+          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" "$TEST_ROOT/test_monocle3_preprocess.py::test_size_factors_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_preprocess_equals_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_extra_runs_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_coo_duplicates_are_added_in_float64" "$TEST_ROOT/test_monocle3_preprocess.py::test_large_coo_integers_are_checked_before_conversion" "$TEST_ROOT/test_fdr_p_value_rows.py" --import-mode=importlib -q -k "not cuda"
       - name: Verify distribution version
         run: |
           python .github/scripts/wheel_release.py --directory dist
@@ -463,7 +473,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        python: ${{ fromJSON(inputs.scope == 'linux-cpu' && '["3.12"]' || '["3.10","3.11","3.12","3.13"]') }}
+        python: ${{ fromJSON(inputs.scope == 'linux-cpu' && '["3.12","3.13"]' || '["3.10","3.11","3.12","3.13"]') }}
     defaults:
       run:
         shell: bash
@@ -484,15 +494,14 @@ jobs:
           # The CPU wheel requires torch>=2.12,<2.13. The CPU build of that exact line is
           # installed first, so it satisfies the requirement and the wheel install keeps it.
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install numpy scipy statsmodels tqdm pytest
-          uv pip install dist/*.whl
+          uv pip install pytest dist/*.whl
           CPU_PY="$PWD/.venv/bin/python"
           "$CPU_PY" -c "import torch; assert torch.version.cuda is None and torch.__version__.startswith('2.12.'), torch.__version__"
           TEST_ROOT="$PWD/tests"
           cd "$RUNNER_TEMP"
           "$CPU_PY" -c "import tenex; print('import OK', tenex.__version__, tenex.__file__)"
           "$CPU_PY" -c "from tenex.pseudotime._ext import ext; assert not ext('cpu').with_cuda()"
-          "$CPU_PY" -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_explicit_contract.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" --import-mode=importlib -q -k "not cuda"
+          "$CPU_PY" -m pytest "$TEST_ROOT/test_multivariate_devices.py" "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_explicit_contract.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" --import-mode=importlib -q -k "not cuda"
           "$CPU_PY" -m pytest "$TEST_ROOT/test_pseudotime_api.py" --import-mode=importlib -q -k "test_order_"
 
   # ── Source distribution (for PyPI and source installs) ────────────────────
@@ -512,7 +521,7 @@ jobs:
           TENEX_CPU_ONLY: "1"
         run: |
           uv venv --python 3.11
-          uv pip install build "setuptools>=77" wheel
+          uv pip install build "setuptools>=77"
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           uv run --no-project python -m build --sdist --no-isolation
 
@@ -525,62 +534,124 @@ jobs:
           name: sdist-${{ needs.version.outputs.version }}
           path: dist/*.tar.gz
 
-  # ── Publish to PyPI (only on a v* tag) ────────────────────────────────────
-  # PyPI accepts the CPU wheels and source archive. CUDA wheels carry local version labels.
-  publish-pypi:
-    name: publish to PyPI
-    needs: [version, release, sdist]
+  # Collect only artifacts from this run. TestPyPI receives CPU wheels and the sdist.
+  prepare:
+    needs: [version, linux-cuda, windows-cuda, cpu-native, cpu-native-desktop, cpu-native-windows, smoke-cpu, sdist]
     runs-on: ubuntu-latest
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-      needs.release.result == 'success' && needs.sdist.result == 'success' }}
-    environment: pypi
+      ${{ !cancelled() && needs.version.result == 'success' && needs.sdist.result == 'success' &&
+      needs.cpu-native.result == 'success' && needs.smoke-cpu.result == 'success' &&
+      (inputs.scope == 'linux-cpu' ||
+      (inputs.scope == 'testpypi' && needs.cpu-native-desktop.result == 'success' &&
+      needs.cpu-native-windows.result == 'success') ||
+      (needs.linux-cuda.result == 'success' && needs.cpu-native-desktop.result == 'success')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-${{ needs.version.outputs.version }}-*
+          path: github
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist-${{ needs.version.outputs.version }}
+          path: github
+      - name: Validate release files and prepare the PyPI upload
+        run: |
+          python .github/scripts/wheel_release.py --bundle github --pypi-dir pypi ${{ (inputs.scope == 'linux-cpu' || inputs.scope == 'testpypi') && '--cpu-only' || '' }}
+          python -m pip install twine
+          python -m twine check --strict pypi/*
+          (cd github && sha256sum --check SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pypi-${{ needs.version.outputs.version }}
+          path: pypi/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checksums-${{ needs.version.outputs.version }}
+          path: github/SHA256SUMS
+          if-no-files-found: error
+
+  publish-testpypi:
+    name: Publish candidate to TestPyPI
+    needs: [version, prepare]
+    runs-on: ubuntu-latest
+    if: >-
+      ${{ !cancelled() && github.repository == 'cxinsys/tenex' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/0.2.1rc1' && inputs.scope == 'testpypi' &&
+      needs.version.outputs.version == '0.2.1rc1' && needs.prepare.result == 'success' }}
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/tnx/${{ needs.version.outputs.version }}/
     permissions:
       id-token: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: wheel-${{ needs.version.outputs.version }}-cpu-*
-          merge-multiple: true
+          name: pypi-${{ needs.version.outputs.version }}
           path: dist
-
-      - uses: actions/download-artifact@v4
+      - uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          name: sdist-${{ needs.version.outputs.version }}
-          path: dist
+          repository-url: https://test.pypi.org/legacy/
 
-      - name: Publish to PyPI (Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          skip-existing: true
-
-  # ── GitHub Release with every wheel (only on a v* tag) ────────────────────
-  # The Windows jobs are waited for (their wheels are attached when they built them) but their results are not required.
   release:
-    needs: [version, linux-cuda, windows-cuda, cpu-native, cpu-native-desktop, cpu-native-windows, smoke-cpu, sdist]
+    needs: [version, prepare]
     runs-on: ubuntu-latest
     if: >-
-      ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-      needs.version.result == 'success' && needs.sdist.result == 'success' &&
-      needs.linux-cuda.result == 'success' && needs.cpu-native.result == 'success' &&
-      needs.cpu-native-desktop.result == 'success' && needs.smoke-cpu.result == 'success' }}
+      ${{ !cancelled() && github.repository == 'cxinsys/tenex' && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') && needs.prepare.result == 'success' }}
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           pattern: wheel-${{ needs.version.outputs.version }}-*
-          path: all-wheels
+          path: github
           merge-multiple: true
-
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist-${{ needs.version.outputs.version }}
+          path: github
+      - uses: actions/download-artifact@v4
+        with:
+          name: checksums-${{ needs.version.outputs.version }}
+          path: github
+      - name: Check files against the prepared release
+        run: cd github && sha256sum --check SHA256SUMS
       - name: Publish the GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           fail_on_unmatched_files: true
           overwrite_files: false
-          files: all-wheels/*.whl
+          files: |
+            github/*.whl
+            github/*.tar.gz
+            github/SHA256SUMS
+          body: |
+            [Changelog](https://github.com/cxinsys/tenex/blob/${{ github.ref_name }}/CHANGELOG.md) · [Installation](https://github.com/cxinsys/tenex/blob/${{ github.ref_name }}/INSTALL.md)
           generate_release_notes: true
+
+  publish-pypi:
+    name: publish to PyPI
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    if: >-
+      ${{ !cancelled() && github.repository == 'cxinsys/tenex' && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') && needs.release.result == 'success' }}
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi-${{ needs.version.outputs.version }}
+          path: dist
+      - name: Publish to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
 
   # A release created with the default GITHUB_TOKEN starts no other workflow, so the
   # release event of publish-index.yml does not fire for it. The index is rebuilt here,

@@ -485,7 +485,7 @@ def test_holm_order_matches_the_stable_sort(tmp_path):
                csrc / "trajectory" / "principal_graph" / "partition_stats.cpp",
                csrc / "trajectory" / "principal_graph" / "normal_tail.cpp"]
     target = tmp_path / "holm_order_test"
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run([compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
                             "-I", str(csrc), *map(str, sources), "-o", str(target)],
                            env=env, capture_output=True, text=True, timeout=900)
@@ -511,7 +511,7 @@ def test_normal_tail_nan_results_match_the_reference(tmp_path):
                csrc / "trajectory" / "principal_graph" / "partition_stats.cpp",
                csrc / "trajectory" / "principal_graph" / "normal_tail.cpp"]
     target = tmp_path / "normal_tail_nan_test"
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run([compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
                             "-I", str(csrc), *map(str, sources), "-o", str(target)],
                            env=env, capture_output=True, text=True, timeout=900)
@@ -553,7 +553,7 @@ def _native_test(tmp_path, name, sources, variants, arguments):
     root = Path(__file__).resolve().parents[1]
     csrc = root / "tenex" / "csrc"
     files = [root / "tests" / "native" / f"{name}.cpp", *(csrc / source for source in sources)]
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     flags = ["-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
     if sys.platform.startswith("linux"):
         flags.append("-fopenmp")
@@ -630,7 +630,7 @@ def test_annoy_self_search_matches_get_nns_by_vector(tmp_path):
     sources = [root / "tests" / "native" / "annoy_query_test.cpp",
                csrc / "trajectory" / "monocle3_graph" / "annoy_knn.cpp"]
     target = tmp_path / "annoy_query_test"
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     flags = ["-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math"]
     if sys.platform.startswith("linux"):
         flags.append("-fopenmp")

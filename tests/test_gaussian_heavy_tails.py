@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex import gaussian_te
 from tenex.inference import gaussian_surrogate
 

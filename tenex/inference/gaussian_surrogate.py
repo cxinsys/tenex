@@ -1061,6 +1061,9 @@ class _Run:
                           sample_major=self.sample_major,
                           conditions=inputs.get('exact_conditions', inputs['conditions']))
         self.degenerate_surrogates = 0
+        # the degenerate surrogate pairs of the exact test before the stores (finish_marks): (surrogate, source,
+        # target) rows
+        self.marks = None
 
     # rows of the input as a (len(rows), T) array of the type of the data on the devices: float64 for float64 data
     # (the values the observed call read), else float32 (a view when the rows are contiguous)
@@ -1709,9 +1712,73 @@ class _Run:
         _, m, _, _, _, _, itemsize = self.filter_shape()
         return _gather_tensors(itemsize), (nd * m * 8,), ()
 
+    def filter_pooled(self) -> bool:
+        """Whether the exact filter adds the pooled group in F_(p^2) (gaussian_te_degenerate.pooled_needed: several
+        standardized segments, none with m samples)."""
+        from tenex import gaussian_te_degenerate as gd
+        g = self.geometry
+        _, m, _, _, _, _, _ = self.filter_shape()
+        if not (self.standardize and len(g.starts) > 1):
+            return False
+        return gd.pooled_needed(gd._Samples(g.starts, self.T, g.tau, g.lead).counts, m)
+
+    def filter_pooled_sizes(self, kind: str, n_c: int = 1) -> tuple:
+        """The tensors of the pooled group (gaussian_te_degenerate.pooled_target_parts, pooled_null_spaces,
+        _pooled_columns, pooled_pair_flags) for both primes: of a target ('target': its columns over the segments and
+        their two products, the pooled part and its null space, the workspace of the native elimination, the flags),
+        of a source row for n_c surrogates ('source': the segment terms and their two products, the pooled
+        projections, the flags), of a pair ('pair': its flag and the mask of the step), and for each series of the
+        unit ('series': the images of its scales, the segment sums of its residues, the flags); () without the
+        pooled group."""
+        from tenex import gaussian_te_degenerate as gd
+        if not self.filter_pooled():
+            return ()
+        G, m, q, _, l, _, _ = self.filter_shape()
+        P = len(gd.PRIMES)
+        if kind == 'target':
+            return ((24 * G * m * q, 16 * m * q, 24 * G * q, 16 * l * m, 16 * q * m + 8 * q, 1) * P)
+        if kind == 'source':
+            return ((24 * n_c * G * l * m, 16 * n_c * l * m, 24 * n_c * G, n_c) * P)
+        if kind == 'pair':
+            return (1, 1)
+        return (8 * G,) * (3 * P) + (1,) * P
+
+    def _pooled_layout(self, n_src, tb):
+        """Offsets of conditions and sources and the total series count in the shared tables."""
+        c = self.filter_shape()[5]
+        conditions = self.S * tb if self.shift_targets else tb
+        sources = conditions + (self.S * tb * c if self.block_shift else c)
+        return conditions, sources, sources + self.S * n_src
+
+    def _pooled_storage(self, n_src, tb):
+        """Tables and projections held across the row batches, in addition to the condition rows."""
+        from tenex import gaussian_te_degenerate as gd
+        G, m, _, _, _, c, _ = self.filter_shape()
+        P = len(gd.PRIMES)
+        series = self._pooled_layout(n_src, tb)[2]
+        held = (n_src * tb,) if self.shift_targets else ()
+        held += (8 * G * m,) * P  # projections of the intercept
+        if c and not self.block_shift:
+            held += (8 * c * G * 2 * m,) * P  # shared condition projections
+        return held + (8 * G,) + tuple(series * v for v in self.filter_pooled_sizes('series'))
+
+    def _pooled_row_sizes(self, itemsize):
+        """Workspace for one input row, including shifting, residues and segment prefix sums."""
+        from tenex import gaussian_te_degenerate as gd
+        T, G = self.T, len(self.geometry.starts)
+        # Both input and shifted row can be live. Account for the shift indices and offsets, then the
+        # two int64 residue rows, padded input and output of cumsum, and indexed segment differences.
+        return ((T * itemsize,) * 2 + (8, 4, 8 * G, T) + (8 * T,) * len(gd.PRIMES)
+                + (8 * (T + 1),) * 2 + (8 * G,) * 3)
+
     def filter_row_sizes(self, kind: str, n_c: int) -> tuple:
         """The tensors of a row of the exact filter for n_c surrogates: of a target of the block (kind 'target',
-        target_stage) or of a source of the group ('source')."""
+        target_stage) or of a source of the group ('source'), with those of the pooled group."""
+        if kind == 'source':
+            return self._filter_row_sizes(kind, n_c) + self.filter_pooled_sizes('source', n_c)
+        return self._filter_row_sizes(kind, n_c)
+
+    def _filter_row_sizes(self, kind: str, n_c: int) -> tuple:
         G, m, _, k, l, c, itemsize = self.filter_shape()
         T = self.T
         if kind == 'target':
@@ -1728,21 +1795,24 @@ class _Run:
         the elimination and the null space, the kind."""
         from tenex import gaussian_te_degenerate as gd
         G, m, q, _, l, _, _ = self.filter_shape()
-        return ((8 * G * m * q,) * 5 + (8 * G * m * l,)) * len(gd.PRIMES) + (G,)
+        return ((8 * G * m * q,) * 5 + (8 * G * m * l,)) * len(gd.PRIMES) + (G,) + self.filter_pooled_sizes('target')
 
     def filter_surrogate_sizes(self, tb: int) -> tuple:
         """The tensors of a surrogate of a chunk of the exact filter against tb targets: the target part of each
         (shifted targets) and the projections of one source row."""
         G, m, _, _, l, _, itemsize = self.filter_shape()
+        pooled = self.filter_pooled()
         return ((tb * G * l * m * 8,) * 2 + (tb * G, tb, tb) if self.shift_targets else ()) + \
-            (G * l * m * 8,) * 2 + (itemsize, itemsize, 1) + ((G * l * itemsize,) * 2 + (G * l,) if G > 1 else ())
+            ((tb * l * m * 16, tb) * 2 if self.shift_targets and pooled else ()) + \
+            (G * l * m * 8,) * 2 + (itemsize, itemsize, 1) + ((G * l * itemsize,) * 2 + (G * l,) if G > 1 else ()) + \
+            ((l * m * 16, 1) * 2 if pooled else ())
 
     def filter_pair_sizes(self) -> tuple:
         """The tensors of a pair of the determinant step of the exact filter (gaussian_te_degenerate.pair_tensors),
         with the negation of the mask of the self pairs (shifted targets)."""
         from tenex import gaussian_te_degenerate as gd
         _, _, _, _, l, _, _ = self.filter_shape()
-        return gd.pair_tensors(l) + ((1,) if self.shift_targets else ())
+        return gd.pair_tensors(l) + ((1,) if self.shift_targets else ()) + self.filter_pooled_sizes('pair')
 
     def exact_filter_phases(self, n_src: int, tb: int, n_c: int | None = None) -> list:
         """The tensors of the exact filter of a unit of n_src sources against tb targets for a chunk of n_c surrogates
@@ -1765,6 +1835,14 @@ class _Run:
         kept += [S * tb * G * l * m * 8] * P + [S * tb * G, S * tb, S * tb]
         if c:
             kept += [8 * c * T] + [4 * c * T] * P
+        phases = []
+        if self.filter_pooled():
+            # (the pooled group: the series of the unit, pooled_unit, and the null spaces of the targets of the block)
+            kept += self._pooled_storage(n_src, tb)
+            for rows, width in ((max(tb, n_src), itemsize), (c, 8)):
+                if rows:
+                    phases.append(tuple(kept) + (8 * G,) * 2 + tuple(rows * v for v in self._pooled_row_sizes(width)))
+            kept += [(S if self.shift_targets else 1) * tb * l * m * 16, (S if self.shift_targets else 1) * tb] * P
 
         def shifts(rows, nd, spans):
             B = S * rows
@@ -1776,7 +1854,6 @@ class _Run:
         nulls = [S * tb * v for v in self.filter_null_sizes()] + [S * tb * G * l * m * 8] * P + [S * tb * G, S * tb]
         source_rows = [n_src * v for v in self.filter_row_sizes('source', S)]
         pairs = [S * n_src * tb * v for v in self.filter_pair_sizes()] + [gd.PAIR_TABLE_BYTES * l * m]
-        phases = []
         for step in ([tb * T * v for v in residue], shifts(tb, k + 1, 1), nulls):
             phases.append(tuple(kept + target_rows + step))
         for step in ([n_src * T * v for v in residue], shifts(n_src, l, l), pairs):
@@ -1822,11 +1899,11 @@ class _Run:
                 high = middle - 1
         return low
 
-    def exact_filter_least(self, made: bool = False, segments: bool = True) -> int:
+    def exact_filter_least(self, made: bool = False, segments: bool = True, *, unit=None) -> int:
         """Device bytes of the smallest part of the exact filter of the surrogate pairs (mark_degenerate): one row of
         the series with its residues (two int32 values a sample) and one gathered value, the conditions (float64)
         with their residues, and the projection rows of the call (int64, m for each sample and prime) unless they are
-        made already."""
+        made already. A pooled unit also needs its shared tables and space to prepare one row."""
         from tenex import gaussian_te_degenerate as gd
         g, T, ex = self.geometry, self.T, self.exact
         itemsize = 4 if np.dtype(ex['data'].dtype) == np.float32 else 8
@@ -1836,28 +1913,133 @@ class _Run:
         # projection rows of each prime; with segments, in the segments of the PyTorch allocator)
         sizes = (T * itemsize, *(4 * T,) * len(gd.PRIMES), *_gather_tensors(itemsize), 8 * c * T, 8 * c * T,
                  *((0,) if made else (8 * m * max(1, g.n_samples),) * len(gd.PRIMES)))
+        if self.filter_pooled():
+            if unit is None:
+                unit = (max(b - a for a, b in self.groups), self.tb)
+            G = len(g.starts)
+            if not made:
+                sizes += (8 * G,) * len(gd.PRIMES)  # projector weights
+            sizes += self._pooled_storage(*unit) + (8 * G,) * 2 + self._pooled_row_sizes(8 if c else itemsize)
         return device_reserved_bytes(self.devices, *sizes) if segments else int(sum(sizes))
 
-    def mark_degenerate(self, d, j0, j1, i0, i1, store, candidates=None):
+    def mark_degenerate(self, d, j0, j1, i0, i1, store, candidates=None, found=None):
         """_mark_degenerate within the room of the device; a part that runs out of device memory (memory taken by
         another process after its plan, or a native allocation outside the cache) is planned again within half of
         the room, read again, until the smallest part (whose refusal is a ValueError). The marks are the same for
         any parts. candidates (a list): the (surrogate, source, target) arrays of the pairs that pass the filter are
-        appended to it instead of being tested (the tests of the filter)."""
+        appended to it instead of being tested (the tests of the filter). found (a dict of two lists, 'degenerate' and
+        'pending'): the exact test runs on the candidates, before any store (exact_one), and the degenerate pairs
+        (surrogate, source, target), and those left to the bordering of minors with their bound and checker, are
+        appended there. With the marks of the exact test made (self.marks, finish_marks), the store only takes
+        them."""
+        if found is None and candidates is None and self.marks is not None:
+            return self.apply_marks(j0, j1, i0, i1, store)
         scale = 1
         kept = None if candidates is None else len(candidates)
+        kept_found = None if found is None else {key: len(value) for key, value in found.items()}
         while True:
             try:
-                return self._mark_degenerate(d, j0, j1, i0, i1, store, scale, candidates)
+                return self._mark_degenerate(d, j0, j1, i0, i1, store, scale, candidates, found)
             except Exception as error:          # noqa: BLE001 (re-raised unless it is a failed allocation)
                 if not gaussian_te._out_of_memory(error):
                     raise
                 if candidates is not None:
                     del candidates[kept:]              # the parts of the failed plan, read again
+                if found is not None:
+                    for key, size in kept_found.items():
+                        del found[key][size:]
             _release_cache(d.dev)
             scale *= 2
 
-    def _mark_degenerate(self, d, j0, j1, i0, i1, store, scale=1, candidates=None):
+    def pair_check_bytes(self) -> int:
+        """Host bytes of the exact test of one surrogate pair (gaussian_te_degenerate.Checker of its two rows and its
+        conditions): the rows (8 T each), and for each of its 2 + c series the times, the integers (B bits, B as in
+        exact_host_bytes) and their object array, and for each of its m columns the positions, the values and their
+        int64 copy over the samples."""
+        from tenex import gaussian_te_degenerate as gd
+        _, m, _, _, _, c, itemsize = self.filter_shape()
+        bits = (24 + 277) if itemsize == 4 else (53 + 2098)
+        T = self.T
+        return int((2 + c) * T * (8 + 8 + 8 + gd._int_bytes(bits)) + m * T * 24)
+
+    def exact_host_bytes(self) -> int:
+        """Host bytes of the exact test of the surrogate pairs before its fallbacks (exact_one of run), on each device
+        of the run at once, from the shapes of the plan: the reductions of the targets and the tests of the candidates
+        keep the host series of the targets of one surrogate at a time (target_host: tb rows of 8 T bytes, each with
+        its c shifted conditions under block_shift) and test one pair at a time (pair_check_bytes). With the pooled group (filter_pooled) also the
+        radicands of every series of a unit (the targets of a block, shifted for each surrogate when the targets move;
+        the conditions, shifted for each target and surrogate with block_shift; the sources of a group for each
+        surrogate: K series), each R of G segments a Python integer of at most 2 B + 2 log2(T) + 2 bits (B the bits
+        of the integer of a value of the input type: 24 + 277 for float32, 53 + 2098 for float64), its list and the
+        coprime base and factor lists (an entry of 64 + 56 bytes for each radicand), the images and flags of the
+        scales (16 P G + P bytes a series), the host copy of a block of rows (8 T a row, at most max(tb, group, c)
+        rows) and the integers of one series (T integers of B bits)."""
+        from tenex import gaussian_te_degenerate as gd
+        G, _, _, _, _, c, itemsize = self.filter_shape()
+        T, tb = self.T, self.tb
+        per_device = tb * T * 8 * (1 + (c if self.block_shift else 0)) + self.pair_check_bytes()
+        if self.filter_pooled():
+            group = max((i1 - i0 for i0, i1 in self.groups), default=0)
+            series = self._pooled_layout(group, tb)[2]
+            bits = (24 + 277) if itemsize == 4 else (53 + 2098)
+            radicand = gd._int_bytes(2 * bits + 2 * max(1, int(T).bit_length()) + 2)
+            P = len(gd.PRIMES)
+            per_device += series * (G * (radicand + 8 + 64 + 56) + 56 + 16 * P * G + P) + \
+                max(tb, group, c) * T * 8 + T * (gd._int_bytes(bits) + 8)
+        return int(per_device * len(self.devices))
+
+    def check_exact_host(self, held: int = 0) -> None:
+        """Refuses (host memory) before the exact test of the surrogate pairs and before the scores when
+        exact_host_bytes does not fit the available host memory beside ``held`` bytes that the run takes after it
+        (the host arrays of its passes)."""
+        from tenex._memory_plan import host_room
+        need = self.exact_host_bytes()
+        available = host_room()
+        if available is not None and need + int(held) > available:
+            raise refusal("the exact test of the surrogate pairs with |r| = 1", need + int(held), available,
+                          memory='host', detail=f" ({need:,} bytes beside the {int(held):,} bytes of the host arrays "
+                                                f"of the passes)")
+
+    def finish_marks(self, found_lists, held: int = 0) -> None:
+        """The marks of the exact test before the stores (self.marks: (surrogate, source, target) rows of the
+        degenerate surrogate pairs, sorted): the pairs left to the bordering of minors (each a checker of its rows
+        whose caches were dropped) are decided one at a time after their largest bound
+        (gaussian_te_degenerate.fallback_bound) with the caches of one pair (pair_check_bytes) is checked against the
+        available host memory beside ``held`` bytes (the host arrays of the passes), a refusal before the scores."""
+        from tenex._memory_plan import host_room
+        degenerate = [t for found in found_lists for t in found['degenerate']]
+        pending = [t for found in found_lists for t in found['pending']]
+        need = max((t[3] for t in pending), default=0)
+        if pending:
+            need += self.pair_check_bytes()
+        available = host_room()
+        if need and available is not None and need + int(held) > available:
+            raise refusal("the exact test of the surrogate pairs with |r| = 1", need + int(held), available,
+                          memory='host', detail=f" for the bordering of minors of {len(pending)} pairs beside the "
+                                                f"{int(held):,} bytes of the host arrays of the passes")
+        for s, i, j, _, test in pending:
+            test.fallback_room = None if available is None else int(available) - int(held)
+            if test.check(0, 1)[0]:
+                degenerate.append((s, i, j))
+            test.release()
+        self.marks = np.array(sorted(degenerate), dtype=np.int64).reshape(-1, 3)
+        with self._lock:
+            self.degenerate_surrogates = len(self.marks)
+
+    def apply_marks(self, j0, j1, i0, i1, store) -> None:
+        """+inf in the store of the unit (sources i0 .. i1 of the group, targets j0 .. j1, S surrogates) for the
+        degenerate surrogate pairs of finish_marks that fall in it."""
+        marks = self.marks
+        if store is None or len(marks) == 0:
+            return
+        s_, i_, j_ = marks[:, 0], marks[:, 1], marks[:, 2]
+        inside = (i_ >= i0) & (i_ < i1) & (j_ >= j0) & (j_ < j1)
+        if inside.any():
+            flat = store.view(-1)
+            index = ((i_[inside] - i0) * (j1 - j0) + (j_[inside] - j0)) * self.S + s_[inside]
+            flat[torch.as_tensor(index, device=flat.device)] = float('inf')
+
+    def _mark_degenerate(self, d, j0, j1, i0, i1, store, scale=1, candidates=None, found_out=None):
         """Sets the surrogate TE of the pairs of a unit whose partial correlation is exactly +-1 to +inf: the pairs of
         every surrogate that pass the exact filter of gaussian_te_degenerate (the rules of candidates, on the
         input values of the shifted series) and then its exact test. The decision reads the input values only, so
@@ -1946,12 +2128,13 @@ class _Run:
         with self._lock:
             projectors = self.__dict__.setdefault('_projectors', {})
             made = key in projectors
-        smallest = self.exact_filter_least(made, allocator_segments)
+        smallest = self.exact_filter_least(made, allocator_segments, unit=(ns, tb))
         if available() < smallest:
             raise refusal(
                 "the exact filter of the surrogate pairs with |r| = 1", smallest, available(), dev,
                 detail=f" for its smallest part (one row of {T:,} samples with its residues"
-                       f"{', the conditions' if c else ''}{'' if made else ' and the projection rows of the call'})")
+                       f"{', the conditions' if c else ''}{', the pooled tables' if self.filter_pooled() else ''}"
+                       f"{'' if made else ' and the projection rows of the call'})")
         with self._lock:
             if key not in projectors:
                 projectors[key] = gd.Projector(g.starts, self.T, g.tau, g.lead, m, by_segment, d.dev)
@@ -1964,7 +2147,7 @@ class _Run:
         if self.shift_targets:
             # self pairs (one series, shifted alike): compute() never computes them
             same = torch.as_tensor(src_vars, device=d.dev)[:, None] == torch.as_tensor(tgt_vars, device=d.dev)[None]
-        flat = store.view(-1)
+        flat = None if store is None else store.view(-1)
         mod = self.module
         circular = self.method == SHUFFLE_METHODS['circular']
         segments = list(zip(g.starts.tolist(), g.lengths.tolist()))
@@ -2105,10 +2288,15 @@ class _Run:
             return gd.Checker(rows, conditions, g.starts, T, tau=g.tau, history=g.k, history_step=g.d, lags=lags,
                               segment_standardize=self.standardize, sample_major=False)
         target_cache = {}
+        cached_surrogate = [None]
 
         def target_host(s, j):
             """The series of target j of the block in surrogate s (None: as it is; float64 when shifted) and its
-            conditions, as host arrays."""
+            conditions, as host arrays, kept for the targets of one surrogate at a time (the reductions and the tests
+            read the targets surrogate by surrogate: exact_host_bytes)."""
+            if s != cached_surrogate[0]:
+                target_cache.clear()
+                cached_surrogate[0] = s
             if (s, j) not in target_cache:
                 raw = rows_of('target', j, j + 1)
                 if s is None:
@@ -2161,9 +2349,27 @@ class _Run:
             flat = None if groups is None else groups[:, :, k]
             codes = None if groups is None else \
                 (groups[:, :, :k].to(torch.int64) << torch.arange(k, device=dev)).sum(dim=2)
+            if pooled is not None:
+                U_pool = [tuple(torch.empty((n_b, l, m), dtype=torch.int64, device=dev) for _ in range(2))
+                          for _ in gd.PRIMES]
+                full_pool = [torch.empty(n_b, dtype=torch.bool, device=dev) for _ in gd.PRIMES]
             for b0 in range(0, n_b, nb):
                 b1 = min(n_b, b0 + nb)
                 Ws = [torch.stack([t[b0:b1] for t in col], dim=3) for col in cols]     # b x G x m x q
+                if pooled is not None:
+                    # (no segment has m samples: a group of kind 1 passes every pair, so the groups of the segments
+                    # are not made, and the pooled group gives the condition)
+                    for dst in U:
+                        dst[b0:b1] = 0
+                    kind[b0:b1] = 0
+                    constrained[b0:b1] = False
+                    part_u, part_full = pooled_targets(Ws, b1 - b0, lambda b, b0=b0: key_of(b0 + b))
+                    for pi in range(len(gd.PRIMES)):
+                        for dst, part in zip(U_pool[pi], part_u[pi]):
+                            dst[b0:b1] = part
+                        full_pool[pi][b0:b1] = part_full[pi]
+                    del part_u, part_full, Ws
+                    continue
                 part_c = constant[b0:b1]
                 part_u, kind[b0:b1], constrained[b0:b1] = gd.target_nulls(
                     Ws, proj, l, part_c, reduce=lambda b, gi, b0=b0: reduce(key_of(b0 + b), gi),
@@ -2174,6 +2380,8 @@ class _Run:
                     dst[b0:b1] = part
                 del part_u, Ws
                 target_cache.clear()
+            if pooled is not None:
+                return U, kind, constrained, U_pool, full_pool
             return U, kind, constrained
 
         def target_stage(s0, s1):
@@ -2185,6 +2393,11 @@ class _Run:
             kind = torch.empty((*shape, G), dtype=torch.int8, device=dev)
             constrained = torch.empty(shape, dtype=torch.bool, device=dev)
             constant = torch.empty(shape, dtype=torch.bool, device=dev)
+            U_pool = full_pool = None
+            if pooled is not None:
+                U_pool = [tuple(torch.empty((*shape, l, m), dtype=torch.int64, device=dev) for _ in range(2))
+                          for _ in gd.PRIMES]
+                full_pool = [torch.empty(shape, dtype=torch.bool, device=dev) for _ in gd.PRIMES]
             # with the bounds and flags of the own lags and the future in each group (several groups) and the kind
             # (a target row of a part: the row and its two residues; for each surrogate its projections of each prime,
             # the bounds and the flag of the intercept test, the projections of the conditions at the offsets of the
@@ -2208,21 +2421,136 @@ class _Run:
                         return off[:, None, :].expand(s_b - s_a, c, off.shape[1])
                     acc_c, _, _ = row_parts(cond_t, cond_res, n_c * rows_, cond_offsets, [tau, 0], None)
                 if s0 is None:
-                    U, kinds, cons = nulls(acc_t, acc_c, rows_, lambda b, a=a: (None, a + b), const_t, groups_t)
+                    U, kinds, cons, *extra = nulls(acc_t, acc_c, rows_, lambda b, a=a: (None, a + b), const_t,
+                                                   groups_t)
                     for dst, part in zip(U_all, U):
                         dst[a:b] = part
                     kind[a:b], constrained[a:b], constant[a:b] = kinds, cons, const_t
+                    if extra:
+                        for pi in range(len(gd.PRIMES)):
+                            for dst, part in zip(U_pool[pi], extra[0][pi]):
+                                dst[a:b] = part
+                            full_pool[pi][a:b] = extra[1][pi]
                 else:
-                    U, kinds, cons = nulls(acc_t, acc_c, n_c * rows_,
-                                           lambda b, a=a, rows_=rows_: (s0 + b // rows_, a + b % rows_), const_t,
-                                           groups_t)
+                    U, kinds, cons, *extra = nulls(acc_t, acc_c, n_c * rows_,
+                                                   lambda b, a=a, rows_=rows_: (s0 + b // rows_, a + b % rows_),
+                                                   const_t, groups_t)
                     for dst, part in zip(U_all, U):
                         dst[:, a:b] = part.reshape(n_c, rows_, G, l, m)
                     kind[:, a:b] = kinds.reshape(n_c, rows_, G)
                     constrained[:, a:b] = cons.reshape(n_c, rows_)
                     constant[:, a:b] = const_t.reshape(n_c, rows_)
-                del acc_t, acc_c, const_t, groups_t, U, kinds, cons
-            return U_all, kind, constrained, constant
+                    if extra:
+                        for pi in range(len(gd.PRIMES)):
+                            for dst, part in zip(U_pool[pi], extra[0][pi]):
+                                dst[:, a:b] = part.reshape(n_c, rows_, l, m)
+                            full_pool[pi][:, a:b] = extra[1][pi].reshape(n_c, rows_)
+                del acc_t, acc_c, const_t, groups_t, U, kinds, cons, extra
+            return U_all, kind, constrained, constant, U_pool, full_pool
+
+        def pooled_unit():
+            """The pooled group in F_(p^2) of the unit (no segment has m samples, so the groups of the segments carry
+            no information; the comment of gaussian_te_degenerate.field_nonresidue): the images of the scales and the
+            segment sums of the residues of every series that its pairs read (the targets of the block, shifted for
+            each surrogate when the targets move; the conditions, shifted for each target and surrogate with
+            block_shift; the sources of the group for each surrogate), over one coprime base, so that the columns of
+            every pair have images under one homomorphism. A mirrored segment is no permutation of the segment, so
+            each shifted series has scales of its own. Rows: the targets (j, or s tb + j), the conditions (r, or
+            (s tb + j) c + r) and the sources (s ns + i), one after another."""
+            smp = proj.samples
+            cond_first, source_first, count = self._pooled_layout(ns, tb)
+            # One slot per series in the original surrogate order. A smaller batch overwrites only its
+            # own slots, so all batches share the same coprime base without concatenating device copies.
+            radicands = [None] * count
+            sums = [torch.empty((count, G), dtype=torch.int64, device=dev) for _ in gd.PRIMES]
+
+            def add(first, rows):
+                res = gd.residue_rows(rows)
+                for pi, p in enumerate(gd.PRIMES):
+                    sums[pi][first:first + len(rows)] = gd._segment_residue_sums(res[pi], smp.starts, smp.ends, p)
+                del res
+                for i, row in enumerate(rows.cpu().numpy()):
+                    radicands[first + i] = gd._segment_radicands(row, smp.starts, smp.ends)
+
+            def collect(kind, a, b):
+                if kind == 'condition':
+                    raw = cond_t[a:b]
+                    if self.block_shift:
+                        for s in range(S):
+                            for j in range(tb):
+                                first = cond_first + (s * tb + j) * c + a
+                                add(first, self.shifted_series(d, [j0 + j] * (b - a), raw, s))
+                    else:
+                        add(cond_first + a, raw)
+                    return
+                raw = rows_of(kind, a, b)
+                if kind == 'target' and not self.shift_targets:
+                    add(a, raw)
+                    return
+                if kind == 'target':
+                    variables, first, stride = tgt_vars[a:b], a, tb
+                else:
+                    variables, first, stride = src_vars[a:b], source_first + a, ns
+                for s in range(S):
+                    add(first + s * stride, self.shifted_series(d, variables, raw, s))
+
+            for kind, total, width in (('target', tb, itemsize), ('condition', c, 8), ('source', ns, itemsize)):
+                if not total:
+                    continue
+                per_row = self._pooled_row_sizes(width)
+                indices = (8 * G, 8 * G)
+                batch = items(total, per_row, available(), held=indices)
+                a = 0
+                while a < total:
+                    b = min(total, a + batch)
+                    if a:
+                        ready(indices + tuple((b - a) * v for v in per_row))
+                    try:
+                        collect(kind, a, b)
+                    except Exception as error:
+                        if b - a == 1 or not gaussian_te._out_of_memory(error):
+                            raise
+                    else:
+                        a = b
+                        continue
+                    # Release the failed frame before a retry. Even if the allocator still reports ample
+                    # room, retry fewer rows and retain the summaries of the completed batches.
+                    _release_cache(dev)
+                    batch = (b - a) // 2
+                    _note_pieces('exact_filter', -(-total // batch))
+            scales = gd._FieldScales(None, count, smp.starts, smp.ends, radicands=radicands)
+            return dict(nus=scales.nus, cond_first=cond_first, source_first=source_first,
+                        lengths=torch.as_tensor(scales.lengths, device=dev),
+                        sig=[tuple(torch.as_tensor(v, device=dev) for v in pair) for pair in scales.sigma],
+                        defined=[torch.as_tensor(v, device=dev) for v in scales.defined], sums=sums)
+
+        def pooled_targets(Ws, n_b, key_of):
+            """(U, full) of n_b targets of the pooled group (for each prime the parts (a, b) of the null spaces, n_b x
+            l x m, and the flags of the targets with a condition), from their projections over each segment (Ws, for
+            each prime n_b x G x m x q) and the series of each (key_of(b): (surrogate or None, target of the block))."""
+            keys = [key_of(b) for b in range(n_b)]
+            t_idx = torch.as_tensor([j if s is None or not self.shift_targets else s * tb + j for s, j in keys],
+                                    dtype=torch.int64, device=dev)
+            if c and self.block_shift:
+                c_idx = torch.as_tensor([[pooled['cond_first'] + ((s * tb + j) * c + r) for r in range(c)]
+                                         for s, j in keys], dtype=torch.int64, device=dev)
+            else:
+                c_idx = torch.arange(pooled['cond_first'], pooled['cond_first'] + c, dtype=torch.int64, device=dev)
+            U, full = [], []
+            for pi, p in enumerate(gd.PRIMES):
+                sa, sb = pooled['sig'][pi]
+                Wa, Wb = gd.pooled_target_parts(Ws[pi], pooled['sums'][pi][t_idx], sa[t_idx], sb[t_idx],
+                                                pooled['sums'][pi][c_idx] if c else None, sa[c_idx], sb[c_idx],
+                                                ones[pi], pooled['lengths'], k, c, p)
+                Ua, Ub, ok = gd.pooled_null_spaces(Wa, Wb, p, pooled['nus'][pi])
+                ok = ok & pooled['defined'][pi][t_idx]
+                if c:
+                    ok = ok & (pooled['defined'][pi][c_idx].all(dim=-1) if c_idx.dim() == 2 else
+                               pooled['defined'][pi][c_idx].all())
+                U.append((Ua, Ub))
+                full.append(ok)
+                del Wa, Wb
+            return U, full
 
         def check_hits(hit):
             """The exact test of the candidates (rows (surrogate, source of the group, target of the block)): +inf
@@ -2232,14 +2560,33 @@ class _Run:
                 src_np = self.shifted_series(d, [int(src_vars[i])], rows_of('source', i, i + 1).to(torch.float64),
                                              s).cpu().numpy()
                 tg, cj = target_host(s if self.shift_targets else None, j)
-                degenerate, _ = checker(np.vstack([src_np, tg]), cj).check(0, 1)
+                test = checker(np.vstack([src_np, tg]), cj)
+                if found_out is not None:
+                    # (before the stores: the pairs that need the bordering of minors wait with their bound)
+                    test.defer_fallback = True
+                    try:
+                        degenerate, _ = test.check(0, 1)
+                    except gd.FallbackDeferred as deferred:
+                        test.defer_fallback = False
+                        test.release()              # (its caches: made again when finish_marks decides it)
+                        found_out['pending'].append((s, i0 + i, j0 + j, deferred.bytes, test))
+                        continue
+                    if degenerate:
+                        found_out['degenerate'].append((s, i0 + i, j0 + j))
+                    continue
+                degenerate, _ = test.check(0, 1)
                 if degenerate:
                     found.append((i * tb + j) * S + s)
             target_cache.clear()
+            if found_out is not None:
+                return
             if found:
                 flat[torch.as_tensor(found, device=flat.device)] = float('inf')
             with self._lock:
                 self.degenerate_surrogates += len(found)
+        pooled = None
+        if by_segment and gd.pooled_needed(proj.samples.counts, m):
+            pooled = pooled_unit()
         shared = None if self.shift_targets else target_stage(None, None)
         # the surrogates of a chunk: the target part of each (shifted targets) and the projections of one source row
         # (the null spaces of each prime, the kind and the flags of the targets of a surrogate; the projections of each
@@ -2260,7 +2607,8 @@ class _Run:
         for s0 in range(0, S, sc):
             s1 = min(S, s0 + sc)
             n_c = s1 - s0
-            U, kind, constrained, tgt_constant = shared if shared is not None else target_stage(s0, s1)
+            U, kind, constrained, tgt_constant, U_pool, full_pool = shared if shared is not None else \
+                target_stage(s0, s1)
             # with the bounds and flags of the source columns in each group (several groups)
             per_row = self.filter_row_sizes('source', n_c)
             rb = items(ns, per_row, available(), held=tuple(T * v for v in _gather_tensors(itemsize)))
@@ -2275,6 +2623,20 @@ class _Run:
                 P_src = [part.reshape(n_c, rows_, G, l, m) for part in acc_s]
                 src_constant = flags_s.reshape(n_c, rows_)
                 src_groups = None if groups_s is None else groups_s.reshape(n_c, rows_, G, l)
+                Y_pool = usable = None
+                if pooled is not None:
+                    # the pooled projections of the sources of each surrogate (the series s ns + i of pooled_unit)
+                    idx = pooled['source_first'] + (torch.arange(s0, s1, device=dev)[:, None] * ns +
+                                                     torch.arange(a, b, device=dev)[None, :]).reshape(-1)
+                    Y_pool, usable = [], []
+                    for pi, p in enumerate(gd.PRIMES):
+                        sa, sb = pooled['sig'][pi]
+                        ya, yb = gd._pooled_columns(acc_s[pi], pooled['sums'][pi][idx], ones[pi], sa[idx], sb[idx],
+                                                    pooled['lengths'], p)
+                        Y_pool.append((ya.reshape(n_c, rows_, l, m), yb.reshape(n_c, rows_, l, m)))
+                        usable.append(pooled['defined'][pi][idx].reshape(n_c, rows_))
+                        del ya, yb
+                    del idx
                 del acc_s, flags_s, groups_s
                 n_pairs = items(n_c * rows_ * tb, per_pair, available(), held=(gd.PAIR_TABLE_BYTES * l * m,))
                 t_step = min(tb, n_pairs)
@@ -2293,10 +2655,20 @@ class _Run:
                                 parts = ([u[x0:x1, t0:t1] for u in U], kind[x0:x1, t0:t1], constrained[x0:x1, t0:t1],
                                          tgt_constant[x0:x1, t0:t1])
                             # the rules of the filter (gaussian_te_degenerate.pair_mask, shared with candidates)
-                            hit = torch.nonzero(gd.pair_mask(
+                            mask = gd.pair_mask(
                                 [p_[x0:x1, ia:ib] for p_ in P_src], src_constant[x0:x1, ia:ib],
                                 None if src_groups is None else src_groups[x0:x1, ia:ib], *parts,
-                                None if same is None else same[a + ia:a + ib, t0:t1]))
+                                None if same is None else same[a + ia:a + ib, t0:t1])
+                            if pooled is not None:
+                                # and the pooled group (gaussian_te_degenerate.pooled_pair_flags) of each surrogate
+                                for xx in range(x0, x1):
+                                    tu = slice(t0, t1) if shared is not None else (xx, slice(t0, t1))
+                                    mask[xx - x0] &= gd.pooled_pair_flags(
+                                        [(ua[tu], ub[tu]) for ua, ub in U_pool], [f[tu] for f in full_pool],
+                                        [(ya[xx, ia:ib], yb[xx, ia:ib]) for ya, yb in Y_pool],
+                                        [v[xx, ia:ib] for v in usable], pooled['nus'])
+                            hit = torch.nonzero(mask)
+                            del mask
                             if hit.numel():
                                 hit = hit.cpu().numpy()
                                 hit += np.array([s0 + x0, a + ia, t0], dtype=hit.dtype)
@@ -2305,9 +2677,9 @@ class _Run:
                                 else:
                                     check_hits(hit)
                             del hit
-                del P_src, src_constant, src_groups
+                del P_src, src_constant, src_groups, Y_pool, usable
             if shared is None:
-                del U, kind, constrained, tgt_constant
+                del U, kind, constrained, tgt_constant, U_pool, full_pool
 
     def sparse_batch(self, d, pending, i0, i1, store, offsets):
         """The sparse sources i0 .. i1 at the surrogates of pending ((s, block of surrogate s) of shifted targets) in
@@ -3362,17 +3734,6 @@ def run(inputs, settings, path, devices, observed, store_mode=None, sparse=None)
                                           route_cost(devices[0], bool(resident), mode == 'device')), 3) \
         if int8_path else None
 
-    # per-pair outputs on the host (sources x targets): the statistics that the p_method reads (pair_host_bytes)
-    mean32 = np.zeros((ns, n), dtype=np.float32)
-    std32 = np.zeros((ns, n), dtype=np.float32)
-    eff32 = np.zeros((ns, n), dtype=np.float32)
-    z64 = np.full((ns, n), -np.inf) if pooled else None
-    mean64 = np.zeros((ns, n)) if pooled else None
-    ss64 = np.zeros((ns, n)) if pooled else None
-    valid = np.zeros((ns, n), dtype=np.uint8)
-    count_ge = np.zeros((ns, n), dtype=np.int32) if _reads_counts(p_method) else None
-    scaled = np.ones((ns, n)) if p_method == 'scaled_chi2' else None
-    host_store = np.empty((ns, n, S), dtype=np.float32) if mode == 'host' else None
     kept = {}                                                     # (block, group) -> device store (device mode)
 
     def assigned(i):
@@ -3418,6 +3779,41 @@ def run(inputs, settings, path, devices, observed, store_mode=None, sparse=None)
                     stop=blocks_done.stop)
         blocks_done.check(stage)
 
+    # the exact test of the surrogate pairs with |r| = 1 before any store (exact_one): its host memory (the pooled
+    # group of saturated segments and the bordering of minors of the pairs that need it) is checked here, so that a
+    # refusal comes before the scores, and the stores of the passes take the marks (apply_marks)
+    found_lists = [dict(degenerate=[], pending=[]) for _ in r.devices]
+
+    def exact_one(i, dv, blocks_done):
+        d = states[dv]
+        with torch.cuda.device(d.dev):
+            for b in assigned(i):
+                if not blocks_done.running():           # (an error of another device, or of the caller)
+                    return
+                b0, b1 = r.blocks[b]
+                for gi, (i0, i1) in enumerate(r.groups):
+                    r.mark_degenerate(d, b0, b1, i0, i1, None, found=found_lists[i])
+                blocks_done.add()
+    # (the host arrays of the passes come after it: the exact test leaves them their bytes, host_need and the host
+    # store)
+    held = host_need(ns, n, p_method) + (4 * ns * n * S if mode == 'host' else 0)
+    r.check_exact_host(held)
+    run_workers(exact_one, 'the exact test of the Gaussian surrogate pairs')
+    r.finish_marks(found_lists, held)
+    found_lists.clear()
+    from tenex.inference.surrogate_testing import _release_free_heap
+    _release_free_heap()
+    # per-pair outputs on the host (sources x targets): the statistics that the p_method reads (pair_host_bytes)
+    mean32 = np.zeros((ns, n), dtype=np.float32)
+    std32 = np.zeros((ns, n), dtype=np.float32)
+    eff32 = np.zeros((ns, n), dtype=np.float32)
+    z64 = np.full((ns, n), -np.inf) if pooled else None
+    mean64 = np.zeros((ns, n)) if pooled else None
+    ss64 = np.zeros((ns, n)) if pooled else None
+    valid = np.zeros((ns, n), dtype=np.uint8)
+    count_ge = np.zeros((ns, n), dtype=np.int32) if _reads_counts(p_method) else None
+    scaled = np.ones((ns, n)) if p_method == 'scaled_chi2' else None
+    host_store = np.empty((ns, n, S), dtype=np.float32) if mode == 'host' else None
     run_workers(pass_one, 'the statistics of the Gaussian surrogate test')
     # (the steps on whole (sources x targets) arrays below run in blocks of rows that the available host memory
     # holds: the same values)

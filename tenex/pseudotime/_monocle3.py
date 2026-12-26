@@ -33,7 +33,6 @@ from tenex.pseudotime._arguments import LARGEST_INTEGER
 from tenex.pseudotime._arguments import cell_index
 from tenex.pseudotime._arguments import choice
 from tenex.pseudotime._arguments import coordinates
-from tenex.pseudotime._arguments import default_device
 from tenex.pseudotime._arguments import device as device_argument
 from tenex.pseudotime._arguments import flag
 from tenex.pseudotime._arguments import gpu_array

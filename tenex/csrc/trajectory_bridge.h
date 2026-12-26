@@ -5,7 +5,7 @@
 // allocator to the device functions. It contains no numerical code.
 #pragma once
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 #include <c10/core/DeviceGuard.h>
 
 #include <optional>

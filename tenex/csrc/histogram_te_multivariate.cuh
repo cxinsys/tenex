@@ -946,14 +946,14 @@ __global__ void __launch_bounds__(256) hte_summary_cuts(
 // pair) from their counts (flags and counts of the tile: `count` sources for each target).
 template <typename T>
 __global__ void hte_finish(const unsigned long long* counts, const unsigned char* flags, const int* source_of_gene,
-                           int genes, int g0, int targets, int s0, int count, int n_conditions, int nb, T* te) {
+                           int width, int g0, int targets, int s0, int count, int n_conditions, int nb, T* te) {
     const int states = n_conditions * nb * nb;
     for (int64_t e = int64_t(blockIdx.x) * blockDim.x + threadIdx.x; e < int64_t(targets) * count;
          e += int64_t(gridDim.x) * blockDim.x) {
         const int b = int(e / count), i = s0 + int(e % count);
         const bool scored = flags ? flags[e] == hte::kScored : source_of_gene[g0 + b] != i;
         const double value = scored ? hte::conditional_information(counts + e * states, n_conditions, nb) : 0.0;
-        te[int64_t(i) * genes + g0 + b] = T(value);
+        te[int64_t(i) * width + g0 + b] = T(value);
     }
 }
 
@@ -1350,7 +1350,7 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
         const torch::Tensor& pca_rows_tensor, const torch::Tensor& level_rows_tensor,
         const torch::Tensor& change_rows_tensor, const torch::Tensor& summary_rows_tensor, int nb, bool change,
         bool summaries, bool output_float64, int device_index, int batch_cells, int batch_targets, size_t limit,
-        int64_t restarts, HteAttempts& attempts) {
+        int64_t restarts, HteAttempts& attempts, int target_begin, int target_end) {
     const hte::HostFpuScope fpu;          // IEEE round to nearest without flush to zero on this thread
     for (const torch::Tensor* t : {&pca_rows_tensor, &level_rows_tensor, &change_rows_tensor, &summary_rows_tensor})
         TORCH_CHECK(t->device().is_cpu() && t->scalar_type() == torch::kInt64 && t->dim() == 1 && t->is_contiguous(),
@@ -1361,6 +1361,10 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
     TORCH_CHECK(counts.size(0) > 0 && counts.size(0) <= INT32_MAX && counts.size(1) <= INT32_MAX &&
                     counts.size(2) > 0 && counts.size(2) <= INT32_MAX / 3, "invalid count series dimensions");
     const int cells = counts.size(0), steps = counts.size(1), genes = counts.size(2);
+    if (target_end == -1) target_end = genes;
+    TORCH_CHECK_VALUE(target_begin >= 0 && target_begin < target_end && target_end <= genes,
+                      "invalid target range");
+    const int target_count = target_end - target_begin;
     TORCH_CHECK(tau > 0 && tau < steps && burn >= 0 && burn < steps - tau,
                 "tau and burn_in must leave at least one valid lagged row in each cell");
     TORCH_CHECK(nb >= 2 && nb <= 4, "num_bins must be 2, 3 or 4");
@@ -1474,7 +1478,7 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
                                                                 projection_axes_block);
     // the whole call: the output, the indices, the log table, the cuts, the sample rows on the device, the axes and
     // their digits, the design rows of the summary sample and the target moments
-    auto common_bytes = [&]() -> size_t { return seg(size_t(k) * genes * (output_float64 ? 8 : 4)) + seg(size_t(k) * sizeof(int)) +
+    auto common_bytes = [&]() -> size_t { return seg(size_t(k) * target_count * (output_float64 ? 8 : 4)) + seg(size_t(k) * sizeof(int)) +
         seg(size_t(genes) * sizeof(int)) + seg(sizeof(int)) + seg(size_t(hcan::kTableSize) * sizeof(hcan::Fix)) +
         seg(size_t(hcan::kTableSize) * sizeof(int)) + seg(2 * sizeof(int)) +
         seg(size_t(k) * (nb - 1) * d) + 2 * seg(size_t(genes) * (nb - 1) * d) + seg(size_t(level_count) * 8) +
@@ -1656,7 +1660,7 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
         return low;
     };
     const bool resident = need(true, 1, 1, 1, 1, 1) <= capacity;
-    const int64_t target_limit = std::min<int64_t>(genes, batch_targets > 0 ? batch_targets : 65535);
+    const int64_t target_limit = std::min<int64_t>(target_count, batch_targets > 0 ? batch_targets : 65535);
     const int slots = need(resident, 1, 2, 1, 1, 1) <= capacity ? 2 : 1;
     // Every target block takes one count pass over all cells (and without resident series one upload and
     // standardization of all cells), while the cells of a launch only need to fill the device. So the launch first
@@ -1687,7 +1691,7 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
     product_targets = preferred_targets;
     const int64_t group_cells = most(regression_granule, [&](int64_t n) {
         return need(resident, n, slots, 1, preferred_targets, preferred_sources) <= capacity; });
-    product_targets = preferred_targets - 1 + most(genes - preferred_targets + 1, [&](int64_t x) {
+    product_targets = preferred_targets - 1 + most(target_count - preferred_targets + 1, [&](int64_t x) {
         product_targets = preferred_targets - 1 + x;
         return need(resident, group_cells, slots, 1, preferred_targets, preferred_sources) <= capacity; });
     // The host memory of the zero test of the coefficients (histogram_te::zero), planned within the available host
@@ -1759,7 +1763,7 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
     int64_t column_block = 0, target_block = 0, source_block = 0, product_columns = 0;
 
     // ------------------------------------------------------------------ inputs and launches
-    auto te = torch::empty({k, genes}, options);
+    auto te = torch::empty({k, target_count}, options);
     // the pool of full accumulators for the wide exact sums (free locks)
     MultivariateBuffer<unsigned char> exact_pool_memory(stream, summaries ? hte_exact_pool_bytes(pool_slots) : 0);
     HteExactPool exact_pool{nullptr, nullptr, int(pool_slots)};
@@ -2555,10 +2559,10 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
     };
 
     // ------------------------------------------------------------------ the targets, chunk by chunk, block by block
-    for (int64_t h0 = 0; h0 < genes; h0 += product_targets) {
-        const int chunk = int(std::min<int64_t>(product_targets, genes - h0));
-        if (summaries) chunk_products(h0, chunk, h0 == 0);
-        if (summaries && h0 == 0) {
+    for (int64_t h0 = target_begin; h0 < target_end; h0 += product_targets) {
+        const int chunk = int(std::min<int64_t>(product_targets, target_end - h0));
+        if (summaries) chunk_products(h0, chunk, h0 == target_begin);
+        if (summaries && h0 == target_begin) {
             // the design factored once for the call
             MultivariateBuffer<double> scratch(stream, 3 * size_t(q));
             hte_design_factor<<<1, kSolveThreads, 0, stream>>>(products.data, q, 1.0 / double(total_rows),
@@ -2937,7 +2941,8 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram_attempt(
                 });
                 AT_DISPATCH_FLOATING_TYPES(te.scalar_type(), "multivariate histogram TE outputs", [&] {
                     hte_finish<<<multivariate_grid(int64_t(tb) * count), kThreads, 0, stream>>>(
-                        pair_counts.data, summaries ? tile_flags.data : nullptr, source_of_gene_d.data, genes, int(g0),
+                        pair_counts.data, summaries ? tile_flags.data : nullptr, source_of_gene_d.data + target_begin,
+                        target_count, int(g0) - target_begin,
                         tb, int(s0), count, summaries ? nb * nb : nb, nb, te.data_ptr<scalar_t>());
                 });
                 GTE_CUDA_CHECK(cudaGetLastError());
@@ -2994,7 +2999,8 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram(
         const torch::Tensor& counts, const std::vector<int>& sources, int tau, int burn, double half_life, int n_pc,
         const torch::Tensor& pca_rows_tensor, const torch::Tensor& level_rows_tensor,
         const torch::Tensor& change_rows_tensor, const torch::Tensor& summary_rows_tensor, int nb, bool change,
-        bool summaries, bool output_float64, int device_index, int batch_cells, int batch_targets, int64_t host_pool) {
+        bool summaries, bool output_float64, int device_index, int batch_cells, int batch_targets, int64_t host_pool,
+        int target_begin, int target_end) {
     hte::use_shared_host_pool(host_pool);
     HteAttempts attempts;
     size_t limit = (std::numeric_limits<size_t>::max)();
@@ -3004,7 +3010,7 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram(
             return multivariate_histogram_attempt(counts, sources, tau, burn, half_life, n_pc, pca_rows_tensor,
                                                   level_rows_tensor, change_rows_tensor, summary_rows_tensor, nb, change,
                                                   summaries, output_float64, device_index, batch_cells, batch_targets,
-                                                  limit, restarts, attempts);
+                                                  limit, restarts, attempts, target_begin, target_end);
         } catch (const c10::Error& error) {
             if (!hte_memory_taken(error)) throw;
             (void)cudaGetLastError();             // an allocation error does not stay on the device

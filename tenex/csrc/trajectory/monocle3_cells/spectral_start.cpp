@@ -15,7 +15,26 @@
 #include <exception>
 #include <new>
 
+// This translation unit reproduces the SSE2 reference. Eigen's explicit
+// NEON multiply-add intrinsic bypasses -ffp-contract=off.
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#pragma push_macro("vfmaq_n_f64")
+#pragma push_macro("vfmaq_laneq_f64")
+#pragma push_macro("vfmaq_f64")
+#undef vfmaq_n_f64
+#undef vfmaq_laneq_f64
+#define vfmaq_n_f64(c, a, b) vaddq_f64((c), vmulq_n_f64((a), (b)))
+#define vfmaq_laneq_f64(c, a, b, l) vaddq_f64((c), vmulq_laneq_f64((a), (b), (l)))
+#undef vfmaq_f64
+#define vfmaq_f64(c, a, b) vaddq_f64((c), vmulq_f64((a), (b)))
+#endif
 #include <Eigen/Core>
+#if defined(__aarch64__)
+#pragma pop_macro("vfmaq_f64")
+#pragma pop_macro("vfmaq_n_f64")
+#pragma pop_macro("vfmaq_laneq_f64")
+#endif
 #include <Eigen/SparseCore>
 #include <Eigen/SparseCholesky>
 #include <Spectra/SymEigsSolver.h>

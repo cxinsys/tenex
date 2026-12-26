@@ -10,7 +10,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex.inference import nd
 
 pytestmark = pytest.mark.cuda

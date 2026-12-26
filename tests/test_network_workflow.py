@@ -5,7 +5,6 @@ import torch
 import tenex as tnx
 from tenex.inference.clr import clr_scores
 from tenex.inference.nd import reference_deconvolution
-from tenex.native import _native_extension
 
 
 pytestmark = pytest.mark.cuda

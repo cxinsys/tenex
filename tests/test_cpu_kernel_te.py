@@ -226,3 +226,21 @@ def test_native_cpu_scipy_fallback_is_noted_once(monkeypatch):
         monkeypatch.setattr(inference, '_CPU_UPPER_TAIL', [])
         assert inference._native_bh_cpu() is None
     assert len([w for w in caught if issubclass(w.category, RuntimeWarning) and 'SciPy' in str(w.message)]) == 1
+
+
+@pytest.mark.parametrize("observations", [63, 64, 65, 66, 67, 4097])
+def test_dense_histogram_matches_scalar_counts(observations):
+    """Exercise the NEON boundary, repeated keys and every vector tail."""
+    module = _load_module()
+    sizes = torch.tensor([4, 4, 2, 1, 3, 4])
+    tau = 3
+    rng = torch.Generator().manual_seed(31)
+    x = torch.stack([torch.randint(int(b), (observations + tau, 1), generator=rng,
+                                   dtype=torch.int8) for b in sizes])
+    x[0, :observations // 4] = 0
+    pairs = torch.tensor([(i, j) for i in range(len(x)) for j in range(len(x)) if i != j])
+    # Extra empty bins preserve summation order and make the table larger
+    # than the sample stream, selecting the scalar counter on Apple Silicon.
+    expected = module.compute(x, pairs, torch.full_like(sizes, 17), tau)
+    assert torch.equal(module.compute(x, pairs, sizes, tau), expected)
+    assert torch.equal(module.compute_pairfree(x, sizes, tau, 3, 19), expected[3:22])

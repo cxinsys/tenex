@@ -18,7 +18,7 @@ cd tenex
 pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cu132
 
 # Build against the installed PyTorch
-pip install "setuptools>=77" wheel ninja
+pip install "setuptools>=77" ninja
 pip install -e ".[dev]" --no-build-isolation
 ```
 
@@ -28,6 +28,24 @@ For CPU development, install CPU PyTorch and run
 `TENEX_CPU_ONLY=1 pip install -e ".[dev]" --no-build-isolation`.
 Missing or incompatible extensions raise an error. After editing native
 sources, rebuild the extensions as described in [INSTALL.md](INSTALL.md#5-installation-for-development).
+
+## Preview and check the documentation
+
+Edit `README.md` for the short introduction and `docs/` for the user guides.
+Add new pages to `nav` in `mkdocs.yml`. Run these commands from the repository
+root in a Python environment. Building the site does not require a GPU or a
+TENEX build.
+
+```bash
+python -m pip install -r docs/requirements.txt
+python -m mkdocs build --strict --clean
+python -m mkdocs serve
+```
+
+Open the local URL printed by MkDocs. Check links, tables, and code on
+both wide and narrow screens. Run new examples in a clean environment
+with the documented TENEX version, outside the source checkout when
+testing an installed wheel. Label features that require a development build.
 
 ## Running the tests
 
@@ -53,22 +71,46 @@ Please make sure the CPU test selection passes before opening a pull request.
 ## Building release wheels
 
 In **Actions → Build Wheels**, select the branch with the intended source and
-enter its exact `tenex.__version__` (for example `0.2.1`). Select `linux-cpu` for
-a Python 3.12 wheel, an installation test and a source archive. Select
+enter its exact `tenex.__version__`. Select `linux-cpu` to build and test
+wheels for Python 3.12 and 3.13 and create a source archive. Select
 `desktop-cpu` for macOS and Windows CPU wheels or `full` for the complete
-CPU and CUDA matrix. Manual builds upload test artifacts without publishing.
+CPU and CUDA matrix. These three choices upload test artifacts without publishing.
 
-For publication, push a new `vX.Y.Z` tag at the tested commit. The workflow checks
-the tag against the source before compiling, then verifies the filenames,
-distribution metadata and packaged source before uploading. The release and
-PyPI jobs consume only the artifacts for that version from that run. The Linux
-and macOS jobs must pass. Only successful Windows builds are included.
+On branch `0.2.1rc1`, the separate `testpypi` choice publishes the source
+archive and native CPU wheels after Linux, macOS and Windows checks pass.
+It uses the `testpypi` environment and the TestPyPI trusted publisher for
+`cxinsys/tenex` and `build-wheels.yml`. Do not tag a release candidate.
+
+Development builds can share a version with a published wheel. Identify
+the development build by its commit and install it in a separate environment.
+For a new public release, choose an unused version and tag before publishing.
+
+Review the staged files in the run before tagging. Both `linux-cpu` and
+`full` check the package metadata with Twine and produce `pypi-X.Y.Z`
+and `checksums-X.Y.Z` artifacts. To repeat the checks locally, put the
+wheels and source archive from one build in a fresh `dist/github` directory.
+Use Python with Twine installed.
+
+```bash
+python .github/scripts/wheel_release.py --bundle dist/github --pypi-dir dist/pypi
+python -m twine check --strict dist/pypi/*
+(cd dist/github && sha256sum --check SHA256SUMS)
+```
+
+For a Linux CPU rehearsal, append `--cpu-only` to the first command.
+A full build includes CUDA wheels. The Linux and macOS jobs must pass.
+Only successful Windows builds are included.
+
+A new `vX.Y.Z` tag on the tested commit in `cxinsys/tenex` triggers the
+GitHub Release. It includes every verified wheel, the source archive and
+`SHA256SUMS`. The protected `pypi` environment controls publication of
+the CPU wheels and source archive from that run. Before approving a PyPI
+deployment, match its tag and commit to the intended release.
 
 Each published release has separate CPU and CUDA indexes under
-`whl/vX.Y.Z/<line>/`. The unversioned paths remain dedicated to 0.1.0.
-Keep previously published tags and assets intact. The archived v0.1.0 tag
-contains its original workflow, so use a branch with the updated workflow
-for build-only runs.
+`whl/vX.Y.Z/<line>/`. Preserve the legacy unversioned paths and previously
+published tags and assets. For build-only runs, select a branch with the
+updated workflow. Archived tags retain their original workflows.
 
 ## Coding conventions
 
@@ -78,20 +120,17 @@ for build-only runs.
 
 ## Licensing of contributions
 
-TENEX is source-available under the **TENEX Non-Commercial License** (see
-[LICENSE](LICENSE)), and the copyright holder also offers TENEX under separate
-commercial licenses. Contributions are therefore accepted only under the
-following inbound license grant.
+Under section 5 of the [Apache License, Version 2.0](LICENSE), original
+contributions intentionally submitted for inclusion in TENEX are licensed
+under Apache-2.0 unless you explicitly state otherwise. You retain your
+copyright. Submit only material you have the right to contribute.
 
-By submitting a contribution (code, documentation, data or any other
-material) you grant the copyright holder named in LICENSE (Daewon Lee) a
-perpetual, worldwide, non-exclusive, royalty-free, irrevocable license to
-use, copy, modify, distribute, sublicense and relicense the contribution
-under any terms, including the TENEX Non-Commercial License and commercial licenses.
-You confirm that the contribution is your original work, or that you have
-the right to grant this license for it, and that it contains no third-party
-code except under a license that THIRD_PARTY_NOTICES can list and that
-permits this grant. You keep the copyright of your contribution. For a larger
-contribution we may ask you to sign a contributor license agreement with the
-same terms. For commercial licensing or any questions, contact Daewon Lee
-(dwlee@cau.ac.kr).
+For third-party code, identify the upstream project, revision, license,
+affected files and any changes. Preserve the original notices and mark
+modified files. Update [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) and
+its copy in `tenex/` together. Include the corresponding source of any
+MPL-covered files you distribute, including changes to those files.
+
+For example data, document the source and reuse terms in
+[data/README.md](data/README.md). See the [licensing guide](docs/licensing.md)
+for the distinction between software and data.

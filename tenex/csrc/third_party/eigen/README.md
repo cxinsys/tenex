@@ -6,9 +6,9 @@ License: MPL-2.0 (`COPYING.MPL2`) for Eigen itself. The headers are compiled wit
 
 Files in this directory:
 
-- `Eigen/`: unmodified copies of the module headers `Core`, `Jacobi`, `OrderingMethods`, `SparseCholesky` and `SparseCore` of the release and of their source folders `Eigen/src/Core` (with every architecture folder), `Eigen/src/Jacobi`, `Eigen/src/OrderingMethods`, `Eigen/src/SparseCholesky`, `Eigen/src/SparseCore` and `Eigen/src/plugins`
+- `Eigen/` contains unmodified headers for `Core`, `Jacobi`, `OrderingMethods`, `SparseCholesky` and `SparseCore`. The spectral solver runs on the host and uses SSE on x86-64. The subset retains portable CPU headers, including NEON on Apple silicon. It omits unused headers, external BLAS and MKL adapters, and the AVX, AVX512, CUDA, GPU, HIP and SYCL directories.
 - `COPYING.MPL2`, `COPYING.APACHE`, `COPYING.BSD`, `COPYING.README`: the license files of the release
-- `NOTICE.Half.txt`, `NOTICE.COLAMD.txt`, `NOTICE.SuperLU.txt`: the notices that the files `Eigen/src/Core/arch/Default/Half.h`, `Eigen/src/OrderingMethods/Eigen_Colamd.h` and `Eigen/src/SparseCore/SparseColEtree.h` retain
+- `NOTICE.Half.txt` and `NOTICE.COLAMD.txt` reproduce the notices from `Eigen/src/Core/arch/Default/Half.h` and `Eigen/src/OrderingMethods/Eigen_Colamd.h`.
 - `README.md`: this file
 
 TENEX files that use these headers:

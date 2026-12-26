@@ -27,7 +27,7 @@
 // sort and custom kernels). String labels are host objects; their codes are
 // computed in C++ on the host and copied to the target device once.
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 
 #include <cstdint>
 #include <string>

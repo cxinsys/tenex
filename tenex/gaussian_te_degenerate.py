@@ -12,7 +12,9 @@ correlation +-1 (R = 1 for several source lags) and p-value 0 on every route.
 Candidates (candidates). Every pair with |r| = 1 passes an exact filter of modular projections, and the pairs that pass
 it are decided by the exact test below. The filter cannot miss such a pair (the proof is in the comment of PRIMES); a
 pair that is not degenerate passes it only by chance (about 1 / 131,071 for each of two primes), and the test then
-rejects it.
+rejects it. With several standardized segments of fewer samples than the projection rows, where the groups of the
+segments carry no information, the filter adds a group of the pooled samples in F_(p^2) (the comment of
+field_nonresidue).
 
 Test (Checker). A pair is degenerate when s(x | 1, z) > 0 and s(x | 1, z, y) = 0, with s(v | w) the residual sum of
 squares of v given the columns w over the samples of the call (the Schur complement of the Gram matrix of the columns),
@@ -25,16 +27,22 @@ exactly. With several standardized segments, column i in segment g is (L_g v_i -
 power of two, with L_g the segment length, S_ig the sum of the series over the segment and Q_ig the sum of
 (L_g v - S_ig)^2 there (the population standard deviation of the segment). When the ratio of sqrt(L_g / Q_ig) between
 the segments is rational for every series (a perfect square test), a column scaling makes every entry rational.
-Otherwise the minors of the model columns are sums of square roots of integers, decided exactly over a coprime base
-(Checker.decide_square_roots): the criterion is exact in every case. A pair is first tested in rationals within every
-segment (a necessary condition), then its target alone (Checker.target_explained, in rationals), and with interval
-enclosures of the entries, which prove most residual sums nonzero without the square roots.
+Otherwise the span tests are decided exactly by Checker.decide_square_roots: polynomial certificates (a segment whose
+columns are independent pins the coefficients and every other segment is checked class by class of square roots,
+_pinned_span; the elimination of the pooled columns in F_(p^2) chooses the columns of further proofs,
+_certified_span), else the minors of the model columns, sums of square roots of integers over a coprime base, whose
+memory is bound before the work (fallback_bound, prepare_find): the criterion is exact in every case. A pair is first
+tested with its target alone (the future in the span of [1, z] over the pooled samples,
+Checker.future_in_z, once for each target), in rationals within every segment (a necessary condition), then its
+target alone in rationals (Checker.target_explained), and with interval enclosures of the entries, which prove most
+residual sums nonzero without the square roots.
 """
 from __future__ import annotations
 
 import contextlib
 import json
 import math
+import threading
 import time
 from fractions import Fraction
 
@@ -220,11 +228,34 @@ def _residuals_integer(gram, q: int):
     return pivots, cross, last
 
 
-def _interval_nonzero(gram, q: int) -> bool:
+_intervals = threading.local()
+
+
+def _interval_context(bits):
+    """Reuse a fixed precision on this worker without changing the global mp or iv context."""
+    contexts = getattr(_intervals, 'contexts', None)
+    if contexts is None:
+        contexts = _intervals.contexts = {}
+    if bits not in contexts:
+        from mpmath import MPIntervalContext
+        iv = MPIntervalContext()
+        iv.prec = bits
+        contexts[bits] = iv
+    return contexts[bits]
+
+
+def _sign_contexts():
+    """Reevaluate the original exact inputs at increasing interval precision."""
+    bits = 128
+    while True:
+        yield _interval_context(bits)
+        bits *= 2
+
+
+def _interval_nonzero(gram, q: int, iv) -> bool:
     """Whether the elimination of an interval Gram matrix (mpmath intervals) proves the last residual sum nonzero:
     False when a pivot or that sum has an enclosure that holds 0 (undecided)."""
-    import mpmath
-    a = [[mpmath.iv.mpf(gram[i][j]) for j in range(q)] for i in range(q)]
+    a = [[iv.mpf(gram[i][j]) for j in range(q)] for i in range(q)]
     for k in range(q - 1):
         d = a[k][k]
         if d.a == 0 and d.b == 0:
@@ -323,20 +354,16 @@ class _SquareRoots:
 
     def sign(self, total: dict) -> int:
         """The sign of a nonzero sum: evaluated in intervals with increasing precision until 0 is excluded."""
-        import mpmath
         if not total:
             raise ValueError("the sign of a sum that is 0")
-        bits = 128
-        while True:
-            with mpmath.workprec(bits):
-                v = mpmath.iv.mpf(0)
-                for m, c in total.items():
-                    v += mpmath.iv.mpf(c) * mpmath.iv.sqrt(mpmath.iv.mpf(self.product(m)))
-                if v.a > 0:
-                    return 1
-                if v.b < 0:
-                    return -1
-            bits *= 2
+        for iv in _sign_contexts():
+            v = iv.mpf(0)
+            for m, c in total.items():
+                v += iv.mpf(c) * iv.sqrt(iv.mpf(self.product(m)))
+            if v.a > 0:
+                return 1
+            if v.b < 0:
+                return -1
 
 
 def _log2(value: int) -> float:
@@ -487,6 +514,596 @@ class _SquareRootRows:
         return self.failing_row(levels[-1], J, x) is None, I, J, levels
 
 
+def _solve_columns(sub) -> list:
+    """The coefficients gamma (Fractions) of the last row of sub (an object array of integers, (k + 1) x count) in the
+    rows before it, for rows 0 .. k - 1 linearly independent and the last row in their span: integer Bareiss
+    elimination of the count x (k + 1) system with the first nonzero pivot of each column (exact divisions, no
+    rational arithmetic), then back substitution in rationals over the k pivot rows."""
+    k = sub.shape[0] - 1
+    a = [[int(v) for v in row] for row in sub.T.tolist()]     # count rows of k + 1 integers
+    prev, top = 1, 0
+    for col in range(k):
+        pick = next(r for r in range(top, len(a)) if a[r][col] != 0)
+        a[top], a[pick] = a[pick], a[top]
+        d = a[top][col]
+        for r in range(top + 1, len(a)):
+            f = a[r][col]
+            row = a[r]
+            for j in range(col + 1, k + 1):
+                row[j] = (d * row[j] - f * a[top][j]) // prev
+            row[col] = 0
+        prev = d
+        top += 1
+    gamma = [Fraction(0)] * k
+    for i in range(k - 1, -1, -1):
+        total = Fraction(a[i][k]) - sum(a[i][j] * gamma[j] for j in range(i + 1, k))
+        gamma[i] = total / a[i][i]
+    return gamma
+
+
+def _sums_vanish(terms) -> bool:
+    """Whether sum of coefficient * sqrt(radicand) * vector over the terms (a Fraction, a positive Fraction, an object
+    array of integers) is the zero vector, exactly: the square roots of rationals of distinct square classes are
+    linearly independent over the rationals, so the sum vanishes exactly when the sum of each class vanishes, with
+    sqrt(u) = sqrt(u / u_rep) sqrt(u_rep) and sqrt(u / u_rep) rational within the class of u_rep."""
+    classes = []                                       # [radicand of the class, sum of the class (Fractions)]
+    for coefficient, radicand, vector in terms:
+        if coefficient == 0:
+            continue
+        for entry in classes:
+            root = _is_square(radicand / entry[0])
+            if root is not None:
+                entry[1] = entry[1] + vector * (coefficient * root)
+                break
+        else:
+            classes.append([radicand, vector * coefficient])
+    return all(not any(v != 0 for v in total) for _, total in classes)
+
+
+def _pinned_basic(locals_: list, squares: list, lengths: list, S: list, x: int):
+    """x in the span of the columns S over the pooled samples with several standardized segments, exactly, when some
+    segment pins the coefficients; None when none does (the caller decides by _SquareRootRows.in_span).
+    locals_[h]: the integer columns of live segment h (object array n x count: the intercept 1, else L w - S of each
+    column, 0 where its series is constant over the segment), squares[h][c]: Q of the series of column c (0 for the
+    intercept), lengths[h]: L. Column c in segment h is locals_[h][c] a_ch with a_ch = sqrt(L_h / Q_ch) (1 for the
+    intercept, 0 where Q = 0). A segment g with Q_xg != 0, Q_cg != 0 for every c of S other than the intercept and
+    locals_[g][S] of full column rank pins the coefficients: x = sum beta_c column_c over the pooled samples gives, in
+    g, locals_[g][x] = sum gamma_c locals_[g][c] with gamma_c = beta_c a_cg / a_xg, which has one solution; if
+    locals_[g][x] lies outside the span there, x lies outside the pooled span. Else beta_c = gamma_c a_xg / a_cg, and x
+    lies in the pooled span exactly when every other segment h satisfies
+        sqrt(L_h / Q_xh) locals_[h][x] = gamma_0 sqrt(L_g / Q_xg) 1 + sum over c of gamma_c sqrt(L_h Q_cg / (Q_xg Q_ch))
+        locals_[h][c],
+    decided class by class (_sums_vanish). Returns (in span, gamma over S: the signs of gamma are those of beta,
+    which is all that the callers read). Work: the elimination of one Gram matrix
+    of |S| + 1 columns for each segment tried, and for each other segment at most |S| + 1 terms of its samples with
+    (|S| + 1)^2 square tests of rationals: polynomial in the columns, the segments and the samples. When no segment
+    pins the coefficients, _pinned_joint (one free parameter in one segment, fixed by the others)."""
+    order = S + [x]
+    g = None
+    for h in range(len(locals_)):
+        if squares[h][x] == 0 or any(c != 0 and squares[h][c] == 0 for c in S):
+            continue
+        sub = locals_[h][order]
+        gram = sub.dot(sub.T)
+        pivots = _residuals_integer(gram, len(order))[0]
+        if any(v == 0 for v in pivots[:-1]):
+            continue                                   # dependent columns in h: the coefficients are not pinned
+        if pivots[-1] != 0:
+            return False, None                         # x outside the span within h, so over the pooled samples
+        gamma = _solve_columns(sub)
+        g = h
+        break
+    if g is None:
+        return _pinned_joint(locals_, squares, lengths, S, x)
+    Lg, Qxg = int(lengths[g]), int(squares[g][x])
+    for h in range(len(locals_)):
+        if h == g:
+            continue
+        Lh, loc, sq = int(lengths[h]), locals_[h], squares[h]
+        terms = []
+        if sq[x] != 0:
+            terms.append((Fraction(-1), Fraction(Lh, int(sq[x])), loc[x]))
+        for pos, c in enumerate(S):
+            if c == 0:
+                terms.append((gamma[pos], Fraction(Lg, Qxg), loc[0]))
+            elif sq[c] != 0:
+                terms.append((gamma[pos], Fraction(Lh * int(squares[g][c]), Qxg * int(sq[c])), loc[c]))
+        if not _sums_vanish(terms):
+            return False, None
+    return True, gamma
+
+
+class _Surds:
+    """Sums of rational multiples of square roots of positive rationals, exactly: a sum is a dict {class: Fraction}
+    for sum of c sqrt(rep[class]); a radicand u joins the class of rep when u / rep is a square of a rational (else a
+    new class), and square roots of distinct classes are linearly independent over the rationals, so a sum is 0
+    exactly when its dict is empty."""
+
+    def __init__(self):
+        self.reps = []
+        self._known = {}
+
+    def root(self, u: Fraction) -> tuple:
+        """(class, f) with sqrt(u) = f sqrt(rep[class]), f a positive rational."""
+        found = self._known.get(u)
+        if found is None:
+            for k, rep in enumerate(self.reps):
+                f = _is_square(u / rep)
+                if f is not None:
+                    found = (k, f)
+                    break
+            else:
+                self.reps.append(u)
+                found = (len(self.reps) - 1, Fraction(1))
+            self._known[u] = found
+        return found
+
+    @staticmethod
+    def add(total: dict, k: int, value) -> None:
+        v = total.get(k, 0) + value
+        if v:
+            total[k] = v
+        else:
+            total.pop(k, None)
+
+    def times(self, a: dict, b: dict) -> dict:
+        out = {}
+        for i, x in a.items():
+            for j, y in b.items():
+                k, f = self.root(self.reps[i] * self.reps[j])
+                self.add(out, k, x * y * f)
+        return out
+
+    def minus(self, a: dict, b: dict) -> dict:
+        out = dict(a)
+        for k, v in b.items():
+            self.add(out, k, -v)
+        return out
+
+    def sign(self, total: dict) -> int:
+        """The sign of a sum (0 for the empty sum), by interval evaluation with rising precision."""
+        if not total:
+            return 0
+        for iv in _sign_contexts():
+            v = iv.mpf(0)
+            for k, c in total.items():
+                rep = self.reps[k]
+                v += iv.mpf(c.numerator) / c.denominator * iv.sqrt(iv.mpf(rep.numerator) / rep.denominator)
+            if v.a > 0:
+                return 1
+            if v.b < 0:
+                return -1
+
+
+def _pinned_joint(locals_: list, squares: list, lengths: list, S: list, x: int):
+    """x in the span of the columns S over the pooled samples when one segment g leaves the coefficients one free
+    parameter: in g every column of S and x vary and locals_[g][S] has rank |S| - 1 (one null vector v, rational), so
+    every pooled solution has gamma = gamma0 + t v in g (gamma0 a rational solution there, t real). Each sample of
+    every other segment h gives an equation A + t B = 0 with A and B sums of square roots of rationals (at most |S| + 1
+    classes: the terms of _pinned_basic); x lies in the pooled span exactly when one t meets them all: with a sample
+    where B* != 0, t = -A* / B*, and every other sample must give A B* - B A* = 0 (a product of two sums, compared class
+    by class, _Surds); when every B is 0, exactly when every A is 0 (t free: v is a pooled null vector of S, and its
+    columns get the coefficient 0). Returns (in span, signs of the coefficients over S: Fractions -1, 0, 1, the signs
+    of beta_c = gamma_c a_xg / a_cg), or None when no segment leaves one free parameter. Work: one elimination for
+    each segment tried, then |S| + 1 terms for each sample and (|S| + 1)^2 products of classes for each sample:
+    polynomial in the columns, the segments and the samples."""
+    order = S + [x]
+    g = None
+    for h in range(len(locals_)):
+        if squares[h][x] == 0 or any(c != 0 and squares[h][c] == 0 for c in S):
+            continue
+        sub = locals_[h][order]
+        pivots = _residuals_integer(sub.dot(sub.T), len(order))[0]
+        free = [pos for pos, v in enumerate(pivots[:-1]) if v == 0]
+        if len(free) != 1:
+            continue
+        if pivots[-1] != 0:
+            return False, None                         # x outside the span within h, so over the pooled samples
+        g, d0 = h, free[0]
+        break
+    if g is None:
+        return None
+    kept = [pos for pos in range(len(S)) if pos != d0]
+    loc = locals_[g]
+    gamma0 = [Fraction(0)] * len(S)
+    for pos, value in zip(kept, _solve_columns(loc[[S[p] for p in kept] + [x]])):
+        gamma0[pos] = value
+    v = [Fraction(0)] * len(S)
+    v[d0] = Fraction(1)
+    for pos, value in zip(kept, _solve_columns(loc[[S[p] for p in kept] + [S[d0]]])):
+        v[pos] = -value
+    Lg, Qxg = int(lengths[g]), int(squares[g][x])
+    field = _Surds()
+    rows_A, rows_B = [], []
+    for h in range(len(locals_)):
+        if h == g:
+            continue
+        Lh, lh, sq = int(lengths[h]), locals_[h], squares[h]
+        terms = []                                     # (column position or None for x, class, factor)
+        if sq[x] != 0:
+            k, f = field.root(Fraction(Lh, int(sq[x])))
+            terms.append((None, k, -f))
+        for pos, c in enumerate(S):
+            if c == 0:
+                k, f = field.root(Fraction(Lg, Qxg))
+            elif sq[c] != 0:
+                k, f = field.root(Fraction(Lh * int(squares[g][c]), Qxg * int(sq[c])))
+            else:
+                continue
+            terms.append((pos, k, f))
+        for r in range(lh.shape[1]):
+            A, B = {}, {}
+            for pos, k, f in terms:
+                value = int(lh[x if pos is None else S[pos], r])
+                if not value:
+                    continue
+                if pos is None:
+                    field.add(A, k, f * value)
+                    continue
+                if gamma0[pos]:
+                    field.add(A, k, gamma0[pos] * f * value)
+                if v[pos]:
+                    field.add(B, k, v[pos] * f * value)
+            rows_A.append(A)
+            rows_B.append(B)
+    ref = next((i for i, B in enumerate(rows_B) if B), None)
+    if ref is None:
+        if any(rows_A):
+            return False, None
+        return True, [Fraction(0) if v[pos] else Fraction((gamma0[pos] > 0) - (gamma0[pos] < 0))
+                      for pos in range(len(S))]
+    A0, B0 = rows_A[ref], rows_B[ref]
+    for A, B in zip(rows_A, rows_B):
+        if field.minus(field.times(A, B0), field.times(B, A0)):
+            return False, None
+    flip = field.sign(B0)
+    signs = []
+    for pos in range(len(S)):
+        # gamma = gamma0 + t v with t = -A0 / B0: (gamma0 B0 - v A0) / B0
+        numerator = field.minus({k: gamma0[pos] * c for k, c in B0.items()} if gamma0[pos] else {},
+                                {k: v[pos] * c for k, c in A0.items()} if v[pos] else {})
+        signs.append(Fraction(field.sign(numerator) * flip))
+    return True, signs
+
+
+def _pinned_span(locals_: list, squares: list, lengths: list, S: list, x: int):
+    """_pinned_basic after the columns of S that depend on the earlier ones are dropped: in the first segment h where
+    x varies, the columns of S that vary there (and the intercept) are taken in order and a column in the span of
+    the earlier ones there is dropped (a zero pivot of the integer Bareiss elimination). Every dropped column d of S
+    must then lie in the pooled span of the kept columns (_pinned_basic(kept, d) True); then the pooled spans of S and
+    of the kept columns are equal, and x is tested on the kept columns. None when a dropped column is not proved in
+    that span (the caller decides by the bordering of minors). Returns (in span, gamma over S, 0 for the dropped
+    columns). Work: at most |S| + 1 calls of _pinned_basic."""
+    h = next((h for h in range(len(locals_)) if squares[h][x] != 0), None)
+    if h is None:
+        return True, [Fraction(0)] * len(S)            # x constant within every segment: the zero column
+    varying = [c for c in S if c == 0 or squares[h][c] != 0]
+    sub = locals_[h][varying]
+    pivots = _residuals_integer(sub.dot(sub.T), len(varying))[0]
+    kept = [c for c, v in zip(varying, pivots) if v != 0]
+    if len(kept) == len(S):
+        return _pinned_basic(locals_, squares, lengths, S, x)
+    for d in S:
+        if d not in kept and any(squares[g][d] != 0 for g in range(len(locals_))):
+            # (a column constant within every segment is the zero column, in every span)
+            found = _pinned_basic(locals_, squares, lengths, kept, d)
+            if found is None or not found[0]:
+                # (a dropped column outside the pooled span of the kept ones: the columns of S may still be
+                # independent over the pooled samples, with one free parameter in a segment, _pinned_joint)
+                return _pinned_basic(locals_, squares, lengths, S, x)
+    found = _pinned_basic(locals_, squares, lengths, kept, x)
+    if found is None or not found[0]:
+        return found
+    gamma = dict(zip(kept, found[1]))
+    return True, [gamma.get(c, Fraction(0)) for c in S]
+
+
+def _pooled_images(locals_: list, squares: list, lengths: list, columns: list, p: int, nu: int):
+    """The images in F_(p^2) of the model columns over the pooled samples (the samples of each live segment in order):
+    {column: (a, b)} of int64 arrays, column c in segment h being locals_[h][c] / sqrt(R_ch), R = Q / L, under the
+    homomorphism of field_root over a coprime base of the R of these columns (the comment of field_nonresidue). None
+    when p divides an R that is not 0 (no image)."""
+    radicands = {(h, c): int(squares[h][c]) // int(lengths[h]) for h in range(len(locals_)) for c in columns
+                 if c != 0 and squares[h][c] != 0}
+    if any(v % p == 0 for v in radicands.values()):
+        return None
+    base, factors = _coprime_base_many(radicands.values())
+    roots = [field_root(b, p, nu) for b in base]
+    out = {}
+    for c in columns:
+        parts_a, parts_b = [], []
+        for h in range(len(locals_)):
+            values = np.mod(locals_[h][c], p).astype(np.int64)
+            if c == 0:
+                sa, sb = 1, 0
+            elif squares[h][c] == 0:
+                sa = sb = 0
+            else:
+                value = radicands[(h, c)]
+                f, chosen = (1, []) if value == 1 else factors[value]
+                image = (f % p, 0)
+                for i in chosen:
+                    image = _field_mul(image, roots[i], p, nu)
+                inv = pow(value % p, p - 2, p)
+                sa, sb = image[0] * inv % p, image[1] * inv % p
+            parts_a.append(values * sa % p)
+            parts_b.append(values * sb % p)
+        out[c] = (np.concatenate(parts_a), np.concatenate(parts_b))
+    return out
+
+
+def _field_echelon(images: dict, order: list, p: int, nu: int) -> tuple:
+    """Gaussian elimination in F_(p^2) of the columns `order` (images of _pooled_images) in that order: (basis, deps),
+    basis the columns independent of the earlier ones (independent mod p, so independent exactly: a minor with an image
+    other than 0 is not 0), deps {column: the columns of the basis with a coefficient other than 0 in its expression
+    by the basis}. Work: (columns)^2 vector operations over the pooled samples."""
+    def mul(v, s):
+        return (v[0] * s[0] + nu * (v[1] * s[1] % p)) % p, (v[0] * s[1] + v[1] * s[0]) % p
+
+    def sub(v, w):
+        return (v[0] - w[0]) % p, (v[1] - w[1]) % p
+
+    def inv(s):
+        norm = (s[0] * s[0] - nu * (s[1] * s[1] % p)) % p
+        k = pow(int(norm), p - 2, p)
+        return int(s[0]) * k % p, (-int(s[1])) * k % p
+    basis, deps, rows = [], {}, []                  # rows: (pivot, vector, {column: coefficient})
+    for c in order:
+        w, coef = images[c], {c: (1, 0)}
+        for piv, vec, vcoef in rows:
+            s = (int(w[0][piv]), int(w[1][piv]))
+            if s == (0, 0):
+                continue
+            w = sub(w, mul(vec, s))
+            for col, value in vcoef.items():
+                t = _field_mul(value, s, p, nu)
+                old = coef.get(col, (0, 0))
+                coef[col] = ((old[0] - t[0]) % p, (old[1] - t[1]) % p)
+        nonzero = np.flatnonzero((w[0] != 0) | (w[1] != 0))
+        if len(nonzero) == 0:
+            deps[c] = sorted(col for col, value in coef.items() if col != c and value != (0, 0))
+            continue
+        piv = int(nonzero[0])
+        k = inv((int(w[0][piv]), int(w[1][piv])))
+        w = mul(w, k)
+        coef = {col: _field_mul(value, k, p, nu) for col, value in coef.items()}
+        for i, (piv2, vec, vcoef) in enumerate(rows):
+            s = (int(vec[0][piv]), int(vec[1][piv]))
+            if s == (0, 0):
+                continue
+            vec = sub(vec, mul(w, s))
+            for col, value in coef.items():
+                t = _field_mul(value, s, p, nu)
+                old = vcoef.get(col, (0, 0))
+                vcoef[col] = ((old[0] - t[0]) % p, (old[1] - t[1]) % p)
+            rows[i] = (piv2, vec, vcoef)
+        rows.append((piv, w, coef))
+        basis.append(c)
+    return basis, deps
+
+
+SPARSE_SUPPORT = 3                  # the largest support that _sparse_span tries (subsets of S, with the intercept)
+
+
+def _sparse_span(locals_: list, squares: list, lengths: list, S: list, x: int, images: dict, p: int):
+    """x in the span of a few columns of S, proved: for the subsets U of S of at most SPARSE_SUPPORT columns (the
+    smallest first, in a fixed order, with and without the intercept) whose images in F_(p^2) hold the image of x in
+    their span (a necessary condition), _pinned_span(U, x); the first proof gives (True, gamma over S, 0 outside U).
+    None when no subset gives one. Work: at most sum over k <= SPARSE_SUPPORT of C(|S|, k) eliminations of k + 1
+    pooled columns and the pinned tests of the subsets that pass: polynomial in the columns and the samples."""
+    import itertools
+    nu = field_nonresidue(p)
+    others = [c for c in S if c != 0]
+    tried = set()
+    for k in range(1, SPARSE_SUPPORT + 1):
+        for chosen in itertools.combinations(others, k):
+            for U in ([0, *chosen] if 0 in S and k < SPARSE_SUPPORT else None, list(chosen)):
+                if U is None or tuple(U) in tried:
+                    continue
+                tried.add(tuple(U))
+                basis, deps = _field_echelon(images, U + [x], p, nu)
+                if x in basis:
+                    continue
+                found = _pinned_span(locals_, squares, lengths, U, x)
+                if found is not None and found[0]:
+                    gamma = dict(zip(U, found[1]))
+                    return True, [gamma.get(c, Fraction(0)) for c in S]
+    return None
+
+
+def _certified_span(locals_: list, squares: list, lengths: list, S: list, x: int):
+    """x in the span of the columns S over the pooled samples, exactly, by polynomial certificates; None when none
+    applies. First _pinned_span. Then for each prime the elimination in F_(p^2) of the pooled images of S and x
+    (_field_echelon): its basis B of S is independent exactly; every column d of S outside B is proved in the span of
+    the columns of B in its mod-p expression, or of a few columns (_pinned_span, _sparse_span: a proof for B), so that
+    the spans of S and B are equal; then x independent of B mod p proves x outside the span of S, and x proved in the
+    span of the columns of its mod-p expression, or of a few columns of S, proves it inside, with its coefficients (0
+    for the other columns of S). A residue only chooses the columns of a proof; every decision is a proof. Work:
+    polynomial in the columns, the segments and the samples. When the image of S has the rank of the pooled samples,
+    S spans them and x lies in its span with coefficients that are not unique: (True, None)."""
+    found = _pinned_span(locals_, squares, lengths, S, x)
+    if found is not None:
+        return found
+    for p in PRIMES:
+        images = _pooled_images(locals_, squares, lengths, S + [x], p, field_nonresidue(p))
+        if images is None:
+            continue
+        basis, deps = _field_echelon(images, S + [x], p, field_nonresidue(p))
+        if len([c for c in basis if c != x]) == len(images[x][0]):
+            # S has an image of rank N (the pooled samples): S spans every vector of the samples, so x lies in its
+            # span; the coefficients are not unique (None)
+            return True, None
+        proved = True
+        for d in S:
+            if d in basis:
+                continue
+            if not deps[d]:
+                if any(squares[h][d] != 0 for h in range(len(locals_))) or d == 0:
+                    proved = False                     # an image 0 of a column that is not the zero column
+                    break
+                continue                               # the zero column (constant within every segment)
+            inside = _pinned_span(locals_, squares, lengths, deps[d], d)
+            if inside is None or not inside[0]:
+                inside = _sparse_span(locals_, squares, lengths, [c for c in basis if c != x], d, images, p)
+            if inside is None or not inside[0]:
+                proved = False
+                break
+        if x in basis:
+            if proved:
+                return False, None                     # x independent of B, and span(S) = span(B)
+            continue
+        support = deps[x]
+        if not support:
+            if all(squares[h][x] == 0 for h in range(len(locals_))):
+                return True, [Fraction(0)] * len(S)
+            continue
+        inside = _pinned_span(locals_, squares, lengths, support, x)
+        if inside is not None and inside[0]:
+            gamma = dict(zip(support, inside[1]))
+            return True, [gamma.get(c, Fraction(0)) for c in S]
+        inside = _sparse_span(locals_, squares, lengths, S, x, images, p)
+        if inside is not None:
+            return inside
+    return None
+
+
+def _interval_sign_det(rows: list) -> int:
+    """The sign of the determinant of a square matrix whose entries are (integer, radicand) for integer sqrt(radicand)
+    (radicand a positive Fraction, or None for 1) and whose determinant is known to be nonzero: Gaussian elimination
+    in mpmath intervals with partial pivoting, at a precision that doubles until the enclosure excludes 0 (it does at
+    some precision, the determinant being nonzero)."""
+    k = len(rows)
+    for iv in _sign_contexts():
+        a = [[iv.mpf(0) if v == 0 else (iv.mpf(v) if r is None else
+              iv.mpf(v) * iv.sqrt(iv.mpf(r.numerator) / r.denominator)) for v, r in row] for row in rows]
+        sign, ok = 1, True
+        for col in range(k):
+            pick = max(range(col, k), key=lambda i: abs(a[i][col]).a)
+            if not abs(a[pick][col]).a > 0:
+                ok = False
+                break
+            if pick != col:
+                a[col], a[pick] = a[pick], a[col]
+                sign = -sign
+            d = a[col][col]
+            sign *= 1 if d.a > 0 else -1
+            for i in range(col + 1, k):
+                f = a[i][col] / d
+                for j in range(col + 1, k):
+                    a[i][j] = a[i][j] - f * a[col][j]
+        if ok:
+            return sign
+
+
+def _square_sign(locals_: list, squares: list, lengths: list, S: list, x: int, y: int):
+    """The sign of the coefficient of column y in x = sum beta_c column_c when S has as many columns as the pooled
+    samples and spans them (_certified_span gave (True, None)): beta_y = det(S with y replaced by x) / det(S)
+    (Cramer); both determinants are proved nonzero by their images in F_(p^2) and their signs found in intervals.
+    None when an image is singular for every prime (no proof)."""
+    n_samples = sum(int(loc.shape[1]) for loc in locals_)
+    if n_samples != len(S):
+        return None
+    columns = S + [x]
+    for p in PRIMES:
+        nu = field_nonresidue(p)
+        images = _pooled_images(locals_, squares, lengths, columns, p, nu)
+        if images is None:
+            continue
+        replaced = [x if c == y else c for c in S]
+        if len(_field_echelon(images, list(S), p, nu)[0]) < len(S) or \
+                len(_field_echelon(images, replaced, p, nu)[0]) < len(S):
+            continue
+        signs = []
+        for cols in (list(S), replaced):
+            rows = []
+            for h, loc in enumerate(locals_):
+                for r in range(loc.shape[1]):
+                    row = []
+                    for c in cols:
+                        if c == 0:
+                            row.append((1, None))
+                        elif squares[h][c] == 0:
+                            row.append((0, None))
+                        else:
+                            row.append((int(loc[c, r]), Fraction(int(lengths[h]), int(squares[h][c]))))
+                    rows.append(row)
+            signs.append(_interval_sign_det(rows))
+        return signs[0] * signs[1]
+    return None
+
+
+def _gf2_rank(vectors) -> int:
+    """The rank over GF(2) of bit masks (Python integers)."""
+    basis = []
+    for v in vectors:
+        for b in basis:
+            v = min(v, v ^ b)
+        if v:
+            basis.append(v)
+    return len(basis)
+
+
+def _int_bytes(bits: int) -> int:
+    """The bytes of a Python integer of `bits` bits (CPython: a 28-byte header with one 30-bit digit, 4 bytes for
+    each further digit)."""
+    return 28 + 4 * max(0, -(-int(bits) // 30) - 1)
+
+
+def fallback_bound(series: list, rank: int, base_size: int, entry_bits: int, gram_bits: int, segments: int,
+                   levels: int) -> int:
+    """An upper bound of the host bytes of the bordering of minors of one pair (_SquareRootRows.in_span), from what it
+    makes:
+      - the minors of order t = 1 .. levels (levels: at most the rank of its rows, so at most the columns and the
+        pooled samples), every level kept: at most C(n, t) column sets of order t (n the columns), each a dict;
+      - the square root classes of a minor: a term of a t x t minor is the product of one entry of each row, whose
+        class is the XOR of the masks m_(segment of the row, series of the column). Columns of one series share their
+        masks, and a series whose mask is the same in every segment ('flat': the intercept, a series of equal
+        statistics in every segment) adds a mask that no assignment of rows changes; so the classes of a minor are at
+        most the assignments of its t rows to the column groups of its diverse series and to one group of its flat
+        columns, t! / (prod over diverse series of n_k! times n_flat!), and at most 2^rank (one coset of H_S). Summed
+        over the column sets of order t (their counts by series, prod C(N_k, n_k)) by a product of polynomials;
+      - each class a dict slot (72 bytes), an integer key of base_size bits and an integer coefficient of at most
+        t (entry_bits + 1) + log2(t!) + 1 bits; each minor a dict (232 bytes) and its key;
+      - the cached kernels of failing_row (at most segments x n^2 sets of columns, each (n + 1)^2 rationals of at
+        most (n + 1) (gram_bits + 1) bits).
+    series: [(N_k, diverse)] the columns of each series of the pair (the intercept a flat series of one column)."""
+    n = sum(int(count) for count, _ in series)
+    key = _int_bytes(base_size)
+    # the generating polynomial: coefficient t of prod_k sum_j C(N_k, j) / j! z^j (the flat columns as one group)
+    flat = sum(int(count) for count, diverse in series if not diverse)
+    groups = [int(count) for count, diverse in series if diverse] + [flat]
+    poly = [Fraction(1)]
+    for count in groups:
+        part = [Fraction(math.comb(count, j), math.factorial(j)) for j in range(count + 1)]
+        out = [Fraction(0)] * (len(poly) + len(part) - 1)
+        for i, a in enumerate(poly):
+            for j, b in enumerate(part):
+                out[i + j] += a * b
+        poly = out
+    total = 0
+    log_factorial = 0.0
+    for t in range(1, min(int(levels), n) + 1):
+        log_factorial += math.log2(t)
+        sets = math.comb(n, t)
+        classes = min(sets << int(rank), math.ceil(poly[t] * math.factorial(t)) if t < len(poly) else 0)
+        value = _int_bytes(t * (int(entry_bits) + 1) + int(math.ceil(log_factorial)) + 1)
+        total += sets * (232 + _int_bytes(n)) + classes * (72 + key + value)
+    fraction = 2 * _int_bytes((n + 1) * (int(gram_bits) + 1)) + 56
+    total += int(segments) * n * n * (n + 1) ** 2 * fraction
+    return int(total)
+
+
+class FallbackDeferred(Exception):
+    """Raised by Checker.decide_square_roots while the fallbacks are deferred (prepare_find): the pair needs the
+    bordering
+    of minors, whose host memory is bound by ``bytes`` (fallback_bound)."""
+
+    def __init__(self, bytes_, rank: int = 0):
+        super().__init__(int(bytes_))
+        self.bytes = int(bytes_)
+        self.rank = int(rank)
+
+
 class Checker:
     """The exact criterion for the pairs of one call (module docstring)."""
 
@@ -502,6 +1119,18 @@ class Checker:
         self._series = {}
         self._vectors = {}
         self._explained = {}
+        self._z_span = {}
+        # the bordering of minors (the exponential fallback of decide_square_roots): deferred with its bound
+        # (FallbackDeferred) while prepare_find runs, then run within fallback_room host bytes (None: unbounded)
+        self.defer_fallback = False
+        self.fallback_room = None
+
+    def release(self):
+        """Drops the caches of the series, columns and spans (made again when they are read)."""
+        self._series.clear()
+        self._vectors.clear()
+        self._explained.clear()
+        self._z_span.clear()
 
     def _column(self, key, delta):
         """The column of a series at t + delta over the samples (_vector), made once."""
@@ -565,9 +1194,8 @@ class Checker:
 
     def _gram_segmented(self, cols):
         """Gram matrix of [intercept] + cols with several standardized segments: exact rationals when the scale
-        ratios between the segments are rational for every series (field None), else the enclosures of the
-        entries (mpmath intervals at the working precision, field 'interval'; decide_square_roots decides such a
-        pair exactly)."""
+        ratios between the segments are rational for every series (context None), else the interval enclosures
+        and their context. decide_square_roots decides the latter pairs exactly."""
         samples = self.samples
         vecs, keys = [], []
         for key, delta in cols:
@@ -599,10 +1227,7 @@ class Checker:
             ratio[key] = r
             if not exact:
                 break
-        field = None if exact else 'interval'
-        if field == 'interval':
-            import mpmath
-            iv = mpmath.iv
+        iv = None if exact else _interval_context(256)
 
         def scale(key, g):
             return ratio[key].get(g, 0)
@@ -651,7 +1276,7 @@ class Checker:
                     if u:
                         total = accumulate(total, term(keys[i], keys[j], g, u))
                 gram[i + 1][j + 1] = gram[j + 1][i + 1] = total
-        return gram, field
+        return gram, iv
 
     def _within_segments(self, cols) -> bool:
         """Whether in every segment the last column lies in the span of the intercept and the other columns over the
@@ -819,62 +1444,69 @@ class Checker:
 
     def decide_square_roots(self, cols, nz: int, ny: int):
         """(degenerate, sign) of the columns [intercept] + cols (z, y, x) with several standardized segments whose
-        scale ratios are not all rational: x in the span of [1, z, y] and not of [1, z], exactly, over rows that
-        span the samples (for each segment the rows of the integer Gram matrix G_g of [1, w_1, ...] over its
-        samples, w = L_g v - S_g, the column c times the scale sqrt(L_g / Q_cg) of its series, the rows of a
-        segment times the least common multiple of its Q_cg). Every minor is a sum of products of one entry of
-        each row, a sum of square roots over a coprime base of the L_g Q_cg (_SquareRoots), and the span test
-        takes minors of at most the number of columns plus one (_SquareRootRows.in_span): the work grows with the
-        number of segments times a power of the number of columns, never with the number of square roots. With
-        one source lag the sign of r is that of the coefficient of y (Cramer: a ratio of two minors)."""
+        scale ratios are not all rational: x in the span of [1, z, y] and not of [1, z], exactly. Each span test is
+        first made by the polynomial certificates of _certified_span (a segment whose columns are independent pins
+        the coefficients, and every other segment is checked class by class of square roots; the elimination in
+        F_(p^2) of the pooled columns chooses the columns of further pinned proofs and proves independence). When
+        none applies, the test is the bordering of minors over rows that span the samples, after its host memory is
+        bound (fallback_bound: deferred by prepare_find, refused beyond fallback_room) (_SquareRootRows.in_span: for
+        each segment the rows of
+        the integer Gram matrix G_g of [1, w_1, ...] over its samples, w = L_g v - S_g, the column c times the scale
+        sqrt(L_g / Q_cg) of its series, the rows of a segment times the least common multiple of its Q_cg; every
+        minor a sum of square roots over a coprime base of the L_g Q_cg, _SquareRoots), whose work grows with the
+        number of column sets (2^n for n columns) and with the square root classes of a minor. With one source lag
+        the sign of r is that of the coefficient of y: the sign of gamma_y (the scales are positive), or of the
+        ratio of two minors (Cramer)."""
         conditions = self.conditions.shape[0] > 0
         if not conditions and self.target_explained(int(cols[-1][0][1])):
             return False, 0                            # x in the span of [1, z] (z the own lags)
-        samples = self.samples
-        lengths = (samples.ends - samples.starts).astype(np.int64)
         keys = [None] + [key for key, _ in cols]
-        vecs = [None] + [self._column(key, delta) for key, delta in cols]
         n = len(keys)
-        live = [g for g in range(len(samples.starts)) if samples.counts[g] > 0]
-        radicands = [int(lengths[g]) * self._series_of(key)[3][g] for key in set(keys[1:]) for g in live
-                     if self._series_of(key)[3][g] != 0]
-        field = _SquareRoots(radicands)
-        grams, scales, approx = [], [], []
-        for g in live:
-            start, count, length = int(samples.offsets[g]), int(samples.counts[g]), int(lengths[g])
-            local = np.zeros((n, count), dtype=object)
-            local[0] = 1
-            squares = [self._series_of(key)[3][g] if key is not None else 0 for key in keys]
-            rho = math.lcm(*(q for q in squares if q)) if any(squares) else 1
-            scale, logs = [(rho, 0)], [_log2(rho)]
-            for c in range(1, n):
-                q = squares[c]
-                if q == 0:
-                    scale.append((0, 0))               # a series constant over the segment: the column is 0
-                    logs.append(0.0)
-                    continue
-                total = self._series_of(keys[c])[2][g]
-                local[c] = -total
-                lo, hi = np.searchsorted(vecs[c][0], (start, start + count))
-                local[c, vecs[c][0][lo:hi] - start] = length * vecs[c][1][lo:hi] - total
-                f, mask = field.root(length * q)
-                scale.append((f * (rho // q), mask))   # rho sqrt(L / Q) = f (rho / Q) sqrt(P(mask))
-                logs.append(_log2(rho) + 0.5 * (_log2(length) - _log2(q)))
-            gram = local.dot(local.T)
-            grams.append(gram)
-            scales.append(scale)
-            for i in range(n):
-                # float64 values of the row (scaled to its largest entry) for the order of the pivots only
-                parts = [(gram[i][c] * scale[c][0] != 0, int(gram[i][c]), logs[c]) for c in range(n)]
-                exps = [_log2(abs(v)) + lg for nonzero, v, lg in parts if nonzero]
-                top = max(exps) if exps else 0.0
-                approx.append([math.copysign(2.0 ** (_log2(abs(v)) + lg - top), v) if nonzero else 0.0
-                               for nonzero, v, lg in parts])
-        rows = _SquareRootRows(field, grams, scales, np.array(approx, dtype=np.float64).reshape(-1, n))
         x = n - 1
-        if conditions and rows.in_span(list(range(1 + nz)), x)[0]:
-            return False, 0                            # x in the span of [1, z] (z with the conditions)
-        found, _, J, levels = rows.in_span(list(range(1 + nz + ny)), x)
+        locals_, squares_, seg_lengths, live, lengths = self._locals(cols)
+        old = {}
+
+        def rows():
+            """(field, rows) of the bordering test (_square_root_rows), made once when a span test needs them, after
+            its host memory is bound (fallback_bound): deferred while prepare_find runs, refused beyond
+            fallback_room."""
+            if 'rows' not in old:
+                made = self._square_root_rows(keys, live, lengths, locals_, squares_)
+                shape = self.fallback_shape(*made, keys, [self.samples.counts[g] for g in live])
+                need = fallback_bound(**shape)
+                if self.defer_fallback:
+                    raise FallbackDeferred(need, shape['rank'])
+                if self.fallback_room is not None and need > self.fallback_room:
+                    from tenex._memory_plan import MemoryRefusal
+                    raise MemoryRefusal(f"the exact test of a pair with |r| = 1 needs {need:,} bytes of host memory "
+                                        f"(the bordering of minors of {n} columns); {self.fallback_room:,} are "
+                                        f"planned for it", need=need, available=self.fallback_room, memory='host')
+                old['rows'] = made
+            return old['rows']
+        if conditions:
+            inside = self._z_span.get(int(cols[-1][0][1]))
+            if inside is None:
+                pinned = _certified_span(locals_, squares_, seg_lengths, list(range(1 + nz)), x)
+                inside = rows()[1].in_span(list(range(1 + nz)), x)[0] if pinned is None else pinned[0]
+            if inside:
+                return False, 0                        # x in the span of [1, z] (z with the conditions)
+        S = list(range(1 + nz + ny))
+        pinned = _certified_span(locals_, squares_, seg_lengths, S, x)
+        if pinned is not None and pinned[0] and pinned[1] is None:
+            if ny > 1:
+                return True, 1                         # (R = 1 for several source lags: no sign)
+            sign = _square_sign(locals_, squares_, seg_lengths, S, x, 1 + nz)
+            if sign is not None:
+                return True, sign                      # (x outside the span of [1, z]: decided above)
+            pinned = None                              # the sign of r needs coefficients: the bordering of minors
+        if pinned is not None and pinned[0] and ny == 1 and pinned[1][1 + nz] == 0:
+            return False, 0                            # x in the span of [1, z]: s(x | 1, z) = 0
+        if pinned is not None:
+            if not pinned[0]:
+                return False, 0
+            return True, ((1 if pinned[1][1 + nz] > 0 else -1) if ny == 1 else 1)
+        field, rows_ = rows()
+        found, _, J, levels = rows_.in_span(S, x)
         if not found:
             return False, 0
         sign = 1
@@ -888,13 +1520,119 @@ class Checker:
             sign = field.sign(num) * field.sign(den) * (-1 if flip else 1)
         return True, sign
 
+    def _locals(self, cols):
+        """(locals_, squares_, lengths of the live segments, live, lengths) of the columns [intercept] + cols with
+        several standardized segments: for each segment with samples the integer columns (object array n x count: the
+        intercept 1, else L w - S, 0 where the series is constant over the segment) and the Q of the series of each
+        column (0 for the intercept), as _pinned_span takes them."""
+        samples = self.samples
+        lengths = (samples.ends - samples.starts).astype(np.int64)
+        keys = [None] + [key for key, _ in cols]
+        vecs = [None] + [self._column(key, delta) for key, delta in cols]
+        n = len(keys)
+        live = [g for g in range(len(samples.starts)) if samples.counts[g] > 0]
+        locals_, squares_ = [], []
+        for g in live:
+            start, count, length = int(samples.offsets[g]), int(samples.counts[g]), int(lengths[g])
+            local = np.zeros((n, count), dtype=object)
+            local[0] = 1
+            squares = [self._series_of(key)[3][g] if key is not None else 0 for key in keys]
+            for c in range(1, n):
+                if squares[c] == 0:
+                    continue                           # a series constant over the segment: the column is 0
+                total = self._series_of(keys[c])[2][g]
+                local[c] = -total
+                lo, hi = np.searchsorted(vecs[c][0], (start, start + count))
+                local[c, vecs[c][0][lo:hi] - start] = length * vecs[c][1][lo:hi] - total
+            locals_.append(local)
+            squares_.append(squares)
+        return locals_, squares_, [int(lengths[g]) for g in live], live, lengths
+
+    def future_in_z(self, target: int, z: list, x: list):
+        """Whether the target future x lies in the span of [1, z] over the pooled samples with several standardized
+        segments (z the own lags and the conditions: the same for every source), exactly by _certified_span; None
+        when no certificate applies. Cached for each target. True gives s(x | 1, z) = 0: no pair of the target is
+        degenerate."""
+        target = int(target)
+        if target not in self._z_span:
+            found = _certified_span(*self._locals(z + x)[:3], list(range(1 + len(z))), 1 + len(z))
+            self._z_span[target] = None if found is None else bool(found[0])
+        return self._z_span[target]
+
+    @staticmethod
+    def fallback_shape(field, rows, keys, counts) -> dict:
+        """The arguments of fallback_bound for the bordering of a pair: the columns of each series (keys: the series
+        of each column, None for the intercept) and whether its mask differs between segments; the GF(2) rank of H_S
+        (m_cg ^ m_ch over the columns c and the segments g, h where c varies); the size of the coprime base; the
+        largest bit length of an entry coefficient plus half that of the product of its class; the largest bit
+        length of a Gram entry; the segments; the levels (at most the columns, and at most the pooled samples: the rows
+        of a segment span at most its samples, counts)."""
+        vectors, bits, gram_bits = [], 0, 0
+        diverse = {}
+        for c in range(rows.n):
+            masks = [scale[c][1] for scale in rows.scales if scale[c][0]]
+            vectors += [masks[0] ^ m for m in masks[1:]]
+            diverse[keys[c]] = diverse.get(keys[c], False) or len(set(masks)) > 1
+        for _, _, row in rows.rows:
+            for coefficient, mask in row:
+                if coefficient:
+                    bits = max(bits, abs(int(coefficient)).bit_length() + (field.product(mask).bit_length() + 1) // 2)
+        for gram in rows.grams:
+            for row in gram:
+                for v in row:
+                    gram_bits = max(gram_bits, abs(int(v)).bit_length())
+        sizes = {}
+        for key in keys:
+            sizes[key] = sizes.get(key, 0) + 1
+        return dict(series=[(sizes[key], diverse[key]) for key in sizes], rank=_gf2_rank(vectors),
+                    base_size=len(field.base), entry_bits=bits, gram_bits=gram_bits, segments=len(rows.grams),
+                    levels=min(rows.n, int(sum(min(int(v), rows.n) for v in counts))))
+
+    def _square_root_rows(self, keys, live, lengths, locals_, squares_):
+        """(field, _SquareRootRows) of decide_square_roots: the coprime base of the L_g Q_cg and, for each live
+        segment, the Gram matrix of its integer columns, the scales of the columns and float64 rows that order the
+        pivots."""
+        n = len(keys)
+        radicands = [int(lengths[g]) * self._series_of(key)[3][g] for key in set(keys[1:]) for g in live
+                     if self._series_of(key)[3][g] != 0]
+        field = _SquareRoots(radicands)
+        grams, scales, approx = [], [], []
+        for index, g in enumerate(live):
+            length = int(lengths[g])
+            local, squares = locals_[index], squares_[index]
+            rho = math.lcm(*(q for q in squares if q)) if any(squares) else 1
+            scale, logs = [(rho, 0)], [_log2(rho)]
+            for c in range(1, n):
+                q = squares[c]
+                if q == 0:
+                    scale.append((0, 0))               # a series constant over the segment: the column is 0
+                    logs.append(0.0)
+                    continue
+                f, mask = field.root(length * q)
+                scale.append((f * (rho // q), mask))   # rho sqrt(L / Q) = f (rho / Q) sqrt(P(mask))
+                logs.append(_log2(rho) + 0.5 * (_log2(length) - _log2(q)))
+            gram = local.dot(local.T)
+            grams.append(gram)
+            scales.append(scale)
+            for i in range(n):
+                # float64 values of the row (scaled to its largest entry) for the order of the pivots only
+                parts = [(gram[i][c] * scale[c][0] != 0, int(gram[i][c]), logs[c]) for c in range(n)]
+                exps = [_log2(abs(v)) + lg for nonzero, v, lg in parts if nonzero]
+                top = max(exps) if exps else 0.0
+                approx.append([math.copysign(2.0 ** (_log2(abs(v)) + lg - top), v) if nonzero else 0.0
+                               for nonzero, v, lg in parts])
+        return field, _SquareRootRows(field, grams, scales, np.array(approx, dtype=np.float64).reshape(-1, n))
+
     def check(self, source: int, target: int):
         """(degenerate, sign of r) of the pair source -> target. The sign is +1 for several source lags (R)."""
         z, y, x = self._columns(source, target)
         cols = z + y + x
-        field = None
         if self.segmented:
-            # a necessary condition in rationals first: within every segment the target future is a linear
+            # the target alone first (cached for each target): a future in the span of [1, z] over the pooled samples
+            # gives s(x | 1, z) = 0 with every source
+            if self.future_in_z(target, z, x):
+                return False, 0
+            # a necessary condition in rationals: within every segment the target future is a linear
             # combination of the intercept, z and y there (the standardization of a segment is an affine map of
             # each column, which keeps that span)
             if not self._within_segments(cols):
@@ -905,12 +1643,10 @@ class Checker:
                 return False, 0
             # enclosures of the entries first: a residual sum whose enclosure excludes 0 is certainly not 0, which
             # decides most pairs without the square roots
-            import mpmath
-            with mpmath.workprec(256):
-                gram, field = self._gram_segmented(cols)
-                if field == 'interval' and _interval_nonzero(gram, len(cols) + 1):
+            gram, iv = self._gram_segmented(cols)
+            if iv is not None:
+                if _interval_nonzero(gram, len(cols) + 1, iv):
                     return False, 0
-            if field == 'interval':
                 return self.decide_square_roots(cols, len(z), len(y))
         else:
             gram, _ = self._gram_global(cols)
@@ -956,6 +1692,340 @@ class Checker:
 PRIMES = (131071, 131063)          # 2^17 - 1 and the next prime below: products of two residues and a sum of 2^19
                                     # of them are exact in float64
 PROJECTION_SEED = 0x5EED
+
+
+# ---------------------------------------------------------------- the pooled group of the filter in F_(p^2)
+# With several standardized segments a group of the filter is one segment, and a segment with fewer samples than the
+# m projection rows carries no information (its m columns are dependent for every pair). When no segment has m
+# samples, the filter adds a group of the pooled samples. There the model column of series k in segment g is
+# (L_g v - S_kg) / sqrt(R_kg) with R_kg = L_g s2 - s^2 (s, s2: the sum of the integers of the series over the whole
+# segment and of their squares; R = 0 where the series is constant, and the column is 0 there), so the entries lie in
+# the ring O = Z_(p)[sqrt(b) : b in B] (the integers whose denominators p does not divide, B a coprime base of the R_kg,
+# _coprime_base_many). The square roots of the products of distinct elements of B are linearly independent over the
+# rationals (_SquareRoots), so O is isomorphic to Z_(p)[t_b] / (t_b^2 - b), and every assignment of a root of b mod p
+# in F_(p^2) to t_b (field_root: the smaller of the two roots, a fixed rule) defines a ring homomorphism
+# phi: O -> F_(p^2) that maps sqrt(b) to that root. Exactness of the pooled group:
+#   - |r| = 1 puts the target future in the span of the other columns over the reals, so every n x n minor of the
+#     model columns (n = q + l, a polynomial in their entries) is 0 in O and phi maps it to 0: the images of the
+#     columns are dependent in F_(p^2), and so are their projections onto the m = n rows R. With U the left null space
+#     of the projected target part W (when it has full rank q in F_(p^2)), det(U R phi(Y)) = 0. A pair with |r| = 1
+#     passes the pooled group whatever the roots, R and the primes are: the group cannot miss a degenerate pair.
+#   - A series k with p | R_kg in a segment where it varies has no image (1 / R_kg): the prime gives no condition for
+#     a pair that reads it (usable, defined).
+#   - A determinant that is 0 by chance only lets the pair pass to Checker.check, which decides it exactly; no pair is
+#     decided degenerate from a residue.
+# The roots, the primes and the rows are fixed, so the pairs that pass are the same in every run, on every device.
+
+def field_nonresidue(p: int) -> int:
+    """The smallest quadratic nonresidue mod the odd prime p (F_(p^2) = F_p[w] / (w^2 - nu))."""
+    nu = 2
+    while pow(nu, (p - 1) // 2, p) != p - 1:
+        nu += 1
+    return nu
+
+
+def _sqrt_mod(a: int, p: int) -> int:
+    """The smaller square root of the quadratic residue a mod the odd prime p (Tonelli-Shanks)."""
+    a %= p
+    if a == 0:
+        return 0
+    q, s = p - 1, 0
+    while q % 2 == 0:
+        q //= 2
+        s += 1
+    z = field_nonresidue(p)
+    m, c, t, r = s, pow(z, q, p), pow(a, q, p), pow(a, (q + 1) // 2, p)
+    while t != 1:
+        i, t2 = 0, t
+        while t2 != 1:
+            t2 = t2 * t2 % p
+            i += 1
+        b = pow(c, 1 << (m - i - 1), p)
+        m, c, t, r = i, b * b % p, t * b * b % p, r * b % p
+    return min(r, p - r)
+
+
+def field_root(b: int, p: int, nu: int) -> tuple:
+    """(a, c) with (a + c w)^2 = b in F_(p^2): the smaller root of b mod p when b is a residue (c = 0), else w times
+    the smaller root of b / nu (a = 0), and (0, 0) for b = 0 mod p."""
+    b %= p
+    if b == 0:
+        return 0, 0
+    if pow(b, (p - 1) // 2, p) == 1:
+        return _sqrt_mod(b, p), 0
+    return 0, _sqrt_mod(b * pow(nu, p - 2, p), p)
+
+
+def _field_mul(x: tuple, y: tuple, p: int, nu: int) -> tuple:
+    return (x[0] * y[0] + nu * x[1] * y[1]) % p, (x[0] * y[1] + x[1] * y[0]) % p
+
+
+_SMALL_PRIMES = tuple(v for v in range(2, 1 << 10) if all(v % d for d in range(2, math.isqrt(v) + 1)))
+_PRIMORIAL = math.prod(_SMALL_PRIMES)
+
+
+def _coprime_base_many(values) -> tuple:
+    """(base, {value: (f, [indices into base])}) for positive integers: a coprime base as _coprime_base makes it (no
+    element a perfect square) with each value = f^2 times the product of the listed elements, in time near linear in
+    the values: the small primes are divided out first, then a cofactor that shares no factor with the product of the
+    others (one remainder each) is its own element, and only the cofactors that share one go to _coprime_base."""
+    distinct = sorted({int(v) for v in values if int(v) > 1})
+    small = {}
+    cofactor = {}
+    for v in distinct:
+        g, rest, parts = math.gcd(v, _PRIMORIAL), v, {}
+        if g > 1:
+            for p in _SMALL_PRIMES:
+                if g % p == 0:
+                    e = 0
+                    while rest % p == 0:
+                        rest //= p
+                        e += 1
+                    parts[p] = e
+                    small[p] = None
+        cofactor[v] = (rest, parts)
+    rests = sorted({r for r, _ in cofactor.values() if r > 1})
+    total = math.prod(rests)
+    single, shared = [], []
+    for r in rests:
+        (shared if math.gcd((total % (r * r)) // r, r) > 1 else single).append(r)
+    base = sorted(small) + _coprime_base(shared)
+    tops = {}
+    for r in single:
+        b = r
+        root = math.isqrt(b)
+        while root * root == b:
+            b, root = root, math.isqrt(root)
+        tops[r] = b
+        base.append(b)
+    index = {b: i for i, b in enumerate(base)}
+    shared_base = [b for b in base if b not in small and b not in tops.values()]
+    out = {}
+    for v, (rest, parts) in cofactor.items():
+        f, chosen = 1, []
+        for p, e in parts.items():
+            f *= p ** (e // 2)
+            if e % 2:
+                chosen.append(index[p])
+        if rest in tops:
+            b = tops[rest]
+            e = 0
+            while rest % b == 0:
+                rest //= b
+                e += 1
+            f *= b ** (e // 2)
+            if e % 2:
+                chosen.append(index[b])
+        elif rest > 1:
+            for b in shared_base:
+                e = 0
+                while rest % b == 0:
+                    rest //= b
+                    e += 1
+                if e:
+                    f *= b ** (e // 2)
+                    if e % 2:
+                        chosen.append(index[b])
+                if rest == 1:
+                    break
+        if rest != 1:
+            raise ValueError("a value outside the coprime base")
+        out[v] = (f, sorted(chosen))
+    return base, out
+
+
+def _segment_radicands(values: np.ndarray, starts: np.ndarray, ends: np.ndarray) -> list:
+    """R = Q / L = L s2 - s^2 of a series in each segment [start, end), exact (s, s2: the sums of the integers of its
+    values and of their squares, _integers; 0 where the series is constant over the segment)."""
+    times, ints, _ = _integers(np.asarray(values, dtype=np.float64))
+    seg = np.searchsorted(starts, times, side='right') - 1
+    out = []
+    for g in range(len(starts)):
+        part = ints[seg == g]
+        length = int(ends[g] - starts[g])
+        s = int(part.sum()) if len(part) else 0
+        s2 = int((part * part).sum()) if len(part) else 0
+        out.append(length * s2 - s * s)
+    return out
+
+
+class _FieldScales:
+    """The images in F_(p^2) of the scales 1 / sqrt(R_kg) of every series of a call (the variables, then the
+    conditions) in each segment, for each prime of PRIMES: sigma[pi] = (a, b) as (series x G) int64 arrays (0 where the
+    series is constant over the segment), defined[pi] (series) false where p divides an R_kg != 0, and lengths (G) the
+    segment lengths. R and the base are exact integers of the input values (_segment_radicands, read rows(a, b) of the
+    float64 values of the series a .. b - 1 in blocks); the roots follow field_root. The circular and mirrored shifts
+    of the surrogates move the values within each segment, so a shifted series has the scales of its series. Host
+    memory: the radicands, the base and 2 x 2 x 8 bytes for each series and segment of each prime, beside a block of
+    rows and the Python integers of one series. radicands: the R of each series in each segment, given instead of
+    rows."""
+
+    def __init__(self, rows, n_series: int, starts, ends, block: int = 256, radicands=None):
+        starts = np.asarray(starts, dtype=np.int64)
+        ends = np.asarray(ends, dtype=np.int64)
+        lengths = (ends - starts).astype(np.int64)
+        G = len(starts)
+        if radicands is None:
+            radicands = []
+            for a in range(0, int(n_series), block):
+                values = rows(a, min(int(n_series), a + block))
+                radicands += [_segment_radicands(row, starts, ends) for row in values]
+                del values
+        base, factors = _coprime_base_many(v for row in radicands for v in row)
+        self.lengths = lengths
+        self.n_series = len(radicands)
+        self.nus = [field_nonresidue(p) for p in PRIMES]
+        self.sigma, self.defined = [], []
+        for p, nu in zip(PRIMES, self.nus):
+            roots = [field_root(b, p, nu) for b in base]
+            sa = np.zeros((self.n_series, G), dtype=np.int64)
+            sb = np.zeros((self.n_series, G), dtype=np.int64)
+            ok = np.ones(self.n_series, dtype=bool)
+            for k, row in enumerate(radicands):
+                for g, value in enumerate(row):
+                    if value == 0:
+                        continue
+                    if value % p == 0:
+                        ok[k] = False
+                        continue
+                    f, chosen = (1, []) if value == 1 else factors[value]
+                    image = (f % p, 0)
+                    for i in chosen:
+                        image = _field_mul(image, roots[i], p, nu)
+                    inv = pow(value % p, p - 2, p)
+                    sa[k, g], sb[k, g] = image[0] * inv % p, image[1] * inv % p
+            self.sigma.append((sa, sb))
+            self.defined.append(ok)
+
+
+def field_scales(data, sample_major: bool, conditions, samples) -> _FieldScales:
+    """_FieldScales of every variable of the input (variables x time, or time x variables when sample_major; any
+    input that _rows_copy reads) and every condition row, over the segments of samples (_Samples)."""
+    n_vars = int(data.shape[1] if sample_major else data.shape[0])
+    c = 0 if conditions is None else int(np.shape(conditions)[0])
+
+    def rows(a, b):
+        parts = []
+        if a < n_vars:
+            parts.append(np.asarray(_rows_copy(data, np.arange(a, min(b, n_vars)), sample_major), dtype=np.float64))
+        if b > n_vars:
+            parts.append(np.asarray(conditions, dtype=np.float64)[max(0, a - n_vars):b - n_vars])
+        return np.vstack(parts)
+    return _FieldScales(rows, n_vars + c, samples.starts, samples.ends)
+
+
+def pooled_needed(counts, m: int) -> bool:
+    """The pooled group is added when the segments carry no information: no segment has m samples (and some has
+    samples)."""
+    counts = np.asarray(counts)
+    return bool((counts > 0).any()) and not bool((counts >= int(m)).any())
+
+
+def _segment_residue_sums(res: torch.Tensor, starts, ends, p: int) -> torch.Tensor:
+    """(rows x G) sums mod p of the residues of each row over each whole segment [start, end)."""
+    c = torch.cumsum(torch.cat([torch.zeros((res.shape[0], 1), dtype=torch.int64, device=res.device),
+                                res.to(torch.int64)], dim=1), dim=1)
+    a = torch.as_tensor(np.asarray(starts, dtype=np.int64), device=res.device)
+    b = torch.as_tensor(np.asarray(ends, dtype=np.int64), device=res.device)
+    return (c[:, b] - c[:, a]) % p
+
+
+def _pooled_columns(P: torch.Tensor, S: torch.Tensor, ones: torch.Tensor, sa: torch.Tensor, sb: torch.Tensor,
+                    lengths: torch.Tensor, p: int) -> tuple:
+    """The pooled projections (a, b) in F_(p^2) of columns from their projections over the samples of each segment:
+    P (rows x G x ... x m), S (rows x G) the segment sums of the series of each row, ones (G x m) the projections of
+    the intercept, (sa, sb) (rows x G) the images of the scales: sum over g of sigma_g (L_g P_g - S_g ones_g) mod p."""
+    shape = (P.shape[0], P.shape[1]) + (1,) * (P.dim() - 3) + (P.shape[-1],)
+    X = (lengths.reshape((1, -1) + (1,) * (P.dim() - 2)) * P - S.reshape(shape[:2] + (1,) * (P.dim() - 2)) *
+         ones.reshape((1, ones.shape[0]) + (1,) * (P.dim() - 3) + (ones.shape[1],))) % p
+    wa = sa.reshape(shape[:2] + (1,) * (P.dim() - 2))
+    wb = sb.reshape(shape[:2] + (1,) * (P.dim() - 2))
+    return (X * wa % p).sum(dim=1) % p, (X * wb % p).sum(dim=1) % p
+
+
+def pooled_target_parts(W: torch.Tensor, sums: torch.Tensor, sig_a: torch.Tensor, sig_b: torch.Tensor, cond_sums,
+                        cond_a: torch.Tensor, cond_b: torch.Tensor, ones: torch.Tensor, lengths: torch.Tensor, k: int,
+                        c: int, p: int) -> tuple:
+    """(Wa, Wb) (rows x m x q): the pooled target parts in F_(p^2) of one prime from the projections W (rows x G x m x
+    q) over the samples of each segment (the intercept, the k own lags, condition r at tau and at 0, the future): the
+    target series has the segment sums `sums` and the images (sig_a, sig_b) (rows x G), condition r the segment sums
+    cond_sums[r] and the images cond_a[r], cond_b[r] ((c x G), or (rows x c x G) for the conditions of each row); ones
+    (G x m) the projections of the intercept."""
+    rows, G, q = int(W.shape[0]), int(W.shape[1]), int(W.shape[3])
+    dev = W.device
+    S = torch.zeros((rows, G, q), dtype=torch.int64, device=dev)
+    sa = torch.zeros_like(S)
+    sb = torch.zeros_like(S)
+    own = list(range(1, 1 + k)) + [q - 1]
+    S[:, :, own] = sums[:, :, None]
+    sa[:, :, own] = sig_a[:, :, None]
+    sb[:, :, own] = sig_b[:, :, None]
+    for r in range(c):
+        for j in (1 + k + 2 * r, 2 + k + 2 * r):
+            S[:, :, j] = cond_sums[r][None] if cond_sums.dim() == 2 else cond_sums[:, r]
+            sa[:, :, j] = cond_a[r][None] if cond_a.dim() == 2 else cond_a[:, r]
+            sb[:, :, j] = cond_b[r][None] if cond_b.dim() == 2 else cond_b[:, r]
+    X = (lengths[None, :, None, None] * W - S[:, :, None, :] * ones[None, :, :, None]) % p
+    Wa = (X * sa[:, :, None, :] % p).sum(dim=1) % p
+    Wb = (X * sb[:, :, None, :] % p).sum(dim=1) % p
+    del X, S, sa, sb
+    Wa[:, :, 0] = (ones.sum(dim=0) % p)[None]                          # the intercept: 1 in every segment
+    Wb[:, :, 0] = 0
+    return Wa, Wb
+
+
+def pooled_null_spaces(Wa: torch.Tensor, Wb: torch.Tensor, p: int, nu: int) -> tuple:
+    """(Ua, Ub, full) of the pooled target parts (native, on their device: degenerate_field_null)."""
+    return tuple(_field_module(Wa.device.type == 'cuda').degenerate_field_null(Wa, Wb, int(p), int(nu)))
+
+
+def _field_module(cuda: bool):
+    """The native module of the pooled group (degenerate_field_null and degenerate_field_flags) of the CPU or a GPU."""
+    from tenex import gaussian_te
+    return gaussian_te._module(bool(cuda))
+
+
+def _pooled_targets(pooled: dict, Ws: list, res: list, ones: list, proj, a: int, b: int, k: int, c: int) -> None:
+    """The pooled target parts of the targets a .. b - 1 in F_(p^2) from their projections over the samples of each
+    segment (Ws: for each prime rows x G x m x q) and their left null spaces (native, on the device of the filter:
+    degenerate_field_null), into pooled['U'] and pooled['full']: a target whose pooled target part has a lower rank, or
+    whose series or a condition has no image, gives no condition for that prime."""
+    smp = proj.samples
+    lengths = pooled['lengths']
+    for pi, p in enumerate(PRIMES):
+        sums = _segment_residue_sums(res[pi], smp.starts, smp.ends, p)
+        cond_sig = [v[pooled['cond_first']:pooled['cond_first'] + c] for v in pooled['sig'][pi]]
+        Wa, Wb = pooled_target_parts(Ws[pi], sums, *(v[a:b] for v in pooled['sig'][pi]),
+                                     pooled['S_cond'][pi] if c else None, *cond_sig, ones[pi], lengths, k, c, p)
+        del sums
+        Ua, Ub, full = pooled_null_spaces(Wa, Wb, p, pooled['nus'][pi])
+        full = full & pooled['target_defined'][pi][a:b]
+        if not pooled['conditions_defined'][pi]:
+            full[:] = False
+        pooled['U'][pi][0][a:b] = Ua
+        pooled['U'][pi][1][a:b] = Ub
+        pooled['full'][pi][a:b] = full
+        del Wa, Wb, Ua, Ub, full
+
+
+def pooled_flags(pooled: dict, i0: int, i1: int, j0: int, j1: int) -> torch.Tensor:
+    """((i1 - i0) x (j1 - j0) bool) the pairs of sources i0 .. i1 and targets j0 .. j1 that pass the pooled group
+    (pooled_pair_flags)."""
+    U, Y = pooled['U'], pooled['Y']
+    return pooled_pair_flags([(u[0][j0:j1], u[1][j0:j1]) for u in U], [f[j0:j1] for f in pooled['full']],
+                             [(y[0][i0:i1], y[1][i0:i1]) for y in Y], [v[i0:i1] for v in pooled['usable']],
+                             pooled['nus'])
+
+
+def pooled_pair_flags(U: list, full: list, Y: list, usable: list, nus: list) -> torch.Tensor:
+    """(ns x nt bool) the pairs that pass the pooled group: for each prime where the target has a condition (full)
+    and the source an image (usable), det(U Y^T) = 0 in F_(p^2). U and Y: for each prime the parts (a, b) of the null
+    spaces of the targets (nt x l x m) and of the pooled projections of the sources (ns x l x m), on one device
+    (native: degenerate_field_flags of its module)."""
+    dev = full[0].device
+    return _field_module(dev.type == 'cuda').degenerate_field_flags(
+        [u[0] for u in U], [u[1] for u in U], list(full), [y[0] for y in Y], [y[1] for y in Y], list(usable),
+        [int(p) for p in PRIMES], [int(v) for v in nus]).to(dev)
 
 
 def _pow_mod(x: torch.Tensor, e: int, p: int) -> torch.Tensor:
@@ -1612,7 +2682,7 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
                history: int, history_step: int, lags: tuple, segment_standardize: bool, device, same=None,
                reduce=None, source_of=None, csr=None, target_block: int | None = None,
                source_block: int | None = None, row_block: int | None = None, available: int | None = None,
-               projector=None):
+               projector=None, field=None, source_series=None):
     """The (i, j) pairs (source i, target j) that pass the exact filter. src_rows(a, b) and tgt_rows(a, b) give the
     input series of the sources and targets a .. b - 1 as tensors (rows x T) on device; cond_rows is None, a (c x T)
     tensor of the conditions of every target or a function (a, b) -> ((b - a) x c x T) of the conditions of each
@@ -1632,7 +2702,10 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
     bytes, or memory_available(device)): every row and every pair at once when they fit, else blocks that fit
     (block_plan). Every value is exact, so the blocks change no result. projector(proj, deltas): the projections
     and constant flags of every target at the deltas (native_projections), or None; with one group, conditions shared
-    by the targets (or none) and no csr, its projections take the place of those from the rows."""
+    by the targets (or none) and no csr, its projections take the place of those from the rows. field() gives the
+    _FieldScales of the call (target j is series j, source i series source_series[i], condition r series n_series - c +
+    r): with several standardized segments, conditions shared by the targets (or none) and no segment of m samples
+    (pooled_needed), the pairs must also pass the pooled group in F_(p^2) (the comment of field_nonresidue)."""
     lags = tuple(int(v) for v in lags)
     k, l, step, tau = int(history), len(lags), int(history_step), int(tau)
     per_target = callable(cond_rows)
@@ -1647,6 +2720,8 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
         available = memory_available(device)
     proj = Projector(starts, n_time, tau, lead, m, by_segment, device)
     ones = proj.ones()
+    use_pooled = field is not None and by_segment and not per_target and csr is None and \
+        pooled_needed(proj.samples.counts, m)
     G = len(proj.groups)
     target_deltas = sorted({tau} | {-j * step for j in range(k)})
     on_device = torch.device(device).type == 'cuda'
@@ -1663,7 +2738,7 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
         n_src, n_tgt, n_time, G, l, m, c if per_target else 0, len(target_deltas) + l, available,
         row_block, target_block, source_block, host_rows,
         matrices=False, segments=on_device, itemsize=itemsize, same=same is not None,
-        device=device if on_device else None)
+        device=device if on_device else None, pooled=use_pooled, n_conditions=c)
     # on a GPU the blocks are the smallest that run at its rate (measured once for the GPU model and the shape), at
     # most those of the memory plan: one wave of the GPU (the threads that it runs at once) is the smallest candidate
     measure_blocks = on_device and MEASURED_BLOCKS
@@ -1684,12 +2759,41 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
     # the column of each lag of each source constant over the samples of each group (several groups)
     src_groups = torch.zeros((n_src, G, l), dtype=torch.bool, device=device) if G > 1 else None
     src_lag_deltas = [-lag for lag in lags]
+    # the pooled group in F_(p^2) (several standardized segments, none with m samples): for each prime the parts a and
+    # b of the pooled projections of the sources (Y, n_src x l x m) and of the left null spaces of the targets (U,
+    # n_tgt x l x m), the targets of full rank whose series are defined, and the sources whose series are defined
+    pooled = None
+    if use_pooled:
+        scales = field()
+        cond_first = scales.n_series - c
+        series = torch.as_tensor(np.asarray(source_series, dtype=np.int64), device=device)
+        sig = [tuple(torch.as_tensor(v, device=device) for v in pair) for pair in scales.sigma]
+        defined = [torch.as_tensor(v, device=device) for v in scales.defined]
+        pooled = dict(
+            nus=scales.nus, sig=sig, lengths=torch.as_tensor(scales.lengths, device=device),
+            Y=[[torch.zeros((n_src, l, m), dtype=torch.int64, device=device) for _ in range(2)] for _ in PRIMES],
+            U=[[torch.zeros((n_tgt, l, m), dtype=torch.int64, device=device) for _ in range(2)] for _ in PRIMES],
+            full=[torch.zeros(n_tgt, dtype=torch.bool, device=device) for _ in PRIMES],
+            usable=[defined[pi][series] for pi in range(len(PRIMES))],
+            conditions_defined=[bool(defined[pi][cond_first:].all()) for pi in range(len(PRIMES))],
+            target_defined=[defined[pi][:n_tgt] for pi in range(len(PRIMES))],
+            series=series, cond_first=cond_first, S_cond=None)
+        del scales
 
     def source_part(rows, res, index):
         many = proj.project_many(res, src_lag_deltas)
         part = _stack_primes([many[d] for d in src_lag_deltas])
         for pi in range(len(PRIMES)):
             P_src[pi][index] = part[pi]
+        if pooled is not None:
+            smp = proj.samples
+            for pi, p in enumerate(PRIMES):
+                sums = _segment_residue_sums(res[pi], smp.starts, smp.ends, p)
+                sa, sb = (v[pooled['series'][index]] for v in pooled['sig'][pi])
+                ya, yb = _pooled_columns(part[pi], sums, ones[pi], sa, sb, pooled['lengths'], p)
+                pooled['Y'][pi][0][index] = ya
+                pooled['Y'][pi][1][index] = yb
+                del sums, ya, yb
         src_constant[index] = _in_intercept_span(rows, proj, src_lag_deltas, by_segment)
         if G > 1:
             low, high = group_bounds(rows.shape[0], G, l, rows.dtype, device)
@@ -1730,7 +2834,8 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
         new = gaussian_te.room_parts(cache_device, gaussian_te.launch_growth(cache_device))[0]
         plain = block_plan(n_src, n_tgt, n_time, G, l, m, c if per_target else 0, len(target_deltas) + l,
                            min(int(available), int(new)), *given_blocks, host_rows, matrices=False,
-                           segments=True, itemsize=itemsize, same=same is not None, device=device)
+                           segments=True, itemsize=itemsize, same=same is not None, device=device,
+                           pooled=use_pooled, n_conditions=c)
         needs = row_block > plain[0] or target_block * source_block > plain[1] * plain[2] or \
             (csr is not None and entry_block > plain[3])            # (the entries of a step from the CSR only)
         if needs:
@@ -1750,6 +2855,9 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
     if c and not per_target:
         cres = residue_rows(cond_rows)
         shared_cond = _stack_primes([proj.project(cres, tau), proj.project(cres, 0)])          # c x G x 2 x m
+        if pooled is not None:
+            pooled['S_cond'] = [_segment_residue_sums(cres[pi], proj.samples.starts, proj.samples.ends, p)
+                                for pi, p in enumerate(PRIMES)]
         del cres
     U_all = [torch.zeros((n_tgt, G, l, m), dtype=torch.int64, device=device) for _ in PRIMES]
     constrained = torch.zeros(n_tgt, dtype=torch.bool, device=device)
@@ -1812,19 +2920,30 @@ def candidates(n_src: int, src_rows, n_tgt: int, tgt_rows, cond_rows, *, starts,
             flat = each[:, :, k]
             codes = (each[:, :, :k].to(torch.int64) << torch.arange(k, device=device)).sum(dim=2)
             del low, high, each
-        U, kind[a:b], constrained[a:b] = target_nulls(
-            Ws, proj, l, constant, reduce=None if reduce is None else (lambda jj, gi: reduce(a + jj, gi)),
-            explained=lambda jj: _explained_row(rows[jj], proj, tau, k, step, lags), flat=flat, codes=codes, k=k)
+        if pooled is None:
+            U, kind[a:b], constrained[a:b] = target_nulls(
+                Ws, proj, l, constant, reduce=None if reduce is None else (lambda jj, gi: reduce(a + jj, gi)),
+                explained=lambda jj: _explained_row(rows[jj], proj, tau, k, step, lags), flat=flat, codes=codes,
+                k=k)
+            for dst, part in zip(U_all, U):
+                dst[a:b] = part
+            del U
+        # (with the pooled group no segment has m samples: the m projected columns of a segment are dependent for
+        # every pair, so a group of kind 1 passes every pair and the segment groups are not made; kind stays 0, and
+        # the pooled group gives the condition)
         tgt_constant[a:b] = constant
-        for dst, part in zip(U_all, U):
-            dst[a:b] = part
-        del rows, res, cols, Ws, U, constant, flat, codes
+        if pooled is not None:
+            _pooled_targets(pooled, Ws, res, ones, proj, a, b, k, c)
+        del rows, res, cols, Ws, constant, flat, codes
     def zero_block(i0, i1, j0, j1):
-        """The pairs of sources i0 .. i1 and targets j0 .. j1 that pass the filter (pair_mask)."""
-        return pair_mask([y[i0:i1][None] for y in P_src], src_constant[i0:i1][None],
+        """The pairs of sources i0 .. i1 and targets j0 .. j1 that pass the filter (pair_mask, and the pooled group)."""
+        zero = pair_mask([y[i0:i1][None] for y in P_src], src_constant[i0:i1][None],
                          None if src_groups is None else src_groups[i0:i1][None], [u[j0:j1] for u in U_all],
                          kind[j0:j1], constrained[j0:j1], tgt_constant[j0:j1],
                          None if same is None else same(i0, i1, j0, j1))[0]
+        if pooled is not None:
+            zero &= pooled_flags(pooled, i0, i1, j0, j1)
+        return zero
     if measure_blocks and pair_block_given is None and n_src and n_tgt:
         # the smallest block of pairs that runs at the rate of the GPU (measured_block), within the memory plan
         def pair_step(size):
@@ -1909,23 +3028,27 @@ def prepare(device) -> None:
                    'the exact filter of the Gaussian TE')
 
 
-def _filter_launch(dtype, conditions: bool, segments: bool):
+def _filter_launch(dtype, conditions: bool, segments: bool, pooled: bool = False):
     """A find of the filter on a tiny input with float `dtype` rows, a condition row or none, one series or two
-    standardized segments, every variable a source and one pair with |r| = 1: the kernels that the filter of a call of
-    these kinds launches (first_launches)."""
+    standardized segments (pooled: twelve of 4 times, fewer samples than the projection rows, so that the pooled group
+    runs), every variable a source and one pair with |r| = 1: the kernels that the filter of a call of these kinds
+    launches (first_launches)."""
     def launch(dev):
         rng = np.random.default_rng(0)
         x = rng.normal(size=(3, 48)).astype(dtype)
         x[2] = x[0]
+        starts = np.arange(0, 48, 4) if pooled else (np.array([0, 24]) if segments else np.array([0]))
         args = dict(data=x, conditions=rng.normal(size=(1, 48)) if conditions else None,
-                    starts=np.array([0, 24]) if segments else np.array([0]), n_time=48, tau=1, history=1,
-                    history_step=1, lags=(0,), segment_standardize=segments, sample_major=False)
+                    starts=starts, n_time=48, tau=1, history=1, history_step=1, lags=(0,),
+                    segment_standardize=segments, sample_major=False)
         find(np.arange(3), args, dev)
     return launch
 
 
 _FILTER_LAUNCHES = [_filter_launch(dtype, conditions, segments) for dtype in (np.float32, np.float64)
-                    for conditions in (False, True) for segments in (False, True)]
+                    for conditions in (False, True) for segments in (False, True)] + \
+    [_filter_launch(dtype, conditions, True, pooled=True) for dtype in (np.float32, np.float64)
+     for conditions in (False, True)]
 
 
 def memory_available(device) -> int:
@@ -2046,10 +3169,12 @@ def _target_row_tensors(n_groups: int, l: int, m: int, on_device: bool) -> tuple
 
 
 def _block_sizes(n_src: int, n_tgt: int, n_time: int, n_groups: int, l: int, m: int, c: int, n_deltas: int,
-                 matrices: bool, itemsize: int, same: bool, on_device: bool = False) -> tuple:
+                 matrices: bool, itemsize: int, same: bool, on_device: bool = False, pooled: bool = False,
+                 n_conditions: int = 0) -> tuple:
     """(kept, row, pair, entry): the bytes of the tensors that candidates keeps for the whole call, and of the tensors
     of one row of a block (with the tensors of its target side, _target_row_tensors; on_device: the filter runs on a
-    GPU), one pair of a determinant step and one entry of a chunk of the CSR projections (block_plan)."""
+    GPU), one pair of a determinant step and one entry of a chunk of the CSR projections (block_plan); pooled: with
+    the tensors of the pooled group of the filter (pooled_kept_sizes, pooled_row_sizes, POOLED_PAIR_TENSORS)."""
     groups = (n_src * n_groups * l * m, n_tgt * n_groups * l * m, n_tgt * m * n_deltas, m * n_time * (1 + n_deltas))
     # (with the table of the pair step, and the accumulators of the CSR projections of one delta: their projections,
     # hits and bounds of every target)
@@ -2062,11 +3187,41 @@ def _block_sizes(n_src: int, n_tgt: int, n_time: int, n_groups: int, l: int, m: 
     row_sizes = tuple(values * size for size in RESIDUE_TENSORS[8 if itemsize == 8 else 4]) + \
         (values * 8, values * 8, values * 8, 16 * n_groups * n_deltas if n_groups > 1 else 0) + \
         _target_row_tensors(n_groups, l, m, on_device)
-    return kept_sizes, row_sizes, pair_tensors(l, matrices, same), entry_tensors(m)
+    pair_sizes = pair_tensors(l, matrices, same)
+    if pooled:
+        kept_sizes, row_sizes, pair_sizes = (kept_sizes + pooled_kept_sizes(n_src, n_tgt, n_groups, l, m, n_conditions),
+                                             row_sizes + pooled_row_sizes(n_time, n_groups, l, m),
+                                             pair_sizes + POOLED_PAIR_TENSORS)
+    return kept_sizes, row_sizes, pair_sizes, entry_tensors(m)
+
+
+# The pooled group in F_(p^2) (_FieldScales, _pooled_targets, pooled_flags), for both primes and both parts a and b
+# of each element (int64): kept for the call, the pooled projections of the sources and the left null spaces of the
+# targets (32 l m bytes for each source and each target), their flags (2 bytes each) and the images of the scales of
+# every series (the targets and the conditions) in each segment (32 G bytes each, and 2 bytes for their flags), and
+# the segment sums of the conditions (16 G bytes each); for each row of a block, the cumulative sums of its residues
+# (8 (T + 1) bytes), the segment terms of one prime and their two products (24 G m^2 bytes: at most m columns of a
+# target, l < m of a source), and for a target its pooled target part, its null space and the workspace of the native
+# elimination (64 m^2 bytes: q < m columns, 24 q m bytes of workspace), the scales and the sums of its columns (24 G m
+# bytes, within the first term); for each pair of a step its flag (1 byte). On the host the call keeps the Python
+# integers of every series (Checker._series_of) and the radicands and the coprime base of their R
+# (_coprime_base_many), each a few machine words per segment and series.
+POOLED_PAIR_TENSORS = (1,)
+
+
+def pooled_kept_sizes(n_src: int, n_tgt: int, n_groups: int, l: int, m: int, n_conditions: int) -> tuple:
+    series = int(n_tgt) + int(n_conditions)
+    return (32 * l * m * int(n_src), 32 * l * m * int(n_tgt), 2 * (int(n_src) + int(n_tgt)), 32 * n_groups * series,
+            2 * series, 16 * n_groups * int(n_conditions))
+
+
+def pooled_row_sizes(n_time: int, n_groups: int, l: int, m: int) -> tuple:
+    return (8 * (int(n_time) + 1), 24 * n_groups * m * m, 64 * m * m)
 
 
 def least_filter_bytes(n_src: int, n_vars: int, n_time: int, n_segments: int, history: int, history_step: int,
-                       tau: int, lags: tuple, n_conditions: int, segment_standardize: bool, itemsize: int) -> int:
+                       tau: int, lags: tuple, n_conditions: int, segment_standardize: bool, itemsize: int,
+                       pooled: bool = False) -> int:
     """The host bytes of the least blocks of the exact filter of find on the CPU (candidates with one row, one pair
     and one entry of each step, beside what it keeps for the call), from the shape of the call alone: its part of the
     plan of the CPU route (gaussian_te.cpu_host_plan)."""
@@ -2076,14 +3231,15 @@ def least_filter_bytes(n_src: int, n_vars: int, n_time: int, n_segments: int, hi
     n_groups = int(n_segments) if bool(segment_standardize) and int(n_segments) > 1 else 1
     n_deltas = len({int(tau)} | {-j * int(history_step) for j in range(k)}) + l
     kept, row, pair, entry = _block_sizes(int(n_src), int(n_vars), int(n_time), n_groups, l, m, 0, n_deltas, False,
-                                          int(itemsize), True)
+                                          int(itemsize), True, pooled=bool(pooled) and n_groups > 1,
+                                          n_conditions=int(n_conditions))
     return int(sum(kept) + sum(row) + sum(pair) + sum(entry))
 
 
 def block_plan(n_src: int, n_tgt: int, n_time: int, n_groups: int, l: int, m: int, c: int, n_deltas: int, available: int,
                row_block=None, target_block=None, source_block=None, host_available=None,
                matrices: bool = True, segments: bool = False, itemsize: int = 4, same: bool = False,
-               device=None) -> tuple:
+               device=None, pooled: bool = False, n_conditions: int = 0) -> tuple:
     """(row_block, target_block, source_block, entry_block) of candidates within `available` bytes: the arrays kept for
     the whole call (projections of the sources and of the targets, the projection rows and their copies placed at each
     delta) first, then the rows of a block (1 + c rows of each target with conditions of their own), the pairs of a
@@ -2101,7 +3257,8 @@ def block_plan(n_src: int, n_tgt: int, n_time: int, n_groups: int, l: int, m: in
     None: from an empty cache)."""
     from tenex._memory_plan import tensor_items
     kept_sizes, row_sizes, pair_sizes, entry_sizes = _block_sizes(n_src, n_tgt, n_time, n_groups, l, m, c, n_deltas,
-                                                                  matrices, itemsize, same, on_device=segments)
+                                                                  matrices, itemsize, same, on_device=segments,
+                                                                  pooled=pooled, n_conditions=n_conditions)
     kept = sum(kept_sizes)
     left = max(0, int(available) - kept)
     values = (1 + c) * n_time
@@ -2193,7 +3350,57 @@ def find(source_index, checker_args: dict, device=None, device_csr=None, availab
     of Checker decides each of them. The result reads the input values only, never the values of a route.
     device_csr: the CSR of the data by variable on device (the exact input values), read instead of the rows.
     available: the bytes the filter may take on device (memory_available(device) when None). devices: the CUDA
-    device indices that share the pass of native_projections over a dense input (device alone when None)."""
+    device indices that share the pass of native_projections over a dense input (device alone when None).
+    finish_find(prepare_find(...)) with no room given."""
+    return finish_find(prepare_find(source_index, checker_args, device, device_csr, available, devices))
+
+
+def fallback_bytes(prepared: dict) -> int:
+    """The host bytes that finish_find needs for the pairs of prepare_find that the polynomial tests left to the
+    bordering of minors: the largest fallback_bound of those pairs (they run one at a time), 0 when there is none."""
+    return max((need for _, need in prepared['pending']), default=0)
+
+
+def check_fallback(prepared: dict, held: int = 0) -> None:
+    """Refuses (MemoryRefusal, host) before the work of a call when the bordering of minors of the pairs that need it
+    does not fit the available host memory beside the ``held`` bytes of the call, else plans finish_find within that
+    room: a call checks this before its scores, so that the exact test never refuses after them."""
+    need = fallback_bytes(prepared)
+    if not need:
+        return
+    from tenex._memory_plan import MemoryRefusal
+    from tenex._memory_plan import host_room
+    room = host_room()
+    room = None if room is None else int(room) - int(held)
+    if room is not None and need > room:
+        raise MemoryRefusal(f"the exact test of {len(prepared['pending'])} pairs with |r| = 1 needs {need:,} bytes of "
+                            f"host memory (the bordering of minors) beside {int(held):,} bytes of the call; "
+                            f"{max(0, room):,} are available", need=need + int(held), available=room + int(held),
+                            memory='host')
+    prepared['room'] = room
+
+
+def finish_find(prepared: dict):
+    """The result of find from prepare_find: the pairs left to the bordering of minors are decided one at a time
+    within the room that check_fallback planned (unbounded when it was not called)."""
+    checker, src, ci, cj = prepared['checker'], prepared['src'], prepared['ci'], prepared['cj']
+    keep, signs = prepared['keep'], prepared['signs']
+    checker.defer_fallback = False
+    checker.fallback_room = prepared.get('room')
+    for k, _ in prepared['pending']:
+        keep[k], signs[k] = checker.check(int(src[ci[k]]), int(cj[k]))
+    prepared['pending'] = []
+    keep = np.asarray(keep, dtype=bool)
+    if len(keep) == 0:
+        return ci, cj, np.empty(0, dtype=np.int64)
+    return ci[keep], cj[keep], np.asarray(signs, dtype=np.int64)[keep]
+
+
+def prepare_find(source_index, checker_args: dict, device=None, device_csr=None, available: int | None = None,
+                 devices=None) -> dict:
+    """The work of find before its fallbacks: the exact filter and the exact test of every candidate by the
+    polynomial tests; a pair that needs the bordering of minors is left pending with its host bytes
+    (fallback_bound), for check_fallback and finish_find. Arguments as find."""
     device = torch.device('cpu') if device is None else device
     data, sample_major = checker_args['data'], checker_args['sample_major']
     n_time = int(checker_args['n_time'])
@@ -2236,16 +3443,20 @@ def find(source_index, checker_args: dict, device=None, device_csr=None, availab
                         history_step=step, lags=lags, segment_standardize=bool(checker_args['segment_standardize']),
                         device=device, same=same, reduce=reduce, source_of=source_of,
                         csr=None if by_segment or device_csr is None else device_csr, available=available,
-                        projector=projector)
-    keep, signs = [], []
-    for i, j in zip(ci.tolist(), cj.tolist()):
-        degenerate, sign = checker.check(int(src[i]), int(j))
+                        projector=projector, field=lambda: field_scales(data, sample_major, cond, checker.samples),
+                        source_series=src)
+    keep, signs, pending = [], [], []
+    checker.defer_fallback = True
+    for k, (i, j) in enumerate(zip(ci.tolist(), cj.tolist())):
+        try:
+            degenerate, sign = checker.check(int(src[i]), int(j))
+        except FallbackDeferred as deferred:
+            degenerate, sign = False, 0
+            pending.append((k, deferred.bytes))
         keep.append(degenerate)
         signs.append(sign)
-    keep = np.asarray(keep, dtype=bool)
-    if len(keep) == 0:
-        return ci, cj, np.empty(0, dtype=np.int64)
-    return ci[keep], cj[keep], np.asarray(signs, dtype=np.int64)[keep]
+    checker.defer_fallback = False
+    return dict(checker=checker, src=src, ci=ci, cj=cj, keep=keep, signs=signs, pending=pending)
 
 
 def _put(array, rows: np.ndarray, cols: np.ndarray, values: np.ndarray) -> None:
