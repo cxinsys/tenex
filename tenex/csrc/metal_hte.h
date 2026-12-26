@@ -70,7 +70,7 @@ inline Plan plan(const int32_t* counts, uint32_t n, const uint8_t* selected, siz
                 const size_t bytes = sizeof(uint32_t) * cells;
                 batch = std::min<uint64_t>(batch, budget / bytes);
                 if (!batch) throw std::invalid_argument("Metal scratch budget cannot hold one histogram");
-                result.scratch_bytes = std::max(result.scratch_bytes, bytes * batch);
+                result.scratch_bytes = std::max<size_t>(result.scratch_bytes, bytes * batch);
             }
             result.launches.push_back({s.first, t.first, t.size, cells, pairs, local, uint32_t(batch)});
         }
