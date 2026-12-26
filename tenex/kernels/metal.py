@@ -144,9 +144,14 @@ class MetalExactKernel(MetalKernel):
             records = torch.empty((size, stride), dtype=torch.int32, device="mps")
             launch(records, src, indices, n, length, lag, offset+start if pairs is None else 0,
                    int(pairs is not None), stride, *extra, threads=size*self.group, group_size=self.group)
-            if not rows:
-                records = records.sort(dim=1).values
-            output[start:start+size] = reduce_counts(records.cpu(), b, samples, not rows,
+            if rows:
+                counts = records.cpu()
+            else:
+                # MPS integer sort can round keys above 2**24. Sort the bits
+                # encoded by exact_counts.metal and undo the bias on the host.
+                ordered = records.view(torch.float32).sort(dim=1).values
+                counts = ordered.cpu().view(torch.int32).sub_(1 << 23)
+            output[start:start+size] = reduce_counts(counts, b, samples, not rows,
                                                      cpu_math() != "fixed").numpy()
         return output
 

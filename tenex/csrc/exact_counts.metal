@@ -24,8 +24,12 @@ kernel void exact_counts(device uint* out, const device short* x,
     }
     device uint* row = out + p * stride;
 #if ROWS == 0
-    for (uint q = lane; q < t-lag; q += GROUP)
-        row[q] = (uint(x[i*t+q+lag])*B + uint(x[i*t+q]))*B + uint(x[j*t+q]);
+    // Bias the 30-bit key into positive normal float32 bit patterns.
+    // Their sort order is the integer order, including adjacent keys above 2^24.
+    for (uint q = lane; q < t-lag; q += GROUP) {
+        uint key = (uint(x[i*t+q+lag])*B + uint(x[i*t+q]))*B + uint(x[j*t+q]);
+        row[q] = key + (1u << 23);
+    }
 #else
     threadgroup atomic_uint counts[ROWS];
     threadgroup uint sizes[GROUP/32];

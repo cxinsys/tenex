@@ -23,7 +23,7 @@ from tenex.te.histogram import HistogramTE
 from tenex.te.multivariate import MultivariateGaussianTE
 from tenex.te.multivariate_histogram import MultivariateHistogramTE
 from tenex.te.result import ScoreMatrix
-from tenex.transforms._base import Transform
+from tenex.transforms import CLR, NetworkDeconvolution, Transform
 
 PipelineStep = TEEstimator | Transform | Selector
 
