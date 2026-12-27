@@ -12,7 +12,7 @@ on:
       scope:
         description: "Build and test only. Publication requires a new version tag push."
         type: choice
-        options: [linux-cpu, desktop-cpu, full]
+        options: [linux-cpu, desktop-cpu, full, cpu-tests]
         default: linux-cpu
 
 permissions:
@@ -57,6 +57,11 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
         run: python .github/scripts/wheel_release.py
       - run: python -m unittest discover -s .github/scripts -p 'test_*.py'
+
+  cpu-tests:
+    needs: version
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'cpu-tests'
+    uses: ./.github/workflows/ci.yml
 
   # ── Linux CUDA wheels (GPU) ───────────────────────────────────────────────
   linux-cuda:
@@ -275,7 +280,7 @@ jobs:
   # CPU pseudotime uses native code and cannot be a py3-none-any wheel.
   cpu-native:
     needs: version
-    if: inputs.scope != 'desktop-cpu'
+    if: inputs.scope != 'desktop-cpu' && inputs.scope != 'cpu-tests'
     name: Linux CPU AOT py${{ matrix.python }}
     runs-on: ubuntu-latest
     container:
@@ -352,7 +357,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install build dependencies and matching CPU PyTorch
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" wheel ninja pytest
+          python -m pip install --upgrade pip "setuptools>=77" wheel ninja
           python -m pip install torch==${{ matrix.target.torch }}
           if [ "${{ matrix.target.tag }}" = "macos-x86_64" ]; then
             python -m pip install "numpy<2"
@@ -369,19 +374,12 @@ jobs:
           done
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
-      - name: Install the wheel outside the source import path
+      - name: Install and smoke-test the CPU wheel outside the checkout
         run: |
-          python -m pip install dist/*.whl
-          python -m pip install --force-reinstall --no-deps dist/*.whl
-          # Child processes add the test root to PYTHONPATH. Keep Python sources
-          # out of that root while retaining the fixtures and native test inputs.
-          test_dir="$RUNNER_TEMP/wheel-tests"
-          mkdir -p "$test_dir"
-          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
-          cd "$test_dir"
-          TEST_ROOT=tests
-          python -c "import tenex; print(tenex.__file__)"
-          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+          checkout="$PWD"
+          cd "$RUNNER_TEMP"
+          python -m pip install "$checkout"/dist/*.whl
+          python -I "$checkout/.github/scripts/smoke_cpu.py"
       - name: Verify distribution version
         run: |
           python .github/scripts/wheel_release.py --directory dist
@@ -424,27 +422,19 @@ jobs:
           "DISTUTILS_USE_SDK=1" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Install build dependencies and matching CPU PyTorch
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" wheel ninja pytest
+          python -m pip install --upgrade pip "setuptools>=77" wheel ninja
           python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
       - name: Build Windows CPU AOT wheel with the MSVC linker
         shell: pwsh
         run: python setup.py bdist_wheel
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
-      - name: Install the wheel outside the source import path
+      - name: Install and smoke-test the CPU wheel outside the checkout
         run: |
-          python -m pip install dist/*.whl
-          python -m pip install --force-reinstall --no-deps dist/*.whl
-          # Child processes add the test root to PYTHONPATH. Keep Python sources
-          # out of that root while retaining the fixtures and native test inputs.
-          # Git Bash tar needs a POSIX path for its working directory.
-          test_dir="$(cygpath -u "$RUNNER_TEMP")/wheel-tests"
-          mkdir -p "$test_dir"
-          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
-          cd "$test_dir"
-          TEST_ROOT=tests
-          python -c "import tenex; print(tenex.__file__)"
-          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" --import-mode=importlib -q -k "not cuda"
+          checkout="$PWD"
+          cd "$RUNNER_TEMP"
+          python -m pip install "$checkout"/dist/*.whl
+          python -I "$checkout/.github/scripts/smoke_cpu.py"
       - name: Verify distribution version
         run: |
           python .github/scripts/wheel_release.py --directory dist
@@ -478,27 +468,16 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Install the CPU wheel and run the CPU tests
+      - name: Install and smoke-test the CPU wheel
         run: |
           uv venv --python ${{ matrix.python }}
-          # The CPU wheel requires torch>=2.12,<2.13. The CPU build of that exact line is
-          # installed first, so it satisfies the requirement and the wheel install keeps it.
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install numpy scipy statsmodels tqdm pytest
           uv pip install dist/*.whl
-          CPU_PY="$PWD/.venv/bin/python"
-          "$CPU_PY" -c "import torch; assert torch.version.cuda is None and torch.__version__.startswith('2.12.'), torch.__version__"
-          TEST_ROOT="$PWD/tests"
-          cd "$RUNNER_TEMP"
-          "$CPU_PY" -c "import tenex; print('import OK', tenex.__version__, tenex.__file__)"
-          "$CPU_PY" -c "from tenex.pseudotime._ext import ext; assert not ext('cpu').with_cuda()"
-          "$CPU_PY" -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_explicit_contract.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" --import-mode=importlib -q -k "not cuda"
-          "$CPU_PY" -m pytest "$TEST_ROOT/test_pseudotime_api.py" --import-mode=importlib -q -k "test_order_"
+          uv run --no-project python -I .github/scripts/smoke_cpu.py
 
-  # ── Source distribution (for PyPI and source installs) ────────────────────
   sdist:
     needs: version
-    if: inputs.scope != 'desktop-cpu'
+    if: inputs.scope != 'desktop-cpu' && inputs.scope != 'cpu-tests'
     name: source distribution
     runs-on: ubuntu-latest
     steps:

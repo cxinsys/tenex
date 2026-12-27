@@ -31,6 +31,23 @@ sources, rebuild the extensions as described in [INSTALL.md](INSTALL.md#5-instal
 
 ## Running the tests
 
+Pushes and pull requests targeting `main` or `v0.2.1dev` build TENEX on
+Linux, macOS and Windows. The smoke check loads the five native CPU
+extensions and runs small histogram and Gaussian TE calculations.
+The CPU wheel jobs run the same check against the installed wheel.
+
+For the full Linux CPU suite, including memory-limit tests, and the
+desktop regression suites, run CI manually. You can also use the
+`cpu-tests` scope of Build Wheels on the selected branch. Supply the
+version from `tenex/__init__.py` on that branch.
+
+```bash
+gh workflow run build-wheels.yml --ref "$BRANCH" -f version="$VERSION" -f scope=cpu-tests
+```
+
+This scope does not publish packages. Run GPU tests and benchmarks
+on a host with the required hardware.
+
 ```bash
 pytest -k "not cuda"      # CPU-only tests (no GPU required)
 pytest -m cuda            # GPU tests (require a CUDA device)

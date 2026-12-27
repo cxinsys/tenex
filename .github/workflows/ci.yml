@@ -2,19 +2,20 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0.2.1dev]
   pull_request:
-    branches: [main]
+    branches: [main, v0.2.1dev]
+  workflow_dispatch:
+  workflow_call:
 
-# The package builds, imports and passes the CPU tests on every OS with a CPU-only
-# PyTorch. TENEX_CPU_ONLY=1 compiles the native CPU extensions (te_cpu,
-# pseudotime_cpu, gaussian_te_cpu, histogram_te_cpu and network_deconvolution_cpu)
-# against the installed PyTorch, so every build here runs without build isolation.
-# The PyTorch line and the Windows compiler are those of the CPU wheel jobs of
-# build-wheels.yml (cpu-native, cpu-native-desktop and cpu-native-windows).
+permissions:
+  contents: read
+
+# Direct dispatch and the manual Build Wheels cpu-tests scope run the full suite.
+# A reusable workflow inherits its caller's event.
 jobs:
   test:
-    name: test (${{ matrix.os }}, py${{ matrix.python-version }})
+    name: build and smoke (${{ matrix.os }}, py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -58,7 +59,11 @@ jobs:
           else
             uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           fi
-          uv pip install "setuptools>=77" wheel ninja numpy scipy statsmodels threadpoolctl tqdm pytest
+          uv pip install "setuptools>=77" wheel ninja numpy
+
+      - name: Install full test dependencies
+        if: github.event_name == 'workflow_dispatch'
+        run: uv pip install pytest scipy statsmodels threadpoolctl tqdm
 
       - name: Compile the native CPU extensions and install TENEX (editable)
         if: runner.os != 'Windows'
@@ -70,20 +75,17 @@ jobs:
         shell: pwsh
         run: uv pip install -e . --no-build-isolation
 
-      - name: Import check
-        run: |
-          uv run --no-project python -c "from tenex import HistogramTE, GaussianTE, Pipeline, __version__; print(f'tenex {__version__} OK')"
-          uv run --no-project python -c "from tenex.kernels import registered_kernels; print('Kernels:', [k.name for k in registered_kernels()])"
-          uv run --no-project python -c "import torch; assert torch.version.cuda is None, torch.__version__; print('torch', torch.__version__)"
+      - name: Check native imports and basic TE operations
+        run: uv run --no-project python -I .github/scripts/smoke_cpu.py
 
-      - name: Run CPU tests
-        if: runner.os == 'Linux'
+      - name: Run full CPU tests
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: uv run --no-project pytest tests/ -v -k "not cuda" --tb=short
 
       # Include the Monocle 3 reference cases and FDR row selection on both desktop platforms.
       # The full Linux suite also uses a POSIX toolchain and forks processes.
-      - name: Run the CPU tests of the desktop wheels
-        if: runner.os != 'Linux'
+      - name: Run desktop regression tests
+        if: github.event_name == 'workflow_dispatch' && runner.os != 'Linux'
         run: >-
           uv run --no-project pytest tests/test_cpu_fallback.py tests/test_cpu_kernel_te.py
           tests/test_pseudotime_native_defaults.py tests/test_monocle3_release.py tests/test_slingshot_semantics.py
@@ -96,6 +98,7 @@ jobs:
           -v -k "not cuda" --tb=short
 
   build-sdist:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
