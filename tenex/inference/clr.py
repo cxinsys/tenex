@@ -210,11 +210,12 @@ def _library_scores(M):
     return clr
 
 
-def clr_scores(matrix):
+def clr_scores(matrix, *, metal=False):
     """The CLR scores of the float32 ``matrix`` with the statistics of clr_statistics (statistics='fixed'): a CUDA
     kernel on a CUDA device (IEEE division, products, sum and square root), the same IEEE operations on the CPU
     (PyTorch, and NumPy for the square root), so the scores are the same bits on every device."""
-    row_mean, row_std, col_mean, col_std = clr_statistics(matrix)
+    row_mean, row_std, col_mean, col_std = (clr_statistics_reference(matrix, metal=True)
+                                             if metal else clr_statistics(matrix))
     row_std = row_std.clamp(min=1e-12)
     col_std = col_std.clamp(min=1e-12)
     if matrix.is_cuda:
@@ -282,7 +283,7 @@ def _quantized(values, scale):
     return torch.where(scale != 0, q, torch.zeros_like(q)).to(torch.int64)
 
 
-def clr_statistics_reference(matrix, between=None):
+def clr_statistics_reference(matrix, between=None, *, metal=False):
     """clr_statistics with PyTorch operations on any device, in row blocks: float64 products, round half to
     even, int64 sums (exact, so their order does not matter). ``between`` (optional) is called before every block,
     with blocks of at most 2^22 elements then, so that a caller can stop the work within one block."""
@@ -305,14 +306,21 @@ def clr_statistics_reference(matrix, between=None):
             col = torch.maximum(col, c.amax(dim=0)) if i0 else c.amax(dim=0)
         return row, col
 
+    def reduce_line(block, dim):
+        # Products and rounding stay in binary64. Each quantized block is
+        # int64 with a guaranteed exact sum in any reduction order.
+        if metal:
+            return block.to("mps").sum(dim=dim).cpu()
+        return block.sum(dim=dim)
+
     def sums(values_rows, values_cols, row_scale, col_scale):
         row = torch.empty(n, dtype=torch.int64, device=matrix.device)
         col = torch.zeros(n, dtype=torch.int64, device=matrix.device)
         for i0, i1 in blocks:
             if between is not None:
                 between()
-            row[i0:i1] = _quantized(values_rows(i0, i1), row_scale[i0:i1, None]).sum(dim=1)
-            col += _quantized(values_cols(i0, i1), col_scale[None, :]).sum(dim=0)
+            row[i0:i1] = reduce_line(_quantized(values_rows(i0, i1), row_scale[i0:i1, None]), 1)
+            col += reduce_line(_quantized(values_cols(i0, i1), col_scale[None, :]), 0)
         return row, col
 
     def absolute(i0, i1):

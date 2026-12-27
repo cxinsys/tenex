@@ -59,6 +59,17 @@ def run_gaussian_point(inputs, *, devices, tau=1, segment_standardize=True, alph
     segment = int(lag_lengths[0]) if shuffle_method == "segment" else 1
     lag = np.concatenate([np.arange(start, end - tau) for start, end in zip(starts, ends) if end - start > tau])
     conditions = _conditions(inputs["conditions"], n_time)
+    if not devices:
+        from tenex._device import apple_silicon
+        if not apple_silicon():
+            raise ValueError("POINT needs a CUDA device or Apple Silicon")
+        from tenex.inference.point import _host_point, check_point_options
+        options = check_point_options(tau=tau, alpha=alpha, n_surrogates=n_surrogates, seed=seed, test=test,
+                                      shuffle_method=shuffle_method, random_stream=random_stream, fdr=fdr,
+                                      pruning=pruning, final_test=final_test, max_steps=max_steps)
+        return _host_point(np.ascontiguousarray(data), conditions, starts, inputs["src_idx"], range(data.shape[0]),
+                           options, test, shuffle_method, random_stream, gaussian=True,
+                           standardize=bool(segment_standardize))
     # (the first uses of the call, stated by every refusal until it reaches them: the code of the extension, the cuBLAS
     # handle of PyTorch and its cuSOLVER handle with the images that eager loading loads with them)
     from tenex._kernel_code import declare_first_use

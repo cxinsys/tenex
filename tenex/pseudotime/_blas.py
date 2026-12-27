@@ -17,6 +17,7 @@ every variant of the native C++ ddot on fixed vectors.
 from __future__ import annotations
 
 from functools import lru_cache
+import sys
 
 import numpy as np
 import torch
@@ -74,16 +75,18 @@ def blas_profile(which: str = 'numpy'):
     vecs = [(rng.standard_normal(n) * 10.0 ** rng.integers(-2, 3), rng.standard_normal(n)) for n in _LENGTHS]
     refs = [ref(x, y) for x, y in vecs]
     code = None
-    for c in _CODES:
+    # PyTorch's CPU dot on Apple can match Accelerate-backed NumPy and SciPy.
+    # Accept it for explicit comparisons only, with the same bit probes.
+    for c in _CODES + ((6,) if sys.platform == 'darwin' else ()):
         if all(_ours(x, y, c, 1, True) == r for (x, y), r in zip(vecs, refs)):
             code = c
             break
     if code is None:
         raise RuntimeError(
-            f"The ddot of {which} matches no supported OpenBLAS variant. "
+            f"The ddot of {which} matches no supported dot product profile. "
             "Automatic fallback to a different numerical profile is disabled."
         )
-    threads, table = _threadpool(which)
+    threads, table = (1, False) if code == 6 else _threadpool(which)
     long = [(rng.standard_normal(n), rng.standard_normal(n)) for n in (10001, 20011, 100003)]
     for t, tb in ((threads, table), (threads, not table), (1, table)):
         if all(_ours(x, y, code, t, tb) == ref(x, y) for x, y in long):

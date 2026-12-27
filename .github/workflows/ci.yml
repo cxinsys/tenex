@@ -63,10 +63,29 @@ jobs:
 
       - name: Install full test dependencies
         if: github.event_name == 'workflow_dispatch'
-        run: uv pip install pytest scipy statsmodels threadpoolctl tqdm
+        run: uv pip install pytest "pandas>=2.3,<4" threadpoolctl
+
+      - name: Enable ahead-of-time Metal compilation on Apple silicon
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+          echo "TENEX_METAL=1" >> "$GITHUB_ENV"
+
+      - name: Build and install the Apple Silicon wheel
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && github.event_name != 'workflow_dispatch'
+        run: |
+          export ARCHFLAGS="-arch arm64"
+          export _PYTHON_HOST_PLATFORM="macosx-$MACOSX_DEPLOYMENT_TARGET-arm64"
+          uv run --no-project python setup.py build -j 2 bdist_wheel --skip-build
+          test -f dist/*_arm64.whl
+          uv run --no-project python benchmarks/verify_cpu_wheel.py dist/*.whl
+          uv pip install dist/*.whl
 
       - name: Compile the native CPU extensions and install TENEX (editable)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && (runner.os != 'macOS' || runner.arch != 'ARM64' || github.event_name == 'workflow_dispatch')
         run: uv pip install -e . --no-build-isolation
 
       - name: Compile the native CPU extensions with the MSVC linker and install TENEX (editable)
@@ -78,6 +97,16 @@ jobs:
       - name: Check native imports and basic TE operations
         run: uv run --no-project python -I .github/scripts/smoke_cpu.py
 
+      - name: Check Metal dispatch and CLR
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && github.event_name != 'workflow_dispatch'
+        run: |
+          uv pip install pytest
+          uv run --no-project python -I -m pytest --import-mode=importlib -q \
+            tests/test_metal.py::test_metal_wheel_has_native_entry \
+            tests/test_metal.py::test_native_metal_large_histogram \
+            'tests/test_metal_te.py::test_metal_exact_joint_counts[1024-159]' \
+            tests/test_metal_te.py::test_metal_transforms_and_selectors
+
       - name: Run full CPU tests
         if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: uv run --no-project pytest tests/ -v -k "not cuda" --tb=short
@@ -88,6 +117,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && runner.os != 'Linux'
         run: >-
           uv run --no-project pytest tests/test_cpu_fallback.py tests/test_cpu_kernel_te.py
+          tests/test_metal.py tests/test_metal_te.py tests/test_apple_pipeline.py tests/test_cpu_wheel_payload.py tests/test_apple_wheel_build.py
           tests/test_pseudotime_native_defaults.py tests/test_monocle3_release.py tests/test_slingshot_semantics.py
           tests/test_monocle3_preprocess.py::test_size_factors_equal_the_reference
           tests/test_monocle3_preprocess.py::test_preprocess_equals_the_reference
@@ -96,6 +126,14 @@ jobs:
           tests/test_monocle3_preprocess.py::test_large_coo_integers_are_checked_before_conversion
           tests/test_fdr_p_value_rows.py
           -v -k "not cuda" --tb=short
+
+      - name: Run Apple Silicon device and thread tests
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          uv run --no-project python -m pytest -q tests/test_cpu_threads.py \
+            tests/test_apple_conditional.py::test_conditional_pca \
+            tests/test_apple_conditional.py::test_conditional_inference \
+            'tests/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[True-devices0]'
 
   build-sdist:
     if: github.event_name != 'workflow_dispatch'
@@ -113,8 +151,11 @@ jobs:
         run: |
           uv venv --python 3.11
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install build "setuptools>=77" wheel
+          uv pip install build "setuptools>=77"
           uv run --no-project python -m build --sdist --no-isolation
+
+      - name: Verify distribution version, licenses and third-party sources
+        run: uv run --no-project python .github/scripts/wheel_release.py --directory dist --sdist
 
       - uses: actions/upload-artifact@v4
         with:

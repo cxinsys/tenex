@@ -9,7 +9,6 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-import tenex as tnx
 
 native_cuda = pytest.mark.skipif(
     not torch.cuda.is_available()

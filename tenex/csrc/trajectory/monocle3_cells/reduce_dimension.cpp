@@ -2,6 +2,7 @@
 #include "reduce_dimension.h"
 
 #include <algorithm>
+#include "../../reference_float80.h"
 #include <chrono>
 #include <cmath>
 #include <new>
@@ -14,7 +15,7 @@
 namespace tnx_traj::mcells {
 namespace {
 
-using Ext = long double;
+using Ext = tnx_cpu::ReferenceFloat;
 
 double seconds_since(std::chrono::steady_clock::time_point* mark) {
     const auto now = std::chrono::steady_clock::now();

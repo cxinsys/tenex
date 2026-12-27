@@ -9,6 +9,7 @@ from typing import Literal
 import numpy as np
 import torch
 
+from tenex._device import metal_requested
 from tenex._device import DeviceSpec, detect_input_device, resolve_device
 from tenex.inference.grn import GRN
 from tenex.inference.nd import (
@@ -73,8 +74,12 @@ class NetworkDeconvolution(Transform):
 
     def _transform_tensor(self, scores: torch.Tensor | np.ndarray, device: DeviceSpec | None) -> torch.Tensor:
         input_dev = detect_input_device(scores)
+        metal = metal_requested(device)
+        if metal:
+            from tenex.kernels.backends import backends
+            backends.get("metal").capabilities(())
         resolved = resolve_device(
-            device,
+            "cpu" if metal else device,
             input_device=input_dev,
             allow_multi=False,
             allow_cpu=True,
@@ -93,11 +98,15 @@ class NetworkDeconvolution(Transform):
             raise ValueError("NetworkDeconvolution requires finite edge scores")
         if matrix.numel() == 0:
             return matrix.clone()
-        return deconvolve(matrix, self.spectral_norm, self.solve, scale=self.scale).contiguous()
+        return deconvolve(matrix, self.spectral_norm, self.solve, scale=self.scale, metal=metal).contiguous()
 
     def _transform_grn(self, grn: GRN, device: DeviceSpec | None) -> GRN:
+        metal = metal_requested(device)
+        if metal:
+            from tenex.kernels.backends import backends
+            backends.get("metal").capabilities(())
         resolved = resolve_device(
-            device,
+            "cpu" if metal else device,
             input_device=grn.device,
             allow_multi=False,
             allow_cpu=True,
@@ -128,7 +137,7 @@ class NetworkDeconvolution(Transform):
         dst = edge_indices[:, 1]
         matrix = torch.zeros((n_nodes, n_nodes), dtype=torch.float32, device=dev)
         matrix[src, dst] = weights
-        scores = deconvolve(matrix, self.spectral_norm, self.solve, scale=self.scale)
+        scores = deconvolve(matrix, self.spectral_norm, self.solve, scale=self.scale, metal=metal)
         return grn.with_scores(scores[src, dst])
 
     def __call__(self, target, *, device: DeviceSpec | None = None):
@@ -151,7 +160,7 @@ class NetworkDeconvolution(Transform):
                 **target.plan,
                 "edge_deconvolution": {
                     "stage": "selected_edges",
-                    "device": str(reweighted.device),
+                    "device": "metal" if metal_requested(device) else str(reweighted.device),
                     "spectral_norm": self.spectral_norm,
                     "solve": self.solve,
                     "scale": self.scale,

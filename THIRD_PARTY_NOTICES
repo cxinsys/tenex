@@ -1,20 +1,18 @@
 TENEX THIRD-PARTY NOTICES
 =========================
 
-TENEX is distributed under the TENEX Non-Commercial License (LICENSE).
-Parts of TENEX contain code ported or derived from the third-party projects
-listed below, or compile their headers. For each project this file names its
-license, the TENEX files concerned and the in-tree copies of the license
-text, followed by the full license text. A third-party license applies to
-the portions derived from that project; it does not change the license of
-the rest of TENEX. Methods and software whose behavior or results TENEX
-reproduces without including their code are not listed here; they are
-cited in docs/references.md.
+The original TENEX code and documentation are licensed under the Apache
+License, Version 2.0 (LICENSE). See NOTICE for attribution. The third-party
+files, headers and portions of code identified below retain their own
+licenses. Each entry identifies the affected files and reproduces the
+applicable notices. Projects cited only for comparison or for their
+published methods are listed in docs/references.md.
 
-Files derived from permissively licensed upstream code keep the upstream
-license and its notice (for example, the SPDX-License-Identifier: MIT
-headers of the files derived from Arm Optimized Routines), while TENEX's
-own code stays under the TENEX license.
+The source distribution and wheels include the source of the MPL-2.0
+components under tenex/csrc/third_party/eigen/ and
+tenex/csrc/third_party/spectra/. These directories include the headers
+used for the build, including the modified Spectra header, and copies of
+the MPL in eigen/COPYING.MPL2 and spectra/LICENSE. See entry 23.
 
 Entries 17 to 19 and 25 cover headers of the build environment that are
 compiled into the extension modules. Their versions follow the build
@@ -26,10 +24,9 @@ Where a file under tenex/csrc/trajectory/ follows a permissively licensed
 source, its header says so and this file lists it (entries 1, 3, 4, 14, 15,
 16, 20, 21 and 24). Entry 23 covers the Eigen and Spectra headers of the
 spectral initial coordinates of the Monocle 3 UMAP step, which are
-distributed under the Mozilla Public License 2.0 (file-level copyleft: the
-files keep that license; the TENEX files that include them stay under the
-TENEX license), except a few Eigen files under the Apache-2.0, BSD-3-Clause
-or other permissive notices that entry 23 lists. tenex/csrc/openblas_native/
+distributed under the Mozilla Public License 2.0, except a few Eigen
+files under the Apache-2.0, BSD-3-Clause or other permissive notices
+that entry 23 lists. tenex/csrc/openblas_native/
 ports OpenBLAS 0.3.33 and 0.3.34 and LAPACK 3.12.0 (entries 3 and 4), and
 tenex/csrc/slingshot_geometry/reference_solve.h ports the 0.3.34 routines of the
 Slingshot covariance solve from it for the CPU and CUDA, and
@@ -90,6 +87,8 @@ Used in:
       math/exp_data.c; the tables are generated from the data files)
   tenex/csrc/pseudotime.cpp, tenex/csrc/pseudotime_cuda.cu
       callers (expf, exp operators)
+  tenex/csrc/trajectory/monocle3_cells/layout_power.h
+      layout_power (math/powf.c, math/powf_log2_data.c, math/exp2f_data.c)
   tenex/csrc/dpt_arnaud/dense/arm_log_data.inc
       table generated from math/log_data.c
   tenex/csrc/dpt_arnaud/dense/random_state.h
@@ -1575,6 +1574,7 @@ Used in:
       stamped visited array instead of sorting the candidates, buffers kept
       by the caller); the neighbors equal those of the unmodified query
   tenex/csrc/trajectory/monocle3_graph/annoy_build.cpp
+  tenex/csrc/trajectory/monocle3_graph/annoy_build.h
       modified build code: AnnoyIndex::build, thread_build, _make_tree,
       two_means and Kiss64Random of src/annoylib.h and src/kissrandom.h are
       adapted for 32-bit ids, binary32 values, the Euclidean metric and two
@@ -3681,15 +3681,13 @@ License:  MPL-2.0 (LICENSE of the release), Copyright (C) 2016-2019 Yixuan Qiu
 
 Used in:
   tenex/csrc/third_party/eigen/Eigen/
-      unmodified copies of the module headers Core, Jacobi, OrderingMethods,
-      SparseCholesky and SparseCore of the release and of their source folders
-      Eigen/src/Core (with every architecture folder), Eigen/src/Jacobi,
-      Eigen/src/OrderingMethods, Eigen/src/SparseCholesky, Eigen/src/SparseCore
-      and Eigen/src/plugins
+      unmodified headers for Core, Jacobi, OrderingMethods, SparseCholesky
+      and SparseCore used by the host spectral solver. The subset includes
+      CPU headers for portable builds and omits the external BLAS and MKL
+      adapters and the AVX, AVX512, CUDA, GPU, HIP and SYCL directories.
   tenex/csrc/third_party/spectra/Spectra/
-      copies of include/Spectra of the release without its contrib/ folder
-      (contrib/LOBPCGSolver.h, MIT, and contrib/PartialSVDSolver.h, which
-      TENEX does not use, are excluded), unmodified except
+      SymEigsSolver.h, SymEigsShiftSolver.h and the headers they include.
+      The files are unmodified except for
       MatOp/internal/ArnoldiOp.h, whose constructor of the specialization for
       the identity B operator is declared with the plain class name (line 108),
       as C++20 requires; the code is unchanged
@@ -3709,24 +3707,11 @@ every copied file):
   Eigen/src/Core/util/MKL_support.h
       BSD-3-Clause, Copyright (c) 2011, Intel Corporation (COPYING.BSD);
       included by Eigen/Core (the MKL bindings stay disabled)
-  Eigen/src/Core/Assign_MKL.h and Eigen/src/Core/products/
-  GeneralMatrixMatrix_BLAS.h, GeneralMatrixMatrixTriangular_BLAS.h,
-  GeneralMatrixVector_BLAS.h, SelfadjointMatrixMatrix_BLAS.h,
-  SelfadjointMatrixVector_BLAS.h, TriangularMatrixMatrix_BLAS.h,
-  TriangularMatrixVector_BLAS.h, TriangularSolverMatrix_BLAS.h
-      BSD-3-Clause, Copyright (c) 2011, Intel Corporation (COPYING.BSD);
-      distributed as part of the copied folders, not compiled (TENEX does
-      not define EIGEN_USE_MKL or EIGEN_USE_BLAS)
   Eigen/src/OrderingMethods/Eigen_Colamd.h
       MPL-2.0; modified from the colamd/symamd library, whose notice
       (Copyright (c) 1998-2003 by the University of Florida) requires that
       the notice be retained and made accessible to the end user
       (NOTICE.COLAMD.txt); included by Eigen/SparseCholesky
-  Eigen/src/SparseCore/SparseColEtree.h
-      MPL-2.0; a modified version of sp_coletree.c of SuperLU 3.1
-      (Copyright (c) 1994 by Xerox Corporation), whose notice is retained
-      (NOTICE.SuperLU.txt); distributed as part of the copied folder, not
-      compiled (included only by modules that TENEX does not include)
 
 In-tree license files:
   tenex/csrc/third_party/eigen/COPYING.MPL2
@@ -3739,9 +3724,7 @@ In-tree license files:
       the files of the Eigen 3.4.0 release)
   tenex/csrc/third_party/eigen/NOTICE.Half.txt
   tenex/csrc/third_party/eigen/NOTICE.COLAMD.txt
-  tenex/csrc/third_party/eigen/NOTICE.SuperLU.txt
-      (the notices of Half.h, Eigen_Colamd.h and SparseColEtree.h, copied
-      verbatim from those headers)
+      (the notices of Half.h and Eigen_Colamd.h, copied verbatim)
   All of them are reproduced below.
 
 Mozilla Public License 2.0
@@ -4442,32 +4425,6 @@ to the end user as the notice requires):
 //   The colamd/symamd library is available at
 //
 //       http://www.suitesparse.com
-
---- eigen/NOTICE.SuperLU.txt ---
-
-Notice of SuperLU (sp_coletree.c), reproduced verbatim from lines 11 to 29 of
-Eigen/src/SparseCore/SparseColEtree.h of Eigen 3.4.0. Eigen states in the same
-place that the file is a modified version of sp_coletree.c of SuperLU 3.1:
-
-/* 
- 
- * NOTE: This file is the modified version of sp_coletree.c file in SuperLU 
- 
- * -- SuperLU routine (version 3.1) --
- * Univ. of California Berkeley, Xerox Palo Alto Research Center,
- * and Lawrence Berkeley National Lab.
- * August 1, 2008
- *
- * Copyright (c) 1994 by Xerox Corporation.  All rights reserved.
- *
- * THIS MATERIAL IS PROVIDED AS IS, WITH ABSOLUTELY NO WARRANTY
- * EXPRESSED OR IMPLIED.  ANY USE IS AT YOUR OWN RISK.
- *
- * Permission is hereby granted to use or copy this program for any
- * purpose, provided the above notices are retained on all copies.
- * Permission to modify the code and to distribute modified code is
- * granted, provided the above notices are retained, and a notice that
- * the code was modified is included with the above copyright notice.
 
 -------------------------------------------------------------------------------
 24. PCG random number generation (PCG32 XSH-RR and bounded integers)

@@ -2,7 +2,7 @@
 // monocle3_preprocess_torch.cpp.
 #pragma once
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 
 namespace tnx_pt {
 

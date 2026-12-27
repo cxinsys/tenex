@@ -1,4 +1,4 @@
-"""Native conditional histogram transfer entropy (TNX-mHTE) for segmented count series, on CUDA or on the CPU."""
+"""Native conditional histogram transfer entropy (TNX-mHTE) for segmented count series."""
 
 from functools import lru_cache
 from numbers import Integral, Real
@@ -10,12 +10,11 @@ import threading
 import numpy as np
 import torch
 
-from tenex._current_device import cuda_available
 from tenex._current_device import keeps_current_device
-from tenex._device_calls import hold_for_call
 from tenex._device_calls import scoped
 from tenex import _hooks
 from tenex._dtype import resolve_dtype
+from tenex._multivariate_devices import gather_columns, parallel_targets, resolve_counts, uses_cuda
 from tenex._row_sample import sample_rows
 from tenex.kernels._loader import load_compiled
 from tenex.kernels._loader import selected_aot
@@ -342,14 +341,17 @@ def _on_new_thread(function, *args):
 # state itself (histogram_te_host_fpu.h), and nothing on the intra-op pool of PyTorch: so a host call leaves that pool
 # alone (host_pool=False) and starts none of its threads, also in a child forked after the parent used them. A CUDA
 # call holds its GPU from the checks of the device to its end, the CLR scores included (tenex._device_calls).
-@keeps_current_device(cuda_available, host_pool=False)
+@keeps_current_device(uses_cuda, host_pool=False)
 @scoped
 def multivariate_histogram_te(
     counts, sources, *, variable_names=None, tau=1, half_life=None, n_components=0, burn_in=0, num_bins=2,
     target_form="change", conditioning="summaries", clr=False, pca_sample_indices=None, device=None,
     batch_cells=None, batch_targets=None, output_dtype="float32",
 ) -> MultivariateTEResult:
-    """TNX-mHTE: the conditional histogram TE of each source to each target, in C++/CUDA or C++ on the CPU.
+    """TNX-mHTE: the conditional histogram TE of each source to each target.
+
+    Use CPU, a CUDA device or a list of CUDA devices. With multiple GPUs,
+    TENEX splits target columns and gathers on the first GPU before CLR.
 
     ``counts`` is a contiguous nonnegative array of shape (cells, time, genes),
     as for ``multivariate_gaussian_te``: NumPy, CPU or CUDA PyTorch tensors, and
@@ -401,8 +403,9 @@ def multivariate_histogram_te(
     not fit raises a ValueError, before any work. When other processes take
     device memory during the call, it starts again with a smaller plan within
     the memory then free, as long as a smaller plan fits (each restart shrinks
-    the plan, and the scores do not depend on it). A GPU that cannot hold the
-    smallest batches hands the call to the host: the CPU path computes the same
+    the plan, and the scores do not depend on it). A single GPU that cannot hold the
+    smallest batches hands the call to the host. A multi-GPU call raises a
+    ValueError if a worker cannot hold its smallest batch. The CPU path computes the same
     bits into a result buffer that the device takes first, and a ValueError
     comes before any work when the device cannot take the result or the host
     cannot hold the smallest batches of the CPU path (which reads CUDA counts a
@@ -478,17 +481,14 @@ def multivariate_histogram_te(
     if summaries and lagged_rows <= len(indices) + n_components + 2:
         raise ValueError("too few lagged rows for the requested predictors")
     _check_counts(counts, indices.tolist(), half_life)
-    if device is None:
-        if counts.is_cuda:
-            device = counts.device
-        elif torch.cuda.is_available():
-            device = torch.device("cuda")
-        else:
-            device = torch.device("cpu")
-    elif isinstance(device, Integral) and not isinstance(device, bool):
-        device = torch.device("cuda", int(device))
-    else:
-        device = torch.device(device)
+    metal = isinstance(device, str) and device.strip().lower() == "metal"
+    if metal:
+        from tenex.kernels.backends import backends
+        from tenex.kernels.metal import count_states
+        backends.get("metal").capabilities(())
+        device = "cpu"
+    resolved = resolve_counts(counts, device, "MultivariateHistogramTE", stream_cuda=True)
+    device = resolved.primary
     source_indices = tuple(indices.tolist())
     sources = list(source_indices)
     def on_host(context):
@@ -504,6 +504,7 @@ def multivariate_histogram_te(
                 output_dtype == "float64", 0 if batch_cells is None else int(batch_cells),
                 0 if batch_targets is None else int(batch_targets), interruptible, python_handler,
                 [int(sig) for sig in python_signals],
+                **({"count_states": count_states} if metal else {}),
             )
         except ValueError as error:
             if not context:
@@ -515,25 +516,31 @@ def multivariate_histogram_te(
         matrix, plan = on_host("")
         cells_on_host = int(counts.shape[0])
     elif device.type == "cuda":
-        if not torch.cuda.is_available():
-            raise RuntimeError("multivariate_histogram_te on CUDA requires an available CUDA device")
-        index = torch.cuda.current_device() if device.index is None else device.index
-        if counts.is_cuda and counts.device.index != index:
-            raise ValueError("CUDA counts must be on the requested CUDA device")
-        if counts.device.type not in ("cpu", "cuda"):
-            raise ValueError("counts must be CPU or CUDA data")
-        hold_for_call([index])
+        index = resolved.index
         module = selected_aot("gaussian_te_cuda", ("multivariate_histogram",))
         if module is None:
             raise RuntimeError("multivariate histogram TE requires the compiled CUDA extension. "
                                "Install a rebuilt TENEX wheel.")
-        device = torch.device("cuda", index)
-        matrix, plan = module.multivariate_histogram(
-            counts, sources, int(tau), int(burn_in), 0.0 if half_life is None else float(half_life),
-            int(n_components), pca_rows, level_rows, change_rows, summary_rows, int(num_bins), change,
-            summaries, output_dtype == "float64", index, 0 if batch_cells is None else int(batch_cells),
-            0 if batch_targets is None else int(batch_targets), host_pool_api(),
-        )
+        pool = host_pool_api()
+
+        def compute(local, gpu, first, end):
+            return module.multivariate_histogram(
+                local, sources, int(tau), int(burn_in), 0.0 if half_life is None else float(half_life),
+                int(n_components), pca_rows, level_rows, change_rows, summary_rows, int(num_bins), change,
+                summaries, output_dtype == "float64", gpu, 0 if batch_cells is None else int(batch_cells),
+                0 if batch_targets is None else int(batch_targets), pool, first, end,
+            )
+
+        if resolved.is_multi:
+            ranges, parts = parallel_targets(counts, resolved.indices, compute)
+            for (gpu, _, _), (_, local_plan) in zip(ranges, parts):
+                if local_plan[0] < 0:
+                    raise ValueError(f"insufficient device memory for multivariate histogram TE on cuda:{gpu}")
+            plan = parts[0][1]
+            matrix = gather_columns(parts, ranges, 0)
+            del parts
+        else:
+            matrix, plan = compute(counts, index, 0, genes)
         if plan[0] < 0:
             # The device cannot hold the parts that do not split (one cell, the Gram matrix of the design, the local
             # memory of the kernels, ...): the call runs on the host through the CPU path, which gives the same bits,
@@ -584,12 +591,18 @@ def multivariate_histogram_te(
             cells_on_host = int(counts.shape[0])
     else:
         raise ValueError("multivariate_histogram_te runs on a CUDA device or on the CPU")
-    scores = _clr_rows(matrix, source_indices, genes) if clr else None
+    scores = None
+    if clr:
+        scores = (_clr_source_rows(None, matrix, source_indices, genes) if resolved.is_multi
+                  else _clr_rows(matrix, source_indices, genes))
     memory_plan = dict(zip(("cells_per_launch", "columns_per_selection", "targets_per_block", "smallest_bytes",
                             "available_bytes", "resident_series", "launches_in_flight", "restarts",
                             "product_columns", "product_targets", "sources_per_block", "passes",
                             "cached_series", "cached_design", "pca_on_host", "local_bytes"), plan))
+    if resolved.is_multi:
+        memory_plan["target_ranges"] = tuple(ranges)
     memory_plan.setdefault("local_bytes", 0)
     memory_plan["cells_on_host"] = cells_on_host
-    return MultivariateTEResult(estimator="TNX-mHTE" if summaries else "TNX-HTE", matrix=matrix, clr_matrix=scores,
+    name = "TNX-mHTE" if summaries else "TNX-HTE"
+    return MultivariateTEResult(estimator=name + "-Metal" if metal else name, matrix=matrix, clr_matrix=scores,
                                 source_indices=source_indices, variable_names=names, memory_plan=memory_plan)

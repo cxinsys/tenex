@@ -67,7 +67,6 @@ norm within the float32 range.
 """
 
 import math
-from copy import copy
 from dataclasses import dataclass
 from numbers import Real
 import threading
@@ -364,7 +363,7 @@ def _validate_nd_scale(value, name='scale'):
     return float(value)
 
 
-def reference_deconvolution(matrix, norm=None, *, scale=DEFAULT_ND_SCALE):
+def reference_deconvolution(matrix, norm=None, *, scale=DEFAULT_ND_SCALE, metal=False):
     """G_dir of the float32 ``matrix`` with the PyTorch sequence of the method (any device); norm: the spectral
     norm as a float32 tensor (default: matrix_norm(G, ord=2)); scale: the spectral norm of the scaled matrix."""
     scale = _validate_nd_scale(scale)
@@ -375,8 +374,12 @@ def reference_deconvolution(matrix, norm=None, *, scale=DEFAULT_ND_SCALE):
         norm = torch.linalg.matrix_norm(G, ord=2)
     if norm > 0:
         G = G / (norm / scale)
-    eye = torch.eye(n, device=matrix.device, dtype=G.dtype)
+    if metal:
+        G = G.to("mps")
+    eye = torch.eye(n, device=G.device, dtype=G.dtype)
     G_dir = torch.linalg.solve(eye + G, G)
+    if metal:
+        G_dir = G_dir.cpu()
     G_dir.fill_diagonal_(0)
     G_dir = G_dir.clamp(min=0)
     G_dir[matrix <= 0] = 0
@@ -564,7 +567,7 @@ def _norm_in_float32_range(M):
 
 
 @holding_gpus
-def deconvolve(matrix, spectral_norm='auto', solve='auto', *, scale=DEFAULT_ND_SCALE):
+def deconvolve(matrix, spectral_norm='auto', solve='auto', *, scale=DEFAULT_ND_SCALE, metal=False):
     """G_dir of the float32 TE ``matrix`` (a tensor on its device); see the module docstring. scale: the spectral
     norm of the scaled matrix (0.99 by default).
 
@@ -582,8 +585,8 @@ def deconvolve(matrix, spectral_norm='auto', solve='auto', *, scale=DEFAULT_ND_S
             vprint(f"[TENEX] inference(nd): Lanczos spectral norm {sigma:.10g} after {steps} steps "
                    f"(relative residual {residual:.2e})")
             _check_lanczos(steps, residual)
-            return reference_deconvolution(matrix, torch.tensor(sigma, dtype=torch.float32), scale=scale)
-        return reference_deconvolution(matrix, scale=scale)
+            return reference_deconvolution(matrix, torch.tensor(sigma, dtype=torch.float32), scale=scale, metal=metal)
+        return reference_deconvolution(matrix, scale=scale, metal=metal)
     if solve == 'library' and solver == 'svd':
         # (the cuSOLVER handle of PyTorch that the reference sequence makes: refused before it is made when the device
         # cannot hold it, tenex/csrc/solver_handle_room.h)

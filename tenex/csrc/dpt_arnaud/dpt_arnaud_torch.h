@@ -3,7 +3,7 @@
  * unrestarted Lanczos solver (symmetric_eigen_cpu/cuda) is available as
  * eigensolver="lanczos". */
 #pragma once
-#include <torch/extension.h>
+#include "../torch_bindings.h"
 #include <tuple>
 
 namespace tnx_pt {

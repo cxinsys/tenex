@@ -4,7 +4,6 @@ import sys
 import pytest
 import torch
 from pathlib import Path
-import importlib.metadata
 
 _TESTS_DIR = str(Path(__file__).resolve().parent)
 if _TESTS_DIR not in sys.path:

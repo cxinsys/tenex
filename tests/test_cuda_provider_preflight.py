@@ -11,7 +11,9 @@ def loader():
     return importlib.import_module("tenex.pseudotime._ext")
 
 
-def maps(monkeypatch, text):
+def maps(loader, monkeypatch, text):
+    # These fixtures simulate the Linux loader and its /proc mappings on every host.
+    monkeypatch.setattr(loader, "sys", SimpleNamespace(platform="linux"))
     original = Path.read_text
     def read(path, *args, **kwargs):
         return text if str(path) == "/proc/self/maps" else original(path, *args, **kwargs)
@@ -34,7 +36,7 @@ def test_conflicting_soname_is_rejected_before_any_preload(loader, monkeypatch, 
         return SimpleNamespace(files=[Path("nvidia/cu13/lib") / library],
                                locate_file=lambda entry: tmp_path / entry)
     monkeypatch.setattr(loader.importlib.metadata, "distribution", package)
-    maps(monkeypatch, "0-1 r-xp 0 00:00 1 /old/libcusparse.so.12\n")
+    maps(loader, monkeypatch, "0-1 r-xp 0 00:00 1 /old/libcusparse.so.12\n")
     def forbidden(*args, **kwargs):
         pytest.fail("conflict checking loaded an additional CUDA provider")
     monkeypatch.setattr(loader.ctypes, "CDLL", forbidden)
@@ -43,24 +45,25 @@ def test_conflicting_soname_is_rejected_before_any_preload(loader, monkeypatch, 
 
 
 def test_preflight_accepts_selected_file_and_ignores_other_sonames(loader, monkeypatch):
-    maps(monkeypatch, "0-1 r-xp 0 00:00 1 /pkg/libcudart.so.13\n"
+    maps(loader, monkeypatch, "0-1 r-xp 0 00:00 1 /pkg/libcudart.so.13\n"
                      "1-2 r-xp 0 00:00 2 /old/libcudart.so.12\n")
     loader._reject_preloaded_cuda_conflicts({"cuda-runtime": "/pkg/libcudart.so.13"})
 
 
 def test_deleted_conflicting_mapping_is_still_rejected(loader, monkeypatch):
-    maps(monkeypatch, "0-1 r-xp 0 00:00 1 /old/libcusparse.so.12 (deleted)\n")
+    maps(loader, monkeypatch, "0-1 r-xp 0 00:00 1 /old/libcusparse.so.12 (deleted)\n")
     with pytest.raises(RuntimeError, match="CUDA library conflict for cusparse"):
         loader._reject_preloaded_cuda_conflicts({"cusparse": "/pkg/libcusparse.so.12"})
 
 
 def test_versioned_physical_filenames_cannot_hide_a_conflicting_soname(loader, monkeypatch):
-    maps(monkeypatch, "0-1 r-xp 0 00:00 1 /old/libcusparse.so.12.5.8\n")
+    maps(loader, monkeypatch, "0-1 r-xp 0 00:00 1 /old/libcusparse.so.12.5.8\n")
     with pytest.raises(RuntimeError, match="CUDA library conflict for cusparse"):
         loader._reject_preloaded_cuda_conflicts({"cusparse": "/pkg/libcusparse.so.12.7.10"})
 
 
 def test_preflight_cannot_silently_skip_map_inspection(loader, monkeypatch):
+    monkeypatch.setattr(loader, "sys", SimpleNamespace(platform="linux"))
     def unreadable(*args, **kwargs):
         raise OSError("blocked")
     monkeypatch.setattr(Path, "read_text", unreadable)

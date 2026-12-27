@@ -28,7 +28,6 @@ Compared with a two-stage computation (counts first, TE second):
 """
 
 
-import math
 import threading
 from pathlib import Path
 from typing import Optional

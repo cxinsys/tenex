@@ -1,4 +1,6 @@
 """Keep build-machine library search paths out of Linux wheel runtime paths."""
+import os
+import re
 from pathlib import PurePosixPath
 
 
@@ -123,3 +125,31 @@ def remove_absolute_runtime_paths(path):
         with open(path, "wb") as handle:
             handle.write(data)
     return changed
+
+
+_LOCAL_INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*"([^"]+)"', re.MULTILINE)
+
+
+def local_headers(sources, root):
+    """The headers of the package that ``sources`` include, directly or through other such headers (each resolved
+    next to the file that includes it, else in tenex/csrc), as paths relative to ``root``: the depends of an extension,
+    so that a build without ninja compiles it again when one of them changed."""
+    csrc = root / "tenex" / "csrc"
+    found = set()
+    stack = [root / source for source in sources]
+    while stack:
+        path = stack.pop()
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        for name in _LOCAL_INCLUDE.findall(text):
+            for folder in (path.parent, csrc):
+                header = (folder / name).resolve()
+                if header.is_file():
+                    if header not in found:
+                        found.add(header)
+                        stack.append(header)
+                    break
+    return sorted(str(header.relative_to(root)).replace(os.sep, "/") for header in found
+                  if root in header.parents)

@@ -11,7 +11,10 @@
 //     /fp:strict on Windows).
 // Each thread computes whole values (a pair of columns, a target, a series), so the values do not depend on the
 // number of threads.
-#include <torch/extension.h>
+#include "torch_bindings.h"
+#ifdef TENEX_APPLE_NETWORK
+#include "apple_device.h"
+#endif
 #include "test_hooks.h"
 #include <torch/version.h>
 #include <ATen/Parallel.h>
@@ -51,6 +54,7 @@
 #include "histogram_te_multivariate_zero.h"
 #include "histogram_te_host_fpu.h"
 #include "gaussian_te_multivariate_p_values.h"
+#include "gaussian_te_multivariate_host.h"
 
 namespace {
 
@@ -419,7 +423,9 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram(
         const torch::Tensor& pca_rows_tensor, const torch::Tensor& level_rows_tensor,
         const torch::Tensor& change_rows_tensor, const torch::Tensor& summary_rows_tensor, int nb, bool change,
         bool summaries, bool output_float64, int batch_cells, int batch_targets, bool interruptible,
-        int64_t python_handler, const std::vector<int>& python_signals) {
+        int64_t python_handler, const std::vector<int>& python_signals,
+        const pybind11::object& count_states) {
+    const bool staged = !count_states.is_none();
     const hte::HostFpuScope fpu;          // IEEE round to nearest without flush to zero on this thread
     // the signals of Python on the main thread (interruptible), else none (they never run on other threads)
     if (interruptible) chain_python_signals(python_handler, python_signals);
@@ -1333,63 +1339,81 @@ std::tuple<torch::Tensor, std::vector<int64_t>> multivariate_histogram(
                                                           const double* activity, const double* change_series) {
                   const int64_t rows = length * usable;
                   const double* design = design_rows(first, length, normalized, activity, design_scratch.data());
-                  hte::parallel_for(0, tb * blocks, 1, [&](int64_t u0, int64_t u1) {
-                      std::vector<double> row(p), eu(width);
-                      std::unique_ptr<hte::ExactAcc[]> sums(new hte::ExactAcc[2]);
-                      for (int64_t u = u0; u < u1; ++u) {
-                          const int64_t b = u / blocks, l0 = (u % blocks) * width;
-                          const int w = int(std::min<int64_t>(width, count - l0));
-                          const int g = int(g0 + b);
-                          const double* U = summaries ? coefficients.data() + b * p * count + l0 : nullptr;
-                          const double* V = summaries ? summary_v.data() + b * p * count + l0 : nullptr;
-                          const double* beta_b = summaries ? beta.data() + b * p : nullptr;
-                          unsigned long long* table_of = pair_counts.data() + (b * count + l0) * states;
-                          const double* future_cut = future_cuts.data() + int64_t(g) * (nb - 1);
-                          const double* own_cut = own_cuts.data() + int64_t(g) * (nb - 1);
-                          for (int64_t n = 0; n < rows; ++n) {
-                              const int64_t at = (n / usable * steps + burn + n % usable) * genes + g;
-                              const double now = normalized[at], future = normalized[at + int64_t(tau) * genes];
-                              const double F = change ? change_series[at] : future;
-                              const double* x = design + n * q;
-                              const int bin_future = hte::bin_of(F, future_cut, nb);
-                              double t_chain = 0.0;
-                              if (summaries) {
-                                  row[0] = now;
-                                  std::copy_n(x, q, row.data() + 1);
-                                  row_chains(row.data(), U, p, w, count, eu.data());
-                                  for (int c = 0; c < p; ++c) t_chain = std::fma(row[c], beta_b[c], t_chain);
-                              }
-                              for (int l = 0; l < w; ++l) {
-                                  const int64_t pair = b * count + l0 + l;
-                                  if (tile_flags[pair] != hte::kScored) continue;
-                                  const int64_t i = s0 + l0 + l;
-                                  const int bin_source = hte::bin_of(x[i], source_cuts.data() + i * (nb - 1), nb);
-                                  int state;
+                  // Keep the exact summary filters and cuts on the host. Each byte
+                  // represents one joint state (at most 4^4) of a scored pair.
+                  const int64_t piece = staged ? std::max<int64_t>(1, (1LL << 22) / (tb * count)) : rows;
+                  for (int64_t start = 0; start < rows; start += piece) {
+                      const int64_t nr = std::min(piece, rows - start);
+                      torch::Tensor codes;
+                      uint8_t* bytes = nullptr;
+                      if (staged) {
+                          codes = torch::zeros({tb * count, nr}, torch::dtype(torch::kUInt8));
+                          bytes = codes.data_ptr<uint8_t>();
+                      }
+                      hte::parallel_for(0, tb * blocks, 1, [&](int64_t u0, int64_t u1) {
+                          std::vector<double> row(p), eu(width);
+                          std::unique_ptr<hte::ExactAcc[]> sums(new hte::ExactAcc[2]);
+                          for (int64_t u = u0; u < u1; ++u) {
+                              const int64_t b = u / blocks, l0 = (u % blocks) * width;
+                              const int w = int(std::min<int64_t>(width, count - l0));
+                              const int g = int(g0 + b);
+                              const double* U = summaries ? coefficients.data() + b * p * count + l0 : nullptr;
+                              const double* V = summaries ? summary_v.data() + b * p * count + l0 : nullptr;
+                              const double* beta_b = summaries ? beta.data() + b * p : nullptr;
+                              unsigned long long* table_of = pair_counts.data() + (b * count + l0) * states;
+                              const double* future_cut = future_cuts.data() + int64_t(g) * (nb - 1);
+                              const double* own_cut = own_cuts.data() + int64_t(g) * (nb - 1);
+                              for (int64_t n = start; n < start + nr; ++n) {
+                                  const int64_t at = (n / usable * steps + burn + n % usable) * genes + g;
+                                  const double now = normalized[at], future = normalized[at + int64_t(tau) * genes];
+                                  const double F = change ? change_series[at] : future;
+                                  const double* x = design + n * q;
+                                  const int bin_future = hte::bin_of(F, future_cut, nb);
+                                  double t_chain = 0.0;
                                   if (summaries) {
-                                      // the bins of the exact summaries: from the filter when its bound decides them
-                                      const double* cut_y = summary_cuts.data() + pair * 2 * (nb - 1);
-                                      const double* eps = bounds.data() + 2 * pair;
-                                      const int at_col = int(1 + i);
-                                      double xhat, yhat;
-                                      hte::approximate_summaries(eu[l], t_chain, beta_b[at_col], x[i], now, change,
-                                                                 xhat, yhat);
-                                      int bin_y, bin_x;
-                                      if (exact_all || !hte::certain_bin(yhat, eps[1], cut_y, nb, bin_y) ||
-                                          !hte::certain_bin(xhat, eps[0], cut_y + nb - 1, nb, bin_x)) {
-                                          hte::exact_summaries(now, x, U + l, V + l, count, beta_b, p, at_col, change, 3,
-                                                               sums[0], sums[1], xhat, yhat);
-                                          bin_y = hte::bin_of(yhat, cut_y, nb);
-                                          bin_x = hte::bin_of(xhat, cut_y + nb - 1, nb);
-                                      }
-                                      state = ((bin_y * nb + bin_x) * nb + bin_future) * nb + bin_source;
-                                  } else {
-                                      state = (hte::bin_of(now, own_cut, nb) * nb + bin_future) * nb + bin_source;
+                                      row[0] = now;
+                                      std::copy_n(x, q, row.data() + 1);
+                                      row_chains(row.data(), U, p, w, count, eu.data());
+                                      for (int c = 0; c < p; ++c) t_chain = std::fma(row[c], beta_b[c], t_chain);
                                   }
-                                  ++table_of[int64_t(l) * states + state];
+                                  for (int l = 0; l < w; ++l) {
+                                      const int64_t pair = b * count + l0 + l;
+                                      if (tile_flags[pair] != hte::kScored) continue;
+                                      const int64_t i = s0 + l0 + l;
+                                      const int bin_source = hte::bin_of(x[i], source_cuts.data() + i * (nb - 1), nb);
+                                      int state;
+                                      if (summaries) {
+                                          // the bins of the exact summaries: from the filter when its bound decides them
+                                          const double* cut_y = summary_cuts.data() + pair * 2 * (nb - 1);
+                                          const double* eps = bounds.data() + 2 * pair;
+                                          const int at_col = int(1 + i);
+                                          double xhat, yhat;
+                                          hte::approximate_summaries(eu[l], t_chain, beta_b[at_col], x[i], now, change,
+                                                                     xhat, yhat);
+                                          int bin_y, bin_x;
+                                          if (exact_all || !hte::certain_bin(yhat, eps[1], cut_y, nb, bin_y) ||
+                                              !hte::certain_bin(xhat, eps[0], cut_y + nb - 1, nb, bin_x)) {
+                                              hte::exact_summaries(now, x, U + l, V + l, count, beta_b, p, at_col, change, 3,
+                                                                   sums[0], sums[1], xhat, yhat);
+                                              bin_y = hte::bin_of(yhat, cut_y, nb);
+                                              bin_x = hte::bin_of(xhat, cut_y + nb - 1, nb);
+                                          }
+                                          state = ((bin_y * nb + bin_x) * nb + bin_future) * nb + bin_source;
+                                      } else {
+                                          state = (hte::bin_of(now, own_cut, nb) * nb + bin_future) * nb + bin_source;
+                                      }
+                                      if (staged) bytes[pair * nr + n - start] = uint8_t(state);
+                                      else ++table_of[int64_t(l) * states + state];
+                                  }
                               }
                           }
+                      });
+                      if (staged) {
+                          pybind11::gil_scoped_acquire gil;
+                          auto totals = torch::from_blob(pair_counts.data(), {tb * count, states}, torch::kInt64);
+                          count_states(codes, totals);
                       }
-                  });
+                  }
               });
               AT_DISPATCH_FLOATING_TYPES(te.scalar_type(), "multivariate histogram TE outputs", [&] {
                   scalar_t* out = te.data_ptr<scalar_t>();
@@ -1507,8 +1531,61 @@ struct MgteHostBackend {
             for (int64_t i = b0; i < b1; ++i) op(i);
         });
     }
-    void zero(void* data, size_t bytes) {
+#ifdef TENEX_APPLE_NETWORK
+    std::string root;
+    std::vector<std::string> devices;
+    void foreach(int64_t n, const gaussian_te::mgte_p::CrossPartOp &op) {
+        if (devices.empty())
+            return foreach<gaussian_te::mgte_p::CrossPartOp>(n, op);
+        const int64_t width = op.m + 2 * op.genes, t = op.t_eff;
+        TORCH_CHECK(width < INT_MAX && t < INT_MAX - 512, "Gaussian group too large");
+        const int64_t cells = n / (op.m * width);
+        // Limit additional packing to 32 MiB per batch, or one full cell.
+        const int64_t batch = width <= 1024 ? std::clamp<int64_t>((1 << 22) / t / (width + op.m), 1, 64) : 1;
+        std::vector<double> za, ub;
+        for (int64_t first = 0; first < cells;) {
+            int64_t count = std::min(batch, cells - first);
+            if (count < int64_t(devices.size()))
+                count = 1;
+            za.resize(count * op.m * t);
+            ub.resize(count * width * t);
+            for (int64_t i = 0; i < count; ++i) {
+                const auto cell = op.first_cell + first + i;
+                auto z = za.data() + i * op.m * t, b = ub.data() + i * width * t;
+                for (int64_t k = 0; k < t; ++k) {
+                    for (int64_t j = 0; j < op.m; ++j)
+                        z[j * t + k] = b[j * t + k] = op.z[(cell * t + k) * op.m + j];
+                    for (int64_t g = 0; g < op.genes; ++g) {
+                        b[(op.m + g) * t + k] = op.u[(cell * op.steps + op.first_future + k) * op.genes + g];
+                        b[(op.m + op.genes + g) * t + k] = op.u[(cell * op.steps + op.first_now + k) * op.genes + g];
+                    }
+                }
+            }
+            apple_te::grouped_cross(root, devices, za.data(), ub.data(), op.part + first * op.m * width, op.m, width,
+                                    t, false, count);
+            first += count;
+        }
+    }
+#endif
+    void zero(void *data, size_t bytes) {
         if (bytes > 0) std::memset(data, 0, bytes);
+    }
+    bool mixed = false;
+    void cross(int64_t cells,
+               const gaussian_te::mgte_p::CrossPartOp& op) {
+        const int64_t outputs = op.m * (op.m + 2 * op.genes);
+        if (mixed) {
+            foreach(cells * outputs, [&](int64_t i) { mgte_host::mixed_product(op, i); });
+        } else {
+            foreach(cells * outputs, op);
+        }
+    }
+    void scores(const gaussian_te::mgte_p::Cross& x, const gaussian_te::mgte_p::Fits& fit,
+                const at::Tensor& rss, const at::Tensor& correlation, gaussian_te::mgte_p::ScoreRequest& request) {
+        AT_DISPATCH_FLOATING_TYPES(correlation.scalar_type(), "multivariate Gaussian scores", [&] {
+            mgte_host::score(x, fit, rss.data_ptr<double>(), correlation.data_ptr<scalar_t>(),
+                             request.te.data_ptr<scalar_t>(), request.mixed);
+        });
     }
     void pca_scatter(const gaussian_te::mgte_p::PcaScatterOp& op) { foreach(op.genes * (op.genes + 1) / 2, op); }
     void copy(void* target, const void* source, size_t bytes) {
@@ -1520,6 +1597,51 @@ struct MgteHostBackend {
     void checkpoint() {}
     void release() {}
 };
+
+std::tuple<torch::Tensor, torch::Tensor, std::optional<torch::Tensor>, std::optional<torch::Tensor>>
+multivariate_gaussian_host(
+        const torch::Tensor& counts, const std::vector<int64_t>& sources, int64_t tau, int64_t burn_in,
+        double half_life, int64_t pcs, const torch::Tensor& pca_rows, int64_t launch_cells, int64_t target_block,
+        int64_t own_block, bool resident, int64_t gene_block, bool output_double, bool mixed, bool tests,
+        bool nd, float scale, const std::string& root, const std::vector<std::string>& devices) {
+    TORCH_CHECK_VALUE(counts.device().is_cpu() && counts.dim() == 3 && counts.size(1) <= INT32_MAX &&
+                      counts.size(2) <= INT32_MAX && !sources.empty() && sources.size() <= size_t(counts.size(2)),
+                      "invalid CPU count series or sources");
+    TORCH_CHECK_VALUE(launch_cells > 0 && (!resident || launch_cells >= counts.size(0)) &&
+                      half_life >= 0.0 && std::isfinite(half_life) && scale > 0 && scale < 1,
+                      "invalid Gaussian TE batch, half-life or deconvolution scale");
+    TORCH_CHECK_VALUE(!mixed || !tests, "mixed-precision scores require a separate float64 test fit");
+    const hte::HostFpuScope fpu;
+    MgteHostBackend backend;
+    backend.mixed = mixed;
+#ifdef TENEX_APPLE_NETWORK
+    TORCH_CHECK_VALUE(devices.empty() || !mixed, "Apple device groups require float64 regression products");
+    backend.root = root;
+    backend.devices = devices;
+#else
+    TORCH_CHECK_VALUE(devices.empty(), "Apple device groups require Apple Silicon");
+#endif
+    const auto rows = pca_rows.to(at::kCPU, at::kLong).contiguous();
+    const std::vector<int64_t> pca(rows.data_ptr<int64_t>(), rows.data_ptr<int64_t>() + rows.numel());
+    const double decay = half_life > 0.0 ? gaussian_te::fixed_math::exp(-0x1.62e42fefa39efp-1 / half_life) : 0.0;
+    const auto dtype = output_double ? at::kDouble : at::kFloat;
+    auto te = at::empty({int64_t(sources.size()), counts.size(2)}, dtype);
+    auto corr = at::empty_like(te);
+    gaussian_te::mgte_p::ScoreRequest request{te, tests, mixed};
+    const gaussian_te::mgte_p::Plan plan{launch_cells, target_block, own_block, resident, gene_block};
+    auto result = gaussian_te::mgte_p::run(backend, counts, sources, corr, tau, burn_in, decay, half_life > 0.0,
+                                           pcs, pca, plan, nullptr, &request);
+    std::optional<torch::Tensor> corrected, p;
+    if (tests) p = std::get<0>(result);
+    if (nd) {
+        corrected = at::empty(te.sizes(), at::kFloat);
+        AT_DISPATCH_FLOATING_TYPES(dtype, "multivariate Gaussian deconvolution", [&] {
+            mgte_host::deconvolve(corr.data_ptr<scalar_t>(), sources, counts.size(2), scale,
+                                  corrected->data_ptr<float>());
+        });
+    }
+    return {te, corr, corrected, p};
+}
 
 // The p-values of TNX-mGTE on the host (tenex.multivariate._multivariate_gaussian_p_values with a CPU device): the
 // same element functions in the same order as the CUDA module, so the same bits. Returns the p-values (sources x
@@ -1684,6 +1806,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "tests: the exact standardization of one series (z and change)");
     module.def("canonical_deep_series", &canonical_deep_series,
                "tests: the series for which the exact standardization needed more than 16,384 bits");
+    module.def("multivariate_gaussian", &multivariate_gaussian_host,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "Conditional Gaussian TE, partial correlations, optional deconvolution and analytic tests");
     module.def("multivariate_gaussian_p_values", &multivariate_p_values_host,
                pybind11::call_guard<pybind11::gil_scoped_release>(),
                "the p-values of TNX-mGTE on the host: (p-values, tested pairs, plan report)");
@@ -1707,5 +1832,12 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "tests: the start of a worker of the host pool of this number (counted from 1) fails as when the "
                "system cannot start a thread, and no start is tried for 10 s (0: none; host_pool.h)");
     module.def("multivariate_histogram", &multivariate_histogram, pybind11::call_guard<pybind11::gil_scoped_release>(),
-               "Conditional histogram TE (summary-conditioned) of segmented count series on the CPU");
+               "Conditional histogram TE (summary-conditioned) of segmented count series on the CPU",
+               pybind11::arg("counts"), pybind11::arg("sources"), pybind11::arg("tau"), pybind11::arg("burn"),
+               pybind11::arg("half_life"), pybind11::arg("n_pc"), pybind11::arg("pca_rows"),
+               pybind11::arg("level_rows"), pybind11::arg("change_rows"), pybind11::arg("summary_rows"),
+               pybind11::arg("nb"), pybind11::arg("change"), pybind11::arg("summaries"),
+               pybind11::arg("output_float64"), pybind11::arg("batch_cells"), pybind11::arg("batch_targets"),
+               pybind11::arg("interruptible"), pybind11::arg("python_handler"), pybind11::arg("python_signals"),
+               pybind11::arg("count_states") = pybind11::none());
 }

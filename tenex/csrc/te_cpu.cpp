@@ -1,9 +1,12 @@
 // Portable CPU TE kernel. Histograms and workers are owned by C++.
 // Each directed pair is evaluated independently in a fixed bin order.
-#include <torch/extension.h>
+#include "torch_bindings.h"
 #include "test_hooks.h"
 #include <torch/version.h>
 #include <ATen/Parallel.h>
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "thread_group.h"
 #include <algorithm>
@@ -34,6 +37,9 @@
 #include "kmeans_cpu.h"
 #include "log2_correctly_rounded.h"
 #include "numpy_discretizer.h"
+#ifdef TENEX_METAL_AOT
+#include "metal_hte.h"
+#endif
 #include "philox4x32.h"
 
 namespace {
@@ -59,6 +65,135 @@ tnx_log2::Log2Function te_log2(bool libm_log2) {
 // The ratios of consecutive pairs gathered for one batch log2 (at least this many values per batch): the batch
 // gives the same value for every ratio however the ratios are grouped, so the grouping changes no result.
 constexpr int64_t kLog2Batch = 1024;
+
+// Apple wheel builds do not require OpenMP. Run independent host reductions
+// on the requested number of workers even when ATen parallel_for is serial.
+template<class F>
+void reduce_ranges(int64_t rows, const F& body) {
+    const int64_t workers = std::min<int64_t>(at::get_num_threads(), (rows + 2047) / 2048);
+    if (workers <= 1) return body(0, rows);
+    std::vector<std::thread> threads;
+    std::vector<std::exception_ptr> errors(workers);
+    auto work = [&](int64_t i) {
+        try { body(rows*i/workers, rows*(i+1)/workers); }
+        catch (...) { errors[i] = std::current_exception(); }
+    };
+    const tenex_threads::JoinOnExit join(threads);
+    for (int64_t i = 1; i < workers; ++i) tenex_threads::start(threads, work, i);
+    work(0);
+    tenex_threads::join_all(threads);
+    for (auto& error : errors) if (error) std::rethrow_exception(error);
+}
+
+inline float binary_score(const int *row, const int *target, int64_t samples, tnx_log2::Log2Function log2_of) {
+    double value = 0;
+    for (int k = 0; k < 8; ++k) {
+        const int v = row[k];
+        if (!v) continue;
+        const int bc = v + row[k^4];
+        const int past = target[k/2] + target[(k/2)^2];
+        value += double(v) * log2_of((double(v)*past) / (double(target[k/2])*bc));
+    }
+    return std::max(0.f, float(value / double(samples)));
+}
+
+// Core ML returns three planes of joint counts. Reconstruct the other
+// five entries in registers from the marginals, in CPU reduction order.
+torch::Tensor reduce_binary_counts(torch::Tensor planes, torch::Tensor ab,
+                                   torch::Tensor sources, int64_t samples, bool libm_log2) {
+    for (auto& t : {planes, ab, sources})
+        TORCH_CHECK(t.device().is_cpu() && t.is_contiguous() && t.scalar_type() == torch::kInt32,
+                    "expected contiguous int32 binary counts");
+    TORCH_CHECK(planes.dim() == 3 && planes.size(0) == 3 && ab.dim() == 2 &&
+                ab.size(0) == planes.size(1) && ab.size(1) == 4 && sources.dim() == 1 &&
+                sources.size(0) == planes.size(2) && samples > 0 && samples <= INT32_MAX,
+                "invalid binary dimensions");
+    const auto cols = planes.size(2), pairs = planes.numel()/3;
+    auto result = torch::empty({planes.size(1), cols}, torch::kFloat32);
+    const auto* input = planes.data_ptr<int32_t>();
+    const auto* totals = ab.data_ptr<int32_t>();
+    const auto* source = sources.data_ptr<int32_t>();
+    auto* out = result.data_ptr<float>();
+    const auto log2_of = te_log2(libm_log2);
+    reduce_ranges(pairs, [&](int64_t lo, int64_t hi) {
+        for (int64_t p = lo; p < hi; ++p) {
+            const auto* target = totals + 4*(p/cols);
+            int row[8];
+            int64_t remaining = source[p%cols], total = 0;
+            for (int k = 0; k < 4; ++k) {
+                const int64_t ones = k == 3 ? remaining : input[p + k*pairs];
+                TORCH_CHECK(ones >= 0 && ones <= target[k], "invalid binary joint count");
+                row[2*k+1] = int(ones);
+                row[2*k] = target[k] - int(ones);
+                remaining -= ones;
+                total += target[k];
+            }
+            TORCH_CHECK(total == samples, "incorrect binary count total");
+            out[p] = binary_score(row, target, samples, log2_of);
+        }
+    });
+    return result;
+}
+
+// Reduce Metal joint counts in ascending (future, past, source) order,
+// using the same double ratios and log2 as compute(). Each row contains
+// a length followed by (key, count) pairs. Large sparse alphabets instead
+// supply one sorted key per observation, avoiding a cubic table.
+torch::Tensor reduce_joint_impl(torch::Tensor records, int64_t bins, int64_t samples,
+                                bool sorted_keys, bool libm_log2, bool packed) {
+    TORCH_CHECK(records.device().is_cpu() && records.is_contiguous() && records.dim() == 2 &&
+                records.scalar_type() == torch::kInt32, "expected contiguous int32 joint counts");
+    TORCH_CHECK(bins > 0 && bins <= 1024 && samples > 0 && samples <= INT32_MAX, "invalid joint dimensions");
+    const int64_t stride = records.size(1);
+    TORCH_CHECK(sorted_keys ? stride == samples : stride >= (packed ? 2 : 3), "invalid joint row");
+    auto result = torch::empty({records.size(0)}, torch::kFloat32);
+    auto* out = result.data_ptr<float>();
+    const auto* input = records.data_ptr<int32_t>();
+    const auto log2_of = te_log2(libm_log2);
+    reduce_ranges(records.size(0), [&](int64_t lo, int64_t hi) {
+        std::vector<int32_t> ab(bins*bins), bc(bins*bins), past(bins);
+        std::vector<std::pair<int32_t, int32_t>> cells;
+        for (int64_t p = lo; p < hi; ++p) {
+            const auto* row = input + p*stride;
+            const int64_t size = sorted_keys ? samples : row[0];
+            TORCH_CHECK(size > 0 && size <= samples && (sorted_keys || (packed ? size : 2*size) < stride), "invalid joint length");
+            cells.clear();
+            int64_t total = 0;
+            for (int64_t i = 0; i < size;) {
+                const uint32_t word = packed ? uint32_t(row[1+i]) : 0;
+                const int32_t key = sorted_keys ? row[i] : packed ? int32_t(word >> 16) : row[1+2*i];
+                const int64_t first = i++;
+                if (sorted_keys) while (i < size && row[i] == key) ++i;
+                const int32_t count = sorted_keys ? int32_t(i-first) : packed ? int32_t(word & 65535) : row[2+2*first];
+                total += count;
+                TORCH_CHECK(key >= 0 && key < bins*bins*bins && count > 0 && total <= samples &&
+                            (cells.empty() || key > cells.back().first), "invalid joint count");
+                cells.emplace_back(key, count);
+                ab[key / bins] += count;
+                bc[key % (bins*bins)] += count;
+                past[key / bins % bins] += count;
+            }
+            TORCH_CHECK(total == samples, "missing joint counts");
+            double value = 0.0;
+            for (const auto& [key, count] : cells) {
+                const double ratio = (double(count) * past[key / bins % bins]) /
+                                     (double(ab[key / bins]) * bc[key % (bins*bins)]);
+                value += double(count) * log2_of(ratio);
+            }
+            out[p] = std::max(0.f, float(value / double(samples)));
+            for (const auto& cell : cells) {
+                const auto key = cell.first;
+                ab[key / bins] = bc[key % (bins*bins)] = past[key / bins % bins] = 0;
+            }
+        }
+    });
+    return result;
+}
+
+torch::Tensor reduce_joint_counts(torch::Tensor records, int64_t bins, int64_t samples,
+                                  bool sorted_keys, bool libm_log2) {
+    return reduce_joint_impl(records, bins, samples, sorted_keys, libm_log2, false);
+}
 
 torch::Tensor compute(torch::Tensor bins, torch::Tensor counts,
                       const torch::Tensor& pairs, int64_t tau,
@@ -270,6 +405,33 @@ torch::Tensor compute(torch::Tensor bins, torch::Tensor counts,
                     auto mark = [&](int64_t key) { bits[key >> 6] |= uint64_t{1} << (key & 63); };
                     const int64_t s0 = source_begin[source], s1 = source_begin[source + 1];
                     const int32_t c0 = source_dominant[source];
+#if defined(__APPLE__) && defined(__aarch64__)
+                    // For dense rows the full stream is cheaper than indirect indexed updates.
+                    // Keep the sparse strategy when either off-dominant list is short.
+                    if (cells <= observations && 2 * (s1 - s0) >= observations &&
+                        2 * static_cast<int64_t>(target_q.size()) >= observations) {
+                        int64_t q = 0;
+                        for (; q + 4 <= observations; q += 4) {
+                            const auto key = vmlaq_n_s32(vld1q_s32(sy + q),
+                                                         vld1q_s32(row_ab.data() + q), bs);
+                            // Scalar increments preserve conflicts within a vector.
+                            ++J[vgetq_lane_s32(key, 0)];
+                            ++J[vgetq_lane_s32(key, 1)];
+                            ++J[vgetq_lane_s32(key, 2)];
+                            ++J[vgetq_lane_s32(key, 3)];
+                        }
+                        for (; q < observations; ++q) ++J[row_ab[q] * bs + sy[q]];
+                        for (const int32_t row : target_rows) {
+                            for (int64_t c = 0; c < bs; ++c) {
+                                const auto key = row * bs + c;
+                                if (J[key]) {
+                                    mark(key);
+                                    ps[(row % bt) * bs + c] += J[key];
+                                }
+                            }
+                        }
+                    } else
+#endif
                     if (s1 - s0 <= static_cast<int64_t>(target_q.size())) {
                         // the observations off the dominant source value
                         for (int64_t i = s0; i < s1; ++i) {
@@ -699,14 +861,15 @@ BinnedRows fsbw_l_bins(const float* data, int64_t n, int64_t T, double kp, int64
 // bin_max_alg, bin_max, binning seconds, TE seconds).
 // The column t of every lag pair (t, t + tau) that lies within one series of a series of T time points split at
 // `segments` (the first time point of each series, increasing from 0), in the order of the series and of time.
-std::vector<int64_t> lag_pair_columns(const torch::Tensor& segments, int64_t T, int64_t tau) {
+template <typename Index = int64_t>
+std::vector<Index> lag_pair_columns(const torch::Tensor& segments, int64_t T, int64_t tau) {
     TORCH_CHECK(segments.device().is_cpu() && segments.scalar_type() == torch::kInt64 && segments.dim() == 1 &&
                 segments.numel() >= 1, "segments must be an int64 CPU vector of series starts");
     const torch::Tensor s = segments.contiguous();
     const int64_t* start = s.data_ptr<int64_t>();
     const int64_t count = s.numel();
     TORCH_CHECK(start[0] == 0, "segments must start at 0");
-    std::vector<int64_t> past;
+    std::vector<Index> past;
     for (int64_t k = 0; k < count; ++k) {
         const int64_t end = k + 1 < count ? start[k + 1] : T;
         TORCH_CHECK(start[k] < end && end <= T, "segments must increase within the series");
@@ -739,6 +902,144 @@ torch::Tensor lag_pair_bins(const torch::Tensor& bins, const std::vector<int64_t
     });
     return out;
 }
+
+#ifdef TENEX_METAL_AOT
+// The Metal host path reuses the exact FSBW-L row operations above. It keeps
+// only a worker's row in int32, writing the dense ranks into shared GPU memory.
+auto te_matrix_metal(const torch::Tensor& data, double kp, int64_t tau, int64_t bin_limit,
+                     int64_t merge_to, const std::optional<torch::Tensor>& sources,
+                     const std::optional<torch::Tensor>& segments, const std::string& binary, double q) {
+    using namespace tenex_metal;
+    TORCH_CHECK(data.device().is_cpu() && data.scalar_type() == torch::kFloat32 &&
+                data.dim() == 2 && data.is_contiguous(), "Metal requires contiguous float32 input rows");
+    const int64_t n = data.size(0), T = data.size(1);
+    TORCH_CHECK(n >= 2 && n <= INT32_MAX && tau >= 1 && tau < T && T <= UINT32_MAX, "invalid Metal shape or lag");
+    TORCH_CHECK(std::isfinite(kp) && std::isfinite(static_cast<float>(kp)), "invalid kp");
+    TORCH_CHECK((!bin_limit || (bin_limit >= 2 && bin_limit <= 255 && binary.empty())) &&
+                (!merge_to || (merge_to >= 2 && merge_to <= 255)) && !(bin_limit && merge_to),
+                "invalid Metal bin cap");
+    TORCH_CHECK(binary.empty() || binary == "detection" || binary == "median" || binary == "quantile",
+                "unsupported Metal binarization");
+    TORCH_CHECK(q >= 0 && q <= 1, "quantile must be in [0,1]");
+    auto start = std::chrono::steady_clock::now();
+    std::vector<uint8_t> selected;
+    if (sources) {
+        TORCH_CHECK(sources->device().is_cpu() && sources->scalar_type() == torch::kInt64 &&
+                    sources->dim() == 1 && sources->numel() > 0, "invalid Metal source list");
+        const auto rows = sources->contiguous();
+        selected.assign(n, 0);
+        for (int64_t i = 0; i < rows.numel(); ++i) {
+            const int64_t s = rows.data_ptr<int64_t>()[i];
+            TORCH_CHECK(s >= 0 && s < n && !selected[s], "invalid or repeated Metal source");
+            selected[s] = 1;
+        }
+    }
+    Inputs in{};
+    in.n = uint32_t(n);
+    in.samples = uint32_t(T);
+    in.lag = uint32_t(tau);
+    if (segments) {
+        in.past = lag_pair_columns<uint32_t>(*segments, T, tau);
+    }
+    const int64_t N = segments ? int64_t(in.past.size()) : T - tau;
+    const double factor = scale(N);
+    in.observations = uint32_t(N);
+    in.bins = allocate(size_t(n) * T);
+    auto counts = torch::empty({n}, data.options().dtype(torch::kInt32));
+    int32_t* sizes = counts.data_ptr<int32_t>();
+    const float* values = data.data_ptr<float>();
+    std::vector<int64_t> original(n);
+    run_parallel(n, std::max<int64_t>(1, 65536 / T), [&](int64_t begin, int64_t end, int64_t) {
+        std::vector<int32_t> raw, rank, sorted;
+        std::vector<uint8_t> seen;
+        std::vector<float> order;
+        if (binary.empty()) raw.resize(T);
+        for (int64_t g = begin; g < end; ++g) {
+            const float* row = values + g * T;
+            uint8_t* bins = in.bins.bytes + g * T;
+            if (!binary.empty()) {
+                float threshold = 0;
+                if (binary != "detection") {
+                    // No observation lies strictly between consecutive order
+                    // statistics. Comparing to the lower one is exact, even on ties.
+                    const int64_t k = int64_t((binary == "median" ? 0.5 : q) * double(T - 1));
+                    order.assign(row, row + T);
+                    std::nth_element(order.begin(), order.begin() + k, order.end());
+                    threshold = order[k];
+                }
+                int64_t ones = 0;
+                for (int64_t t = 0; t < T; ++t) {
+                    bins[t] = row[t] > threshold;
+                    ones += bins[t];
+                }
+                if (ones == T) std::fill_n(bins, T, uint8_t(0));
+                original[g] = sizes[g] = ones && ones != T ? 2 : 1;
+                continue;
+            }
+            BinRange range;
+            original[g] = fsbw_l_row(row, T, float(kp), bin_limit, raw.data(), range, seen, sorted, g);
+            if (original[g] < 0)
+                throw std::invalid_argument(tenex_numpy::unrepresentable_bins_message("FSBW-L", g, ""));
+            const int32_t b = rank_bins(raw.data(), T, range, rank, sorted);
+            const bool merge = merge_to && b > merge_to;
+            sizes[g] = merge ? int32_t(merge_to) : b;
+            if (sizes[g] > 255)
+                throw std::invalid_argument("Metal supports 1 to 255 bins per variable. Set bin_max_fix.");
+            for (int64_t t = 0; t < T; ++t)
+                bins[t] = uint8_t(merge ? raw[t] * merge_to / b : raw[t]);
+        }
+    });
+    const int64_t maximum = *std::max_element(sizes, sizes + n);
+    const int64_t algorithm = *std::max_element(original.begin(), original.end());
+    const auto ready = std::chrono::steady_clock::now();
+    in.terms = allocate(sizeof(int64_t) * (N + 1));
+    auto terms = reinterpret_cast<int64_t*>(in.terms.bytes);
+    terms[0] = 0;
+    const auto log2_of = tnx_log2::log2_correctly_rounded_function();
+    run_parallel(N, 8192, [&](int64_t begin, int64_t end, int64_t) {
+        for (int64_t i = begin + 1; i <= end; ++i)
+            terms[i] = int64_t(std::nearbyint(double(i) * log2_of(double(i)) * factor));
+    });
+    in.correction.resize(n);
+    if (maximum == 2) in.binary_ab.resize(4 * n);
+    run_parallel(n, std::max<int64_t>(1, 65536 / T), [&](int64_t begin, int64_t end, int64_t) {
+        std::vector<uint32_t> ab;
+        for (int64_t t = begin; t < end; ++t) {
+            const int32_t bt = sizes[t];
+            if (bt == 1) continue;
+            const uint8_t* bins = in.bins.bytes + t * T;
+            ab.assign(bt * bt, 0);
+            for (int64_t i = 0; i < N; ++i) {
+                const int64_t j = segments ? in.past[i] : i;
+                ++ab[bins[j] * bt + bins[j + tau]];
+            }
+            if (maximum == 2) std::copy_n(ab.data(), 4, in.binary_ab.data() + 4 * t);
+            int64_t value = 0;
+            for (int32_t b = 0; b < bt; ++b) {
+                uint32_t count = 0;
+                for (int32_t a = 0; a < bt; ++a) {
+                    const auto x = ab[b * bt + a];
+                    count += x;
+                    value -= terms[x];
+                }
+                value += terms[count];
+            }
+            in.correction[t] = value;
+        }
+    });
+    auto matrix = torch::zeros({n, n}, data.options().device(torch::kMPS));
+    run(in, sizes, selected.empty() ? nullptr : selected.data(), matrix.storage().mutable_data());
+    // The public bin tensor shares the Metal allocation for ordinary inputs.
+    // Only the final diagnostic output for 128..255 bins needs widening.
+    auto bins = torch::from_blob(in.bins.bytes, {n, T, 1},
+        [owner = in.bins.buffer](void*) {}, data.options().dtype(maximum <= 127 ? torch::kInt8 : torch::kUInt8));
+    if (maximum > 127) bins = bins.to(torch::kInt16);
+    const auto done = std::chrono::steady_clock::now();
+    return std::make_tuple(matrix, bins, counts, algorithm, maximum,
+                           std::chrono::duration<double>(ready - start).count(),
+                           std::chrono::duration<double>(done - ready).count());
+}
+#endif
 
 std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t, int64_t, double, double> te_matrix_cpu(
     const torch::Tensor& data, double kp, int64_t tau, int64_t bin_limit, int64_t bin_max_fix,
@@ -2654,10 +2955,25 @@ torch::Tensor surrogate_exact_order_cpu(torch::Tensor bins, torch::Tensor counts
 }
 }  // namespace
 
+#ifdef TENEX_APPLE_NETWORK
+#include "apple_network.h"
+#include "point_host.h"
+#endif
+
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
+#ifdef TENEX_APPLE_NETWORK
+    module.def("apple_grouped_scores", &point_host::grouped_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("point_host", &point_host::run, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_binary_scores", &apple_te::binary_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_histogram_scores", &apple_te::histogram_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_packed_scores", &apple_te::packed_scores, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("apple_network", &apple_te::network, pybind11::call_guard<pybind11::gil_scoped_release>());
+#endif
     // (the developer and test switches of this module: _set_hook, fail_thread_start_at, thread_start_count;
     // test_hooks.h)
     TENEX_EXPORT_HOOKS(module);
+    module.def("reduce_binary_counts", &reduce_binary_counts, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("reduce_joint_counts", &reduce_joint_counts, pybind11::call_guard<pybind11::gil_scoped_release>());
     if (!tnx_log2::rounds_products_separately()) {
         throw std::runtime_error("te_cpu was compiled with contraction of multiply-adds, which changes its log2 "
                                  "values: rebuild with -ffp-contract=off (/fp:strict)");
@@ -2666,6 +2982,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.attr("_tenex_torch_version") = TORCH_VERSION;
     module.def("thread_join_counts", [] { return tenex_threads::thread_join_counts(); },
                "The threads that the pools of this extension started and joined in this process so far, (started, joined): after a call that returned or raised, every started thread was joined (for the tests).");
+#ifdef TENEX_METAL_AOT
+    module.def("te_matrix_metal", &te_matrix_metal, pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "Native host preparation and Apple GPU transfer entropy in a single call.");
+#endif
     module.def("te_matrix", [](torch::Tensor data, double kp, int64_t tau, int64_t bin_limit, int64_t bin_max_fix,
                                std::optional<torch::Tensor> sources, bool libm_log2,
                                std::optional<torch::Tensor> segments) {

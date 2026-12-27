@@ -9,6 +9,7 @@ from typing import Any, Literal, Union
 import numpy as np
 import torch
 
+from tenex._device import apple_group, metal_requested
 from tenex._device import DeviceSpec, detect_input_device, maybe_warn_small_cuda, resolve_device
 from tenex._log import verbose_mode
 from tenex.io import normalize_input
@@ -111,8 +112,10 @@ class GaussianTE(TEEstimator):
             total_counts_over_given_genes=total_counts_over_given_genes,
         )
         input_dev = detect_input_device(expr.values)
+        group = apple_group(device)
+        metal = metal_requested(device)
         resolved = resolve_device(
-            device,
+            "cpu" if metal or group else device,
             input_device=input_dev,
             allow_multi=True,
             allow_cpu=True,
@@ -140,13 +143,14 @@ class GaussianTE(TEEstimator):
                 data=raw_data,
                 variable_names=expr.variable_names,
                 sources=expr.sources,
-                accelerator="cuda" if resolved.is_cuda else "cpu",
+                accelerator="metal" if metal else ("cuda" if resolved.is_cuda else "cpu"),
                 devices=resolved.device_ids if resolved.is_cuda else "auto",
                 backend="native",
                 layout=expr.layout,
                 total_counts=expr.total_counts,
                 total_counts_over_given_genes=expr.total_counts_over_given_genes,
             )
+            engine._apple_group = group
             opts = self._compute_options()
             if expr.segments is not None and opts["segments"] is None:
                 opts["segments"] = expr.segments

@@ -2,7 +2,6 @@
 recovery tests: they compile the pseudotime extensions from the source tree, minutes on the CPU (slow, source_tree)."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 

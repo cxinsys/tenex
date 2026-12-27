@@ -7,11 +7,9 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 from tenex import _log
 from tenex.inference import NetWeaver
 from tenex.inference import fdr as fdr_module
-from tenex.transferentropy import TransferEntropyEngine
 
 CUDA = torch.cuda.is_available()
 

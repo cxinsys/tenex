@@ -41,7 +41,7 @@ def _run(tmp_path, forced: bool) -> str:
     flags = ["-DTENEX_FORCE_NO_INT128"] if forced else []
     # (the system linker first, as the other compiled checks: a linker of another toolchain on PATH can miss the
     # private symbols of the system C library)
-    environment = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    environment = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run([_compiler(), "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
                             *flags, "-I", str(CSRC), str(SOURCE), "-o", str(target)], env=environment,
                            capture_output=True, text=True, timeout=900)
@@ -83,7 +83,7 @@ def _cuda_runtime_dirs(nvcc: Path) -> list[str]:
 def _run_cuda(tmp_path, nvcc: Path, forced: bool) -> tuple[str, str, str]:
     target = tmp_path / ("cuda_forced" if forced else "cuda_builtin")
     flags = ["-DTENEX_FORCE_NO_INT128"] if forced else []
-    environment = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    environment = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     compiled = None
     for architecture in (["-arch=native"], []):   # (no visible device: the default architecture, host digest only)
         compiled = subprocess.run([str(nvcc), "-std=c++17", "-O2", "--fmad=false", "--expt-relaxed-constexpr",

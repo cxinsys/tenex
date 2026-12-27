@@ -36,7 +36,7 @@ def program(tmp_path_factory):
     build = subprocess.run([compiler, "-std=c++17", "-O1", "-pthread", "-I", str(CSRC),
                             str(ROOT / "tests" / "native" / "host_pool_paths_test.cpp"), "-o", str(target)],
                            capture_output=True, text=True, timeout=600,
-                           env=dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", "")))
+                           env=dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", "")))
     assert build.returncode == 0, build.stderr
     return target
 

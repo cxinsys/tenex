@@ -9,7 +9,6 @@ exact nearest cells in place of the Annoy index) and louvain_draws=False.
 """
 
 import json
-import os
 import subprocess
 import sys
 from fractions import Fraction

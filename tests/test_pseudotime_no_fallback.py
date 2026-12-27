@@ -52,6 +52,7 @@ def test_invalid_build_selection_is_not_ignored(monkeypatch, hooks, mode):
 def test_missing_cuda_python_package_never_searches_the_system(monkeypatch):
     import torch
     loader = importlib.import_module("tenex.pseudotime._ext")
+    monkeypatch.setattr(loader, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(torch.version, "cuda", "13.2")
     def missing(name):
         raise loader.importlib.metadata.PackageNotFoundError(name)
@@ -64,6 +65,7 @@ def test_missing_cuda_python_package_never_searches_the_system(monkeypatch):
 def test_missing_cuda_python_package_file_never_searches_the_system(monkeypatch, tmp_path):
     import torch
     loader = importlib.import_module("tenex.pseudotime._ext")
+    monkeypatch.setattr(loader, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(torch.version, "cuda", "13.2")
     dependency = SimpleNamespace(files=[Path("nvidia/cu13/lib/libcudart.so.13")],
                                  locate_file=lambda path: tmp_path / path)

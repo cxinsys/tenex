@@ -11,10 +11,12 @@ theme:
   features:
     - navigation.tabs
     - navigation.sections
+    - navigation.footer
     - navigation.top
     - navigation.tracking
     - content.code.copy
     - content.code.annotate
+    - search.highlight
     - search.suggest
   palette:
     - media: "(prefers-color-scheme: light)"
@@ -63,19 +65,42 @@ extra_css:
 extra_javascript:
   - https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js
 
+validation:
+  links:
+    anchors: warn
+
 nav:
   - Home: index.md
-  - Get Started:
+  - Get started:
       - Installation: installation.md
-      - Quick Start: quickstart.md
-  - User Guide:
-      - Computing Transfer Entropy: compute.md
-      - Inferring Gene Networks: inference.md
-      - Running a Pipeline: pipeline.md
-      - Kernels and Performance: kernels.md
-      - Pseudotime: pseudotime.md
-  - AI Guide:
-      - AI Agents: agents.md
+      - Quick start: quickstart.md
+      - Prepare your data: inputs.md
+      - mESC walkthrough: mesc.md
+      - Troubleshooting: troubleshooting.md
+  - Apple Silicon:
+      - Get started: apple-silicon.md
+      - CPU threads: cpu-threads.md
+      - Device groups and benchmarks: apple-devices.md
+  - Transfer entropy:
+      - Compute scores: compute.md
+      - Interpret scores: concepts.md
+      - Gaussian TE: gaussian.md
+      - Multivariate Gaussian TE: multivariate.md
+      - Gaussian surrogate tests: gaussian-surrogates.md
+      - Gaussian performance: gaussian-performance.md
+  - Networks:
+      - Select edges: inference.md
+      - Compose a pipeline: pipeline.md
+      - Export results: results.md
+  - Pseudotime:
+      - Choose a method: pseudotime.md
+      - Diffusion pseudotime and PAGA: diffusion.md
+      - Slingshot: slingshot.md
+      - Monocle 3: monocle3.md
   - Reference:
-      - API Reference: api.md
+      - Python API: api.md
+      - Kernels and performance: kernels.md
+      - Benchmarks: benchmarks.md
       - References: references.md
+      - Licensing: licensing.md
+      - Coding agents: agents.md

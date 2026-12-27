@@ -4,7 +4,8 @@
 // GCC 13 libstdc++ std::sort places at position r when it sorts the index sequence 0..n-1
 // with the comparison key[a] < key[b]. The result is the same permutation in every case,
 // including the order inside runs of equivalent keys and arrays that contain NaN keys. The
-// routine uses fixed automatic storage only and never touches memory outside its n slots.
+// device routine uses fixed automatic storage. On libc++ the host follows
+// the local std::sort of indices in curve_projection.cpp, using O(n) temporary storage.
 //
 // Method. That library sort is an introspective sort (D. R. Musser, Softw. Pract. Exper.
 // 27(8), 1997): median-of-three quicksort with a two-sided partition (R. Sedgewick, CACM
@@ -41,6 +42,9 @@
 
 #if !defined(__CUDA_ARCH__)
 #include <algorithm>
+#if defined(_LIBCPP_VERSION)
+#include <vector>
+#endif
 #endif
 
 #if !defined(__CUDA_ARCH__) && (defined(__SSE2__) || defined(_M_X64))
@@ -762,6 +766,25 @@ TNX_TRAJ_HD OrderStatus order_slots(OrderSlot* slots, int64_t n) {
         return OrderStatus::ok;
     }
     return order_by_partitions<true, false, ImageOrder>(slots, n);
+#elif defined(_LIBCPP_VERSION)
+    // Apple libc++ has a different permutation of equal keys. Keep the
+    // device depth-limit check for host simulations of the CUDA contract.
+    if constexpr (!library_heap_step) {
+        std::vector<OrderSlot> probe(slots, slots + n);
+        const auto status = all_keys_ordered(slots, n)
+            ? order_by_partitions<true, false, ValueOrder>(probe.data(), n)
+            : order_by_partitions<false, false, ValueOrder>(probe.data(), n);
+        if (status != OrderStatus::ok) return status;
+    }
+    // Sort indices just as curve_projection.cpp does. libc++ changes its
+    // insertion sort threshold depending on the value type.
+    std::vector<int64_t> order(n);
+    for (int64_t i = 0; i < n; ++i) order[i] = i;
+    std::sort(order.data(), order.data() + n,
+              [slots](int64_t a, int64_t b) { return slots[a].key < slots[b].key; });
+    std::vector<OrderSlot> copy(slots, slots + n);
+    for (int64_t i = 0; i < n; ++i) slots[i] = copy[order[i]];
+    return OrderStatus::ok;
 #else
     const int kind = monotone_kind<ValueOrder>(slots, n);
     if (kind == 1) return OrderStatus::ok;

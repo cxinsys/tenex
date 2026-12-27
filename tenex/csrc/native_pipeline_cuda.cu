@@ -5,6 +5,7 @@
 #include "kernel_stack.h"
 #include "thread_group.h"
 #include "numpy_discretizer.h"
+#include "pseudotime_common.h"  // exp_f64 for the CUDA FDR path
 #include "fdr_select.h"
 #include "gaussian_te_fixed_math.h"
 #include "test_hooks.h"

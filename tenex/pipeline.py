@@ -10,11 +10,12 @@ from typing import Any
 import numpy as np
 import torch
 
-from tenex._device import DeviceSpec, detect_input_device, maybe_warn_small_cuda, resolve_device
+from tenex._device import (DeviceSpec, apple_group, apple_silicon, automatic_device, detect_input_device,
+                           metal_requested, resolve_device)
 from tenex._log import verbose_mode, vprint
 from tenex.inference import bh_fdr_gpu, make_grn
 from tenex.inference.grn import GRN
-from tenex.inference.results import NetworkResult, POINTResult, SurrogateResult, TRACEResult, TrajectoryResult
+from tenex.inference.results import NetworkResult, SurrogateResult
 from tenex.inference.selectors import FDR, POINT, Selector, SurrogateTest, TRACE
 from tenex.io import ExpressionData, normalize_input
 from tenex.te._base import TEEstimator
@@ -23,9 +24,7 @@ from tenex.te.histogram import HistogramTE
 from tenex.te.multivariate import MultivariateGaussianTE
 from tenex.te.multivariate_histogram import MultivariateHistogramTE
 from tenex.te.result import ScoreMatrix
-from tenex.transforms._base import Transform
-from tenex.transforms.clr import CLR
-from tenex.transforms.deconvolution import NetworkDeconvolution
+from tenex.transforms import CLR, NetworkDeconvolution, Transform
 
 PipelineStep = TEEstimator | Transform | Selector
 
@@ -203,35 +202,57 @@ class Pipeline:
             return False
         return sel.shuffle in ("auto", "mirror", "circular") and sel.p_method in ("auto", "pooled")
 
+    def _apple_group(self, device, trajectory):
+        group = apple_group(device)
+        if group:
+            point = isinstance(self._selector, POINT)
+            if isinstance(self._estimator, (GaussianTE, MultivariateGaussianTE)):
+                if trajectory or point:
+                    raise ValueError("Apple Gaussian groups support scoring and host selection, without POINT")
+                return group
+            if (not (isinstance(self._estimator, HistogramTE) or
+                                   (point and self._estimator is None)) or
+                    (point and self._selector.density == "gaussian")):
+                raise ValueError("Apple device groups support binary HistogramTE and histogram POINT")
+        return group
+
+    def _metal_pipeline(self, device, trajectory=False):
+        if not metal_requested(device):
+            return False
+        histogram = isinstance(self._estimator, HistogramTE)
+        allowed = (FDR, TRACE, SurrogateTest) if histogram else (FDR, SurrogateTest) if isinstance(self._estimator, GaussianTE) else (FDR,)
+        if ((trajectory and not histogram) or not isinstance(self._estimator, (HistogramTE, GaussianTE, MultivariateHistogramTE))
+                or (self._selector is not None and not isinstance(self._selector, allowed))):
+            raise ValueError("Metal supports HistogramTE with FDR, TRACE or SurrogateTest and GaussianTE with FDR or SurrogateTest and MultivariateHistogramTE with FDR")
+        return True
+
     def explain(self, *, device: DeviceSpec = "auto", trajectory: bool = False) -> dict[str, Any]:
         """Describe the resolved execution strategy without running any computation."""
-        allow_cpu = not trajectory and not isinstance(self._selector, POINT) and not isinstance(
-            self._estimator, MultivariateGaussianTE
-        )
-        allow_multi = not trajectory and not isinstance(
-            self._estimator, (MultivariateGaussianTE, MultivariateHistogramTE)
-        )
+        allow_cpu = apple_silicon() or (not trajectory and not isinstance(self._selector, POINT))
+        allow_multi = not trajectory
+        group = self._apple_group(device, trajectory)
+        metal = self._metal_pipeline(device, trajectory)
         resolved = resolve_device(
-            device,
+            "cpu" if metal or group else device,
             allow_multi=allow_multi,
             allow_cpu=allow_cpu,
             allow_cuda=True,
             context="Pipeline.explain",
         )
         if trajectory:
-            mode = "native_trajectory"
+            mode = "staged_trajectory" if resolved.is_cpu else "native_trajectory"
         elif isinstance(self._selector, POINT):
             mode = "native_point"
         elif isinstance(self._estimator, GaussianTE) and isinstance(self._selector, SurrogateTest):
-            mode = "native_gaussian_surrogate"
+            mode = "host_gaussian_surrogate" if resolved.is_cpu else "native_gaussian_surrogate"
         elif self._can_use_native_surrogate(resolved):
             mode = "native_surrogate"
         else:
             mode = "staged_device"
 
         return {
-            "mode": mode,
-            "device": str(resolved),
+            "mode": "metal_te_host_result" if metal and mode == "staged_device" else mode,
+            "device": list(group) if group else "metal" if metal else str(resolved),
             "estimator": None if self._estimator is None else self._estimator.name,
             "pre_transforms": [t.name for t in self._pre_transforms],
             "selector": None if self._selector is None else self._selector.name,
@@ -397,6 +418,7 @@ class Pipeline:
         expr: ExpressionData,
         resolved,
         *,
+        group, metal,
         keep_scores: bool,
         keep_statistics: bool,
         return_intermediates: bool,
@@ -418,15 +440,16 @@ class Pipeline:
             data=raw,
             variable_names=expr.variable_names,
             sources=expr.sources,
-            accelerator="cuda",
-            devices=resolved.device_ids,
+            accelerator="metal" if metal else resolved.type,
+            devices=resolved.device_ids if resolved.is_cuda else None,
             backend="native",
             layout=expr.layout,
             total_counts=expr.total_counts,
             total_counts_over_given_genes=expr.total_counts_over_given_genes,
         )
+        engine._apple_group = group
         outputs = ["edges"]
-        if keep_scores or return_intermediates:
+        if keep_scores or return_intermediates or (resolved.is_cpu and keep_statistics):
             outputs.append("te")
         if keep_statistics:
             outputs.append("statistics")
@@ -444,7 +467,7 @@ class Pipeline:
         net = engine.infer_network(
             "surrogate_test",
             density="gaussian",
-            devices=resolved.device_ids,
+            devices=resolved.device_ids if resolved.is_cuda else None,
             outputs=tuple(outputs),
             verbose=None,
             fdr=float(sel.alpha),
@@ -517,6 +540,7 @@ class Pipeline:
         return_intermediates: bool,
         profile: bool,
         verbose: bool | None,
+        metal: bool = False,
     ) -> SurrogateResult:
         from tenex.inference import check_sources
         from tenex.inference.fdr import _trim
@@ -535,7 +559,7 @@ class Pipeline:
             per_tau.append(
                 sub_pipe(
                     expr,
-                    device=resolved,
+                    device="metal" if metal else resolved,
                     keep_statistics=True,
                     keep_scores=True,
                     profile=profile,
@@ -653,7 +677,7 @@ class Pipeline:
             initial["te"] = combined_scores
             initial["surrogate_test"] = grn
         return self._apply_post_transforms(
-            result, dev, return_intermediates=return_intermediates, initial_intermediates=initial
+            result, dev, return_intermediates=return_intermediates, initial_intermediates=initial, metal=metal
         )
 
     def _apply_post_transforms(
@@ -663,13 +687,15 @@ class Pipeline:
         *,
         return_intermediates: bool,
         initial_intermediates: dict[str, ScoreMatrix | GRN] | None = None,
+        metal: bool = False,
     ):
         inter = dict(initial_intermediates) if (return_intermediates and initial_intermediates) else (
             {} if return_intermediates else None
         )
         cur = result
         for tr in self._post_transforms:
-            cur = tr(cur, device=dev)
+            on_metal = metal and isinstance(tr, NetworkDeconvolution) and tr.solve == "library"
+            cur = tr(cur, device="metal" if on_metal else dev)
             if inter is not None:
                 key = f"edge_{tr.name}" if tr.name in inter else tr.name
                 inter[key] = cur.grn
@@ -719,6 +745,10 @@ class Pipeline:
             ):
                 raise ValueError("storage='mmap' supports GaussianTE and FDR(use_p_values=True) "
                                  "without transforms or trajectory")
+            group = self._apple_group(device, trajectory is not None)
+            if group and isinstance(data, ScoreMatrix):
+                raise ValueError("Apple device groups require raw data")
+            metal = self._metal_pipeline(device, trajectory is not None)
             # 1. Trajectory -> GRN end-to-end GPU route
             if trajectory is not None:
                 from tenex.trajectory import trajectory_grn
@@ -792,14 +822,11 @@ class Pipeline:
 
             expr = normalize_input(data, variable_names=variable_names, sources=sources)
             input_dev = detect_input_device(expr.values)
-            allow_cpu = not isinstance(self._selector, POINT) and not isinstance(
-                self._estimator, MultivariateGaussianTE
-            )
-            allow_multi = not isinstance(self._estimator, (MultivariateGaussianTE, MultivariateHistogramTE))
+            allow_cpu = apple_silicon() or not isinstance(self._selector, POINT)
             resolved = resolve_device(
-                device,
+                "cpu" if metal or group else device,
                 input_device=input_dev,
-                allow_multi=allow_multi,
+                allow_multi=True,
                 allow_cpu=allow_cpu,
                 allow_cuda=True,
                 context="Pipeline",
@@ -810,7 +837,7 @@ class Pipeline:
                 density_override, te_override = _point_estimator_options(self._estimator, self._selector)
                 res = self._selector._run_on_data(
                     expr,
-                    device=resolved,
+                    device=group or (device if automatic_device(device) and resolved.type == "cpu" else resolved),
                     density_override=density_override,
                     te_options_override=te_override,
                     verbose=verbose,
@@ -831,6 +858,7 @@ class Pipeline:
                 return self._run_multi_lag_surrogate(
                     expr,
                     resolved,
+                    metal=metal,
                     keep_scores=keep_scores,
                     keep_statistics=keep_statistics,
                     return_intermediates=return_intermediates,
@@ -850,11 +878,11 @@ class Pipeline:
 
             # 3e. Native Gaussian SurrogateTest
             if isinstance(self._estimator, GaussianTE) and isinstance(self._selector, SurrogateTest):
-                if not resolved.is_cuda:
-                    raise ValueError("Gaussian SurrogateTest requires a CUDA device")
+                if not resolved.is_cuda and not apple_silicon():
+                    raise ValueError("Gaussian SurrogateTest requires CUDA or Apple Silicon")
                 return self._run_gaussian_surrogate(
                     expr,
-                    resolved,
+                    resolved, group=group, metal=metal,
                     keep_scores=keep_scores,
                     keep_statistics=keep_statistics,
                     return_intermediates=return_intermediates,
@@ -895,13 +923,20 @@ class Pipeline:
                     before = gaussian_te.before_work(plan)
                 else:
                     plan(False)
+            # Preserve an unpinned Apple request until histogram states are known.
+            target = group or ("metal" if metal else resolved)
+            if (isinstance(self._estimator, HistogramTE) and resolved.is_cpu
+                    and automatic_device(device) and apple_silicon()):
+                target = "auto"
             with before:
-                scores = self._estimator(expr, device=resolved, profile=profile, verbose=verbose)
+                scores = self._estimator(expr, device=target, profile=profile, verbose=verbose)
             inter = {"te": scores} if return_intermediates else None
             dev = scores.device if workspace is None else resolved.primary
             cur_scores = scores
             for tr in self._pre_transforms:
-                cur_scores = tr(cur_scores, device=dev)
+                on_metal = metal and ((isinstance(tr, CLR) and tr.statistics == "fixed") or
+                                      (isinstance(tr, NetworkDeconvolution) and tr.solve == "library"))
+                cur_scores = tr(cur_scores, device="metal" if on_metal else dev)
                 if inter is not None:
                     inter[tr.name] = cur_scores
             if self._selector is None:
@@ -912,7 +947,7 @@ class Pipeline:
             elif isinstance(self._selector, SurrogateTest):
                 res = self._selector(
                     cur_scores,
-                    device=resolved,
+                    device="metal" if metal else resolved,
                     keep_scores=keep_scores,
                     return_statistics=keep_statistics,
                     verbose=verbose,
@@ -925,7 +960,7 @@ class Pipeline:
             if inter is not None:
                 inter[self._selector.name] = res.grn
             return self._apply_post_transforms(
-                res, dev, return_intermediates=return_intermediates, initial_intermediates=inter
+                res, dev, return_intermediates=return_intermediates, initial_intermediates=inter, metal=metal
             )
 
     run = __call__
@@ -947,6 +982,11 @@ def _held_host_outputs(estimator, expr, resolved, resident: bool = False) -> int
     float64 by default) and the float64 p-values that it returns, for a Gaussian TE on the CPU or on a GPU whose
     outputs go to the host (``resident`` False); 0 when the outputs stay on the device, where the selection plans the
     copies of its rows."""
+    if isinstance(estimator, MultivariateGaussianTE) and resolved.is_cpu:
+        n = int(expr.n_vars)
+        k = n if expr.sources is None else len(np.atleast_1d(expr.sources))
+        return k * n * (2 * _itemsize(estimator.output_dtype, "float32") + 8 * estimator.p_values
+                        + 4 * estimator.deconvolve) + 256 * n
     if not isinstance(estimator, GaussianTE) or (resolved.is_cuda and resident):
         return 0
     n = int(expr.n_vars)

@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 
 #include <string>
 #include <tuple>

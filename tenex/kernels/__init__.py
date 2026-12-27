@@ -11,6 +11,7 @@ Priority (highest first):
   3. Adaptive-SMEM — any b_max, CUDA (with optional bin coarsening)
   4. CPU-Kernel    - native C++ histogram counting on the CPU
   5. Scatter-Add   - retained PyTorch reference (CPU or GPU), explicit request only
+  6. Metal         - Apple silicon, explicit MPS requests only
 """
 
 
@@ -616,9 +617,10 @@ def select_kernel(
 
 def component_exclusions(n_components: int, exclude: Optional[set[str]] = None) -> Optional[set[str]]:
     """The kernels that select_kernel skips for bins of ``n_components`` components for each sample (the K of the bins
-    (n_vars, T, K)): ``exclude`` and every kernel that does not take K components (GEMM-B2 for K > 1). None when
+    (n_vars, T, K)): ``exclude`` and every automatic candidate that cannot take K components. None when
     none is skipped."""
-    names = set(exclude or ()) | {kernel.name for kernel in _REGISTRY if not kernel.supports_components(n_components)}
+    names = set(exclude or ()) | {kernel.name for kernel in _REGISTRY
+                                 if kernel.auto_selectable and not kernel.supports_components(n_components)}
     return names or None
 
 
@@ -641,12 +643,20 @@ def _register_all():
     from tenex.kernels.adaptive_smem import AdaptiveSMEMKernel
     from tenex.kernels.scatter_add import ScatterAddKernel
     from tenex.kernels.cpu_kernel import CPUKernel
+    from tenex.kernels.coreml_binary import CoreMLBinaryKernel
+    from tenex.kernels.metal import MetalBinaryKernel, MetalExactKernel, MetalHistogramKernel
+    from tenex.kernels.mps import MPSKernel
 
     register(GEMMB2Kernel())
     register(FullSMEMKernel())
     register(AdaptiveSMEMKernel())
     register(CPUKernel())
+    register(MetalBinaryKernel())
+    register(MetalHistogramKernel())
+    register(MetalExactKernel())
+    register(CoreMLBinaryKernel())
     register(ScatterAddKernel())  # Selection only; never retries a failed AOT load.
+    register(MPSKernel())
 
 
 _register_all()

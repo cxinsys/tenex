@@ -124,7 +124,7 @@ def test_the_trajectory_copy_counts_the_cpus_of_the_affinity_of_the_process(tmp_
     source.write_text(_HOST_MEMORY_CHECK)
     target = tmp_path / "check"
     # (the system linker first, as the other compiled checks)
-    environment = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    environment = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run([compiler, "-std=c++17", "-O1", "-I", str(CSRC), str(source), "-o", str(target)],
                            env=environment, capture_output=True, text=True, timeout=600)
     assert build.returncode == 0, build.stderr[-4000:]

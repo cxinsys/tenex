@@ -36,7 +36,6 @@ def _heavy(seed=5, n=24, t=2400):
 
 
 def _te(mode, data, sources=None, **options):
-    import tenex as tnx
     from tenex import _hooks
 
     names = np.array([f"g{i}" for i in range(data.shape[0])])
@@ -174,7 +173,6 @@ def test_mixed_plan_pairfree_classes_match_established_path(t, by_classes):
     pair-free call; the Adaptive-SMEM pairs and the GMEM pairs keep their block geometry (256 to 1024 threads), so
     the matrix equals that of the pair-based path with the established kernels. At 1,000 and 2,400 samples (53 and
     67 bins) some classes exceed the shared memory of a block and run in the global workspace."""
-    import tenex as tnx
     from tenex import _hooks
 
     data = _mixed(t=t)
@@ -220,7 +218,6 @@ def test_no_coarsening_above_the_shared_marginals_runs_by_classes(hooks, num_bin
     """Without coarsening, plans whose established overflow kernel would need more shared memory for its marginals
     than a block offers run by classes, which keep no marginals in shared memory, with the bits of the native
     backend (one pair-free call; with a source subset the overflow pairs of the pair-based path)."""
-    import tenex as tnx
 
     data = _many_bins()
     names = np.array([f"g{i}" for i in range(data.shape[0])])
@@ -257,7 +254,6 @@ def test_torch_order_does_not_depend_on_the_shared_memory_of_the_gpu(limit, sour
     """The kernel layout and which pairs replay the Adaptive-SMEM block follow ORDER_SHARED_BYTES (99 KB): on a GPU
     with less shared memory (the test hook shared_memory_limit) the same pairs run the GMEM kernel with the same block
     and layout, so the values equal those of the full shared memory and of the native backend."""
-    import tenex as tnx
     from tenex import _hooks
 
     data = _short()
@@ -283,7 +279,6 @@ def test_torch_order_does_not_depend_on_the_shared_memory_of_the_gpu(limit, sour
 def test_torch_order_on_two_gpus_does_not_depend_on_the_shared_memory(sources):
     """The pair-based partition of several GPUs follows ORDER_SHARED_BYTES too (its warm-up launch takes a pair of
     the shared-memory group)."""
-    import tenex as tnx
     from tenex import _hooks
 
     data = _short()

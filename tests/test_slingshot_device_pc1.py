@@ -84,7 +84,7 @@ def test_shared_pc1_code_matches_host_modules(tmp_path):
         "ob_variants.cpp", "ob_blas_extra.cpp", "ob_lapack_aux.cpp", "ob_lapack_householder.cpp",
         "ob_lapack_bdsdc.cpp", "ob_lapack_gesdd.cpp")]
     target = tmp_path / "pc1_shared_test"
-    env = dict(os.environ, PATH="/usr/bin:/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=os.defpath + os.pathsep + os.environ.get("PATH", ""))
     build = subprocess.run(
         [compiler, "-pthread", "-std=c++17", "-O2", "-ffp-contract=off", "-frounding-math",
          "-I", str(csrc), *map(str, sources), "-o", str(target)],

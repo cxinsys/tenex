@@ -7,7 +7,7 @@
 // tiled_principal_graph_core.h) and every operation is shared host/device arithmetic.
 #pragma once
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 
 #include <cstdint>
 #include <memory>

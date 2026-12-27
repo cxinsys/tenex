@@ -13,6 +13,7 @@ Submodules
 import os as _os
 
 from tenex import inference, io, kernels, pseudotime, te, transforms
+from tenex._cpu_threads import _initialize_cpu_threads, set_cpu_threads
 from tenex._device import SmallDataCUDAWarning
 from tenex._log import is_verbose, set_verbose, verbose_mode
 from tenex.functional import infer_network, transfer_entropy
@@ -39,6 +40,9 @@ from tenex.te import (
 )
 from tenex.trajectory import trajectory_grn
 from tenex.transforms import CLR, NetworkDeconvolution
+
+_initialize_cpu_threads()
+del _initialize_cpu_threads
 
 # Ensure children of os.fork() run host pseudotime loops on the package host pool.
 if hasattr(_os, "register_at_fork"):
@@ -87,6 +91,7 @@ __all__ = [
     "trajectory_grn",
     # Diagnostics & runtime control
     "SmallDataCUDAWarning",
+    "set_cpu_threads",
     "set_verbose",
     "is_verbose",
     "verbose_mode",

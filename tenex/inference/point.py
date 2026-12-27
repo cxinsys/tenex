@@ -67,6 +67,7 @@ from tenex._dtype import host_array
 from tenex._dtype import host_indices
 from tenex._dtype import output_precision
 from tenex._memory_plan import retries_out_of_memory
+from tenex._device import apple_silicon
 from tenex._device_calls import hold_for_call
 from tenex._device_calls import holding_gpus
 
@@ -399,7 +400,7 @@ def check_point_conditions(conditions, n_time):
 @retries_out_of_memory
 def run_point(bins, *, tau=1, segments=None, sources=None, targets=None, devices=(0,), alpha=0.05,
               n_surrogates=100, seed=42, test='paper', shuffle_method='sample', random_stream='bijection',
-              fdr=None, pruning=True, final_test=True, max_steps=None, conditions=None, workers=None):
+              fdr=None, pruning=True, final_test=True, max_steps=None, conditions=None, workers=None, _scan_plan=None, _group=()):
     """POINT on integer bins (n_vars, T) in [0, 256).
 
     sources, targets: variable indices (default: all). segments: start indices of the segments of the series
@@ -448,7 +449,8 @@ def run_point(bins, *, tau=1, segments=None, sources=None, targets=None, devices
     pool = list(range(n)) if sources is None else _variable_indices(sources, n, 'sources')
     tg = list(range(n)) if targets is None else _variable_indices(targets, n, 'targets')
     devices = [int(d) for d in devices]
-    if not devices:
+    host = not devices and apple_silicon() and not getattr(bins, "is_cuda", False)
+    if not devices and not host:
         raise ValueError("devices must name at least one CUDA device")
     cond = check_point_conditions(conditions, T)
     # the call holds its GPUs before any device work (the value checks of CUDA bins included)
@@ -475,6 +477,9 @@ def run_point(bins, *, tau=1, segments=None, sources=None, targets=None, devices
                 seg_len=int(seg_lens[0]) if shuffle_method == 'segment' else 1,
                 n_seg=len(seg_lens) if shuffle_method == 'segment' else L,
                 workers=1 if random_stream == 'shared' else checked['workers'])
+    if host:
+        return _host_point(bins, cond, starts, pool, tg, checked, test, shuffle_method, random_stream,
+                           scan_plan=_scan_plan, group=_group)
     module = native_module()
     if random_stream == 'shared':
         devices = devices[:1]
@@ -696,6 +701,8 @@ class POINTMethod(InferenceMethod):
             check_sources(names, chosen)
             position = {str(name): i for i, name in enumerate(names.tolist())}
             chosen = [position[str(name)] for name in np.atleast_1d(np.asarray(chosen)).tolist()]
+        if devices is None and device is not None and torch.device(device).type == "cpu" and apple_silicon():
+            devices = []
         if devices is None:
             if device is None or torch.device(device).type != 'cuda':
                 raise ValueError("POINT runs on CUDA devices; give a CUDA device or devices")
@@ -724,3 +731,37 @@ class POINTMethod(InferenceMethod):
         details = run_point(bins, tau=tau, segments=segments, sources=chosen, devices=devices, conditions=cond,
                             **options)
         return point_grn(details, names), details
+
+def _host_point(data, conditions, starts, sources, targets, options, test, shuffle, rng,
+                *, gaussian=False, standardize=False, scan_plan=None, group=()):
+    """Prepare the native host inputs and expose the same POINTDetails as the CUDA driver."""
+    from tenex.kernels.cpu_kernel import _load_module
+
+    module = _load_module()
+    if not hasattr(module, "point_host"):
+        raise RuntimeError("Native host POINT requires a rebuilt Apple Silicon wheel")
+    values = torch.as_tensor(data)
+    controls = (torch.empty((0, values.shape[1]), dtype=values.dtype) if conditions is None
+                else torch.as_tensor(conditions))
+    from pathlib import Path
+    root = str(Path(__file__).resolve().parents[1]) if scan_plan is not None else ""
+    records, metal_rows, ml_rows, cpu_rows = module.point_host(
+        values, controls, list(starts), list(sources), list(targets), options["tau"], gaussian, standardize,
+        shuffle == "segment", RANDOM_STREAMS.index(rng), options["seed"], options["n_surrogates"],
+        options["alpha"], test == "max_statistic", options["pruning"], options["final_test"], options["max_steps"],
+        root, group)
+    if metal_rows or ml_rows:
+        scan_plan["first_scan"] = {"metal_targets": metal_rows, "coreml_targets": ml_rows}
+        if cpu_rows:
+            scan_plan["first_scan"]["cpu_targets"] = cpu_rows
+    network, p_values, steps = {}, {}, []
+    for y, selected, p, history in records:
+        network[y] = selected if options["fdr"] is not None or not options["final_test"] or p < options["alpha"] else []
+        if options["final_test"]:
+            p_values[y] = p
+        for stage, group, bits, pv in history:
+            steps.append(POINTStep(y, ("forward", "backward", "final")[stage - 1],
+                                   group if stage == 3 else group[0], bits, pv))
+    if options["fdr"] is not None:
+        network = bh_filter(network, p_values, options["fdr"])
+    return POINTDetails(network, p_values, steps, options["alpha"], test, shuffle, rng)

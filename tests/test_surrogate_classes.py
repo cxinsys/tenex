@@ -1,6 +1,5 @@
 """The pair-free class execution of the torch backend (te_pairfree_classes_launch) gives the TE values of the
 single-launch pair-free Full-SMEM and Adaptive-SMEM kernels bit for bit, and the surrogate test is unchanged."""
-import os
 
 import numpy as np
 import pytest

@@ -8,6 +8,7 @@
 //
 // Ported from LAPACK (modified BSD; Univ. of Tennessee, Univ. of California
 // Berkeley, Univ. of Colorado Denver, NAG Ltd.). See THIRD_PARTY_NOTICES.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

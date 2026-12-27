@@ -239,8 +239,8 @@ def test_the_single_cluster_pc1_of_every_dgesdd_path_has_the_stored_bits(native_
     (the CI runs it without the reference library)."""
     import hashlib
 
-    rows, columns = shape
-    x = np.random.default_rng(rows * 7919 + columns).normal(size=shape)
+    from ._trajectory_inputs import pc1_input
+    x = pc1_input(shape)
     digest = hashlib.sha256()
     for value in native_ext.slingshot_principal_component_native(torch.from_numpy(x), True):
         digest.update(np.ascontiguousarray(value.numpy(), dtype="<f8").tobytes())

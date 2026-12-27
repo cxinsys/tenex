@@ -132,7 +132,6 @@ def test_native_multi_gpu_te_matches_single_gpu_bitwise():
 @pytest.mark.skipif(torch.cuda.device_count() < 2, reason="two CUDA devices required")
 @pytest.mark.parametrize("devices", [[0, 1], [1, 0]])
 def test_native_multi_gpu_engine_matches_single_gpu_on_the_first_device(devices):
-    import tenex as tnx
 
     data = _data(seed=19, n=61, t=541)
     names = np.asarray([f"g{i}" for i in range(data.shape[0])])
@@ -179,7 +178,6 @@ def test_native_multi_gpu_block_binning_matches_single_gpu(options):
 
 @pytest.mark.skipif(torch.cuda.device_count() < 2, reason="two CUDA devices required")
 def test_native_multi_gpu_host_matrix_when_the_first_device_lacks_memory(hooks):
-    import tenex as tnx
 
     data = _data(seed=37, n=29, t=317)
     names = np.asarray([f"g{i}" for i in range(data.shape[0])])

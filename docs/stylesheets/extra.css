@@ -1,102 +1,117 @@
-/* ===========================================================================
-   TENEX brand styling
-   Brand mark: lime-green "TX" icon (#76B900).
-   =========================================================================== */
-
+/* Keep the wordmark visible on the dark header in both color schemes. */
 :root {
-  --tenex-green: #76b900;
-  --tenex-green-dark: #5e9400;
-  --tenex-green-soft: rgba(118, 185, 0, 0.10);
-
-  /* Dark header (FastAPI-style): the header bar and the navigation-tabs row
-     share this dark slate, so they read as one integrated bar. The green TX
-     logo stands out on it; text and icons are white via --md-primary-bg-color. */
-  --md-primary-fg-color:        #1f2229;
+  --tenex-green: #91ce35;
+  --tenex-green-soft: rgba(118, 185, 0, 0.09);
+  --md-primary-fg-color: #1f2229;
   --md-primary-fg-color--light: #2b2f38;
-  --md-primary-fg-color--dark:  #16181d;
-  --md-primary-bg-color:        #ffffff;
-  --md-primary-bg-color--light: rgba(255, 255, 255, 0.7);
-  --md-accent-fg-color:         var(--tenex-green);
+  --md-primary-fg-color--dark: #16181d;
+  --md-primary-bg-color: #fff;
+  --md-primary-bg-color--light: rgba(255, 255, 255, 0.75);
 }
 
-/* Brand green for content links and hover/active states. The header itself is
-   the dark slate defined above (integrated header + tabs, FastAPI-style). */
 [data-md-color-scheme="default"] {
-  --md-accent-fg-color: var(--tenex-green-dark);
-  --md-typeset-a-color: var(--tenex-green-dark);
-}
-[data-md-color-scheme="slate"] {
-  --md-accent-fg-color: var(--tenex-green);
-  --md-typeset-a-color: var(--tenex-green);
+  --md-typeset-a-color: #3c6b08;
+  --md-accent-fg-color: #325700;
 }
 
-/* ---- Header logo (TENEX wordmark, white text on the dark header) ---------- */
+[data-md-color-scheme="slate"] {
+  --md-typeset-a-color: #a8dd57;
+  --md-accent-fg-color: #c7ee87;
+}
+
 .md-header__button.md-logo img {
   height: 1.4rem;
   width: auto;
 }
 
-/* Keep only the logo on the left and push the palette toggle, search, and repo
-   link to the far right. Material's title element is a flex spacer (flex-grow)
-   that normally does this; we keep the spacer but hide its text. */
-.md-header__ellipsis {
-  display: none;
+/* On small screens Material hides the wordmark and shows the site title. */
+@media screen and (min-width: 76.25em) {
+  .md-header__topic:first-child {
+    visibility: hidden;
+  }
 }
 
-/* Integrated dark header + tabs: a thin brand-green line under the tabs row,
-   and a green underline on the active top-level tab. */
 .md-tabs {
-  border-bottom: 0.12rem solid var(--tenex-green);
-}
-.md-tabs__link--active {
-  box-shadow: inset 0 -0.15rem 0 var(--tenex-green);
-  opacity: 1;
+  border-bottom: 0.1rem solid var(--tenex-green);
 }
 
-/* ---- Headings -------------------------------------------------------------- */
-.md-typeset h1 {
-  font-weight: 700;
-  letter-spacing: -0.01em;
+.md-tabs__item--active .md-tabs__link {
+  color: #b8ea72;
+  font-weight: 600;
 }
+
+.md-typeset h1 {
+  color: var(--md-default-fg-color);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-bottom: 0.8em;
+}
+
 .md-typeset h2 {
   font-weight: 600;
   border-bottom: 2px solid var(--tenex-green-soft);
   padding-bottom: 0.25rem;
 }
 
-/* Keep inline code in table cells on a single line (e.g. kernel names like
-   `scatter_add` must not break mid-token across rows in a narrow column). */
-.md-typeset table:not([class]) td code,
-.md-typeset table:not([class]) th code {
-  white-space: nowrap;
+.md-typeset .md-button {
+  margin: 0 0.25rem 0.3rem 0;
+  border-color: var(--md-typeset-a-color);
+  color: var(--md-typeset-a-color);
 }
 
-/* ---- Tables: branded header row + soft zebra striping --------------------- */
+.md-typeset .md-button--primary,
+.md-typeset .md-button:hover,
+.md-typeset .md-button:focus {
+  background-color: var(--md-typeset-a-color);
+  color: var(--md-default-bg-color);
+}
+
+@media screen and (min-width: 45em) {
+  .md-typeset .grid.cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media screen and (max-width: 30em) {
+  .md-typeset .md-button {
+    width: 100%;
+    margin-right: 0;
+    text-align: center;
+  }
+}
+
+.md-typeset .grid.cards > ul > li {
+  display: flex;
+  flex-direction: column;
+  border-top: 0.15rem solid var(--tenex-green);
+}
+
+.md-typeset .grid.cards > ul > li > p:last-child {
+  margin-top: auto;
+}
+
 .md-typeset table:not([class]) th {
-  background-color: var(--tenex-green);
-  color: #ffffff;
+  background-color: #314021;
+  color: #fff;
   font-weight: 600;
 }
+
+.md-typeset table:not([class]) td code,
+.md-typeset table:not([class]) th code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .md-typeset table:not([class]) tr:nth-child(even) {
   background-color: var(--tenex-green-soft);
 }
 
-/* ---- Navigation: brand-colored active / hover items ---------------------- */
 .md-nav__link--active,
 .md-nav__link:hover,
 .md-nav__link:focus {
-  color: var(--tenex-green-dark);
-}
-[data-md-color-scheme="slate"] .md-nav__link--active,
-[data-md-color-scheme="slate"] .md-nav__link:hover,
-[data-md-color-scheme="slate"] .md-nav__link:focus {
-  color: var(--tenex-green);
+  color: var(--md-typeset-a-color);
 }
 
-/* ---- Inline code + admonition accent -------------------------------------- */
-.md-typeset code {
-  border-radius: 0.2rem;
-}
 .md-typeset .admonition.note,
 .md-typeset details.note {
   border-left-color: var(--tenex-green);

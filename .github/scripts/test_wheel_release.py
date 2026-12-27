@@ -2,10 +2,27 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from generate_index import generate
-from wheel_release import check_ref, verify
+from wheel_release import (LICENSE_FILES, ROOT, check_ref, distribution_variant, prepare_bundle,
+                           verify, verify_layout, verify_licenses)
+
+
+def license_metadata():
+    return "License-Expression: Apache-2.0 AND MPL-2.0\n" + "".join(
+        f"License-File: {name}\n" for name in LICENSE_FILES
+    )
+
+
+def license_payload(prefix, license_dir):
+    files = {license_dir + name: (ROOT / name).read_bytes() for name in LICENSE_FILES}
+    files[prefix + "tenex/THIRD_PARTY_NOTICES"] = (ROOT / "tenex/THIRD_PARTY_NOTICES").read_bytes()
+    for path in (ROOT / "tenex/csrc/third_party").rglob("*"):
+        if path.is_file():
+            files[prefix + path.relative_to(ROOT).as_posix()] = path.read_bytes()
+    return files
 
 
 def release(version, *names):
@@ -28,7 +45,10 @@ class ReleaseTests(unittest.TestCase):
             path = Path(tmp) / "tnx-0.2.0-cp310-cp310-win_amd64.whl"
             with ZipFile(path, "w") as archive:
                 archive.writestr("tenex/__init__.py", b'__version__ = "0.2.0"\r\n')
-                archive.writestr("tnx-0.2.0.dist-info/METADATA", "Name: tnx\r\nVersion: 0.2.0\r\n")
+                meta = "Name: tnx\nVersion: 0.2.0\n" + license_metadata()
+                archive.writestr("tnx-0.2.0.dist-info/METADATA", meta.replace("\n", "\r\n"))
+                for name, data in license_payload("", "tnx-0.2.0.dist-info/licenses/").items():
+                    archive.writestr(name, data)
             verify(path, "0.2.0", "cpu")
             with self.assertRaises(ValueError):
                 verify(path, "0.1.0", "cpu")
@@ -39,9 +59,90 @@ class ReleaseTests(unittest.TestCase):
             for source, metadata in [("0.2.0", "0.1.0"), ("0.1.0", "0.2.0")]:
                 with ZipFile(path, "w") as archive:
                     archive.writestr("tenex/__init__.py", f'__version__ = "{source}"')
-                    archive.writestr("tnx.dist-info/METADATA", f"Name: tnx\nVersion: {metadata}\n")
-                with self.assertRaises(ValueError):
+                    archive.writestr("tnx.dist-info/METADATA", f"Name: tnx\nVersion: {metadata}\n" + license_metadata())
+                    for name, data in license_payload("", "tnx.dist-info/licenses/").items():
+                        archive.writestr(name, data)
+                with self.assertRaisesRegex(ValueError, "disagree"):
                     verify(path, "0.2.0", "cpu")
+
+    def test_portable_distribution(self):
+        meta = b'Requires-Dist: numpy>=1.26\nRequires-Dist: pytest; extra == "dev"\n'
+        verify_layout(meta, ["tnx-1/tenex/__init__.py", "tnx-1/docs/index.md"], prefix="tnx-1/")
+        verify_layout(meta, ["tnx.libs/runtime.so", "tnx.dist-info/RECORD"], dist_info="tnx.dist-info")
+        for path in ("local/results.csv", "tenex/../input.npy", "tenex/data.tenex_cache",
+                     "tenex/__pycache__/test.pyc", "tenex/runs.jsonl", "tenex/old.whl"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "distribution path"):
+                verify_layout(meta, [path])
+        for spec in ("numpy @ file:local", "torch @ https://example.org/package.whl", "numpy-extra",
+                     'pandas; sys_platform == "linux"', 'test @ file:relative; extra == "dev"'):
+            with self.subTest(spec=spec), self.assertRaisesRegex(ValueError, "dependency"):
+                verify_layout(meta + f"Requires-Dist: {spec}\n".encode(), [])
+
+    def test_distribution_retains_matching_notices_and_mpl_headers(self):
+        prefix = "tnx-0.2.0/"
+        files = license_payload(prefix, prefix)
+        metadata = license_metadata().encode()
+
+        def check(meta=metadata):
+            verify_licenses(meta, files.__getitem__, prefix, prefix, files)
+
+        check()
+        for name in ("NOTICE", "tenex/THIRD_PARTY_NOTICES", "tenex/csrc/third_party/eigen/Eigen/Core",
+                     "tenex/csrc/third_party/spectra/Spectra/MatOp/internal/ArnoldiOp.h"):
+            with self.subTest(name=name):
+                original = files.pop(prefix + name)
+                with self.assertRaisesRegex(ValueError, "Missing distribution file"):
+                    check()
+                files[prefix + name] = b"stale"
+                with self.assertRaisesRegex(ValueError, "differs from source"):
+                    check()
+                files[prefix + name] = original
+        for stale in ("tenex/csrc/third_party/spectra/Spectra/GenEigsSolver.h", "tenex/_vendor/libopenblas.so"):
+            with self.subTest(stale=stale):
+                files[prefix + stale] = b"old build"
+                with self.assertRaisesRegex(ValueError, "Unexpected third-party files"):
+                    check()
+                del files[prefix + stale]
+        for bad in (metadata.replace(b"Apache-2.0", b"MIT"), metadata.replace(b"MPL-2.0", b"MIT"),
+                    metadata.replace(b"License-File: NOTICE", b"")):
+            with self.assertRaisesRegex(ValueError, "License-"):
+                check(bad)
+
+    def test_public_wheel_variants(self):
+        for tag in ("macosx_11_0_arm64", "macosx_10_15_x86_64", "win_amd64",
+                    "manylinux_2_27_x86_64.manylinux_2_28_x86_64"):
+            self.assertEqual(distribution_variant(f"tnx-1.2.3-cp312-cp312-{tag}.whl", "1.2.3"), "cpu")
+        for wrong in ("tnx-1.2.4-cp312-cp312-win_amd64.whl", "tnx-1.2.3+applete-cp313-cp313-macosx_11_0_arm64.whl",
+                      "tnx-1.2.3-cp313-cp312-win_amd64.whl", "tnx-1.2.3-cp313-cp313-linux_x86_64.whl",
+                      "tnx-1.2.3.tar.gz.old", "unrelated.zip"):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                distribution_variant(wrong, "1.2.3")
+
+    @patch("wheel_release.verify")
+    def test_publication_channels(self, verify_package):
+        cpu = "tnx-1.2.3-cp310-cp310-win_amd64.whl"
+        source = "tnx-1.2.3.tar.gz"
+        gpu = "tnx-1.2.3+pt212cu132-cp310-cp310-manylinux_2_28_x86_64.whl"
+        with TemporaryDirectory() as tmp:
+            github, pypi = Path(tmp) / "github", Path(tmp) / "pypi"
+            github.mkdir()
+            (github / cpu).write_bytes(b"cpu")
+            with self.assertRaisesRegex(ValueError, "source archive"):
+                prepare_bundle(github, "1.2.3", pypi)
+            (github / source).write_bytes(b"sdist")
+            with self.assertRaisesRegex(ValueError, "CUDA"):
+                prepare_bundle(github, "1.2.3", pypi)
+            prepare_bundle(github, "1.2.3", Path(tmp) / "preview", cpu_only=True)
+            (github / "SHA256SUMS").unlink()
+            (github / gpu).write_bytes(b"cuda")
+            with self.assertRaisesRegex(ValueError, "CUDA"):
+                prepare_bundle(github, "1.2.3", pypi, cpu_only=True)
+            prepare_bundle(github, "1.2.3", pypi)
+            self.assertEqual({f.name for f in pypi.iterdir()}, {cpu, source})
+            self.assertEqual((pypi / cpu).read_bytes(), b"cpu")
+            verify_package.assert_any_call(github / gpu, "1.2.3", "pt212cu132")
+            manifest = (github / "SHA256SUMS").read_text().splitlines()
+            self.assertEqual({line.split()[1] for line in manifest}, {cpu, source, gpu})
 
     def test_version_and_accelerator_indexes_are_disjoint(self):
         previous = "tnx-0.1.0+pt211cu128-cp312-cp312-linux_x86_64.whl"

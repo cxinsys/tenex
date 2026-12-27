@@ -1,8 +1,6 @@
 """Base-install calls must not discover optional reference configuration."""
 import builtins
 import importlib
-import os
-from pathlib import Path
 import subprocess
 import sys
 
@@ -72,7 +70,7 @@ def test_wrong_preloaded_cuda_provider_is_rejected(monkeypatch, tmp_path):
     loader = importlib.import_module("tenex.pseudotime._ext")
     class Dladdr:
         def __call__(self, address, info):
-            info._obj.filename = b"/usr/local/cuda/lib64/libcusolver.so.12"
+            info._obj.filename = bytes(tmp_path / "external" / "libcusolver.so.12")
             return 1
     monkeypatch.setattr(loader.ctypes, "CDLL", lambda *args, **kwargs: SimpleNamespace(dladdr=Dladdr()))
     module = SimpleNamespace(_cuda_library_addresses=lambda: {"cusolver": 123})

@@ -5,6 +5,7 @@
 // THIRD_PARTY_NOTICES.
 // System and project headers first, so that only this file's kernels get the
 // target attribute (no inline function of a shared header is compiled for it).
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(TNX_DISABLE_X86_SIMD)
 #include <cmath>
 #include <immintrin.h>
 
@@ -27,4 +28,5 @@ const KernelTable kAvx2Kernels = {&isa_avx2::chain, &isa_avx2::gemv_n_4x4, &isa_
 }  // namespace tnx_ob033
 #if defined(__clang__)
 #pragma clang attribute pop
+#endif
 #endif

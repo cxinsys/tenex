@@ -4,17 +4,25 @@
 // factorization per target and one forward substitution per source. The function of the pair values (log1p of the
 // TE) is that of gaussian_te_fixed_math.h, so the bits do not depend on the host. library_math takes that of the C
 // library instead (whose last bits can differ between hosts).
-#include <torch/extension.h>
+#include "torch_bindings.h"
+#include "apple_device.h"  // platform-independent declarations for optional shared views
 #include <ATen/Parallel.h>
+#if defined(__APPLE__) && defined(__aarch64__)
+#include <arm_neon.h>
+#include "host_pool.h"
+#include <exception>
+#endif
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "degenerate_field.h"
 #include "gaussian_te_bartlett.h"
 #include "gaussian_te_common.h"
 #include "gaussian_te_fixed_math.h"
@@ -23,6 +31,32 @@
 namespace {
 
 using gaussian_te::kMaxConditioning;
+
+// Apple Clang builds without OpenMP compile at::parallel_for into a serial
+// loop. Use the package pool for independent rows of the large pair blocks.
+template<class F>
+void pair_rows(int64_t begin, int64_t end, int64_t grain, const F& fn) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    if (end - begin <= grain) return fn(begin, end);
+    struct Job {
+        const F& body;
+        std::mutex lock;
+        std::exception_ptr error;
+    } job{fn, {}, {}};
+    tnx_host::run_loop(begin, end, grain, at::get_num_threads(),
+        [](void* ptr, int64_t lo, int64_t hi) {
+            auto& j = *static_cast<Job*>(ptr);
+            try { j.body(lo, hi); }
+            catch (...) {
+                std::lock_guard<std::mutex> lock(j.lock);
+                if (!j.error) j.error = std::current_exception();
+            }
+        }, &job);
+    if (job.error) std::rethrow_exception(job.error);
+#else
+    at::parallel_for(begin, end, grain, fn);
+#endif
+}
 
 std::vector<int64_t> segment_starts(const torch::Tensor& starts, int64_t time) {
     TORCH_CHECK(starts.device().is_cpu() && starts.dim() == 1 && starts.numel() >= 1,
@@ -47,25 +81,35 @@ std::vector<int64_t> sample_times(const std::vector<int64_t>& starts, int64_t ti
     return out;
 }
 
+struct SegmentScale {
+    double mean, sd;
+    double apply(double value) const { return sd > 0.0 ? (value - mean) / sd : 0.0; }
+};
+
+SegmentScale segment_scale(const double *x, int64_t a, int64_t b, int64_t stride = 1) {
+    double mean = 0.0, lo = x[a * stride], hi = x[a * stride];
+    for (int64_t t = a; t < b; ++t) {
+        mean += x[t * stride];
+        lo = std::min(lo, x[t * stride]);
+        hi = std::max(hi, x[t * stride]);
+    }
+    mean /= double(b - a);
+    double var = 0.0;
+    for (int64_t t = a; t < b; ++t) var += (x[t * stride] - mean) * (x[t * stride] - mean);
+    var /= double(b - a);
+    // a segment whose values are all equal is constant: sd = 0 (gaussian_te::segment_sd)
+    const double sd = gaussian_te::segment_sd(var, lo, hi);
+    return {mean, sd};
+}
+
 void standardize_segments(double* data, int64_t rows, int64_t time, const std::vector<int64_t>& starts) {
     at::parallel_for(0, rows, 1, [&](int64_t r0, int64_t r1) {
         for (int64_t r = r0; r < r1; ++r)
             for (size_t i = 0; i < starts.size(); ++i) {
                 const int64_t a = starts[i], b = (i + 1 < starts.size()) ? starts[i + 1] : time;
                 double* x = data + r * time;
-                double mean = 0.0, lo = x[a], hi = x[a];
-                for (int64_t t = a; t < b; ++t) {
-                    mean += x[t];
-                    lo = std::min(lo, x[t]);
-                    hi = std::max(hi, x[t]);
-                }
-                mean /= double(b - a);
-                double var = 0.0;
-                for (int64_t t = a; t < b; ++t) var += (x[t] - mean) * (x[t] - mean);
-                var /= double(b - a);
-                // a segment whose values are all equal is constant: sd = 0 (gaussian_te::segment_sd)
-                const double sd = gaussian_te::segment_sd(var, lo, hi);
-                for (int64_t t = a; t < b; ++t) x[t] = sd > 0.0 ? (x[t] - mean) / sd : 0.0;
+                const auto scale = segment_scale(x, a, b);
+                for (int64_t t = a; t < b; ++t) x[t] = scale.apply(x[t]);
             }
     });
 }
@@ -93,6 +137,37 @@ inline double centered_variance(double variance, double mean) {
 
 // out[i * rb + j] = sum_s a[i][s] b[j][s] / n
 void moments(const double* a, int64_t ra, const double* b, int64_t rb, int64_t n, double* out) {
+#if defined(__APPLE__) && defined(__aarch64__)
+    // Consecutive lanes represent independent targets. Transpose eight at a
+    // time and preserve the exact sample order, with no fused multiply-add.
+    if (ra >= 32 && rb >= 8 && n >= 16 && n <= 65536) {
+        pair_rows(0, rb / 8, 1, [&](int64_t first, int64_t last) {
+            std::vector<double> block(8*n);
+            for (int64_t j = first*8; j < last*8; j += 8) {
+                for (int64_t s = 0; s < n; ++s)
+                    for (int k = 0; k < 8; ++k) block[8*s+k] = b[(j+k)*n+s];
+                for (int64_t i = 0; i < ra; ++i) {
+                    float64x2_t sums[4] = {};
+                    for (int64_t s = 0; s < n; ++s) {
+                        const auto x = vdupq_n_f64(a[i*n+s]);
+                        for (int k = 0; k < 4; ++k)
+                            sums[k] = vaddq_f64(sums[k], vmulq_f64(x, vld1q_f64(block.data()+8*s+2*k)));
+                    }
+                    for (int k = 0; k < 4; ++k)
+                        vst1q_f64(out+i*rb+j+2*k, vdivq_f64(sums[k], vdupq_n_f64(double(n))));
+                }
+            }
+        });
+        if (rb % 8 == 0) return;
+        for (int64_t i = 0; i < ra; ++i)
+            for (int64_t j = rb - rb%8; j < rb; ++j) {
+                double v = 0;
+                for (int64_t s = 0; s < n; ++s) v += a[i*n+s] * b[j*n+s];
+                out[i*rb+j] = v / double(n);
+            }
+        return;
+    }
+#endif
     at::parallel_for(0, ra, 1, [&](int64_t i0, int64_t i1) {
         for (int64_t i = i0; i < i1; ++i)
             for (int64_t j = 0; j < rb; ++j) {
@@ -110,10 +185,14 @@ void unstandardized_pairs(const std::vector<double>& x, int64_t time, const std:
                           const int64_t* src, std::vector<double>& Cb, int64_t mc, bool library_math, double* te_p,
                           double* pc_p, double* pv_p, int64_t n);
 
-std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
+template<class Cross>
+std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute_impl(
         torch::Tensor data, torch::Tensor conditions, torch::Tensor starts_t, torch::Tensor sources_t,
         int64_t tau, int64_t history, bool standardize, int64_t history_step, torch::Tensor source_lags,
-        bool library_math, int64_t target_block, const std::vector<torch::Tensor>& buffers) {
+        bool library_math, int64_t target_block, const std::vector<torch::Tensor>& buffers,
+        const Cross& cross_moments,
+        const apple_te::MomentPlan *plan = nullptr) {
+    TORCH_CHECK(standardize || cross_moments.is_none(), "cross moments require standardized segments");
     TORCH_CHECK(data.device().is_cpu() && data.dim() == 2 && data.scalar_type() == torch::kFloat64,
                 "data must be a 2-D float64 CPU tensor (variables x time)");
     TORCH_CHECK(conditions.device().is_cpu() && conditions.dim() == 2 && conditions.scalar_type() == torch::kFloat64,
@@ -151,28 +230,106 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
     for (int64_t i = 0; i < ns; ++i) TORCH_CHECK(src[i] >= 0 && src[i] < n, "source index out of range");
     const int64_t k = history, mc = 2 * m, q = k + mc;
     TORCH_CHECK(q <= kMaxConditioning, "conditioning set too large");
-    const std::vector<int64_t> ts = sample_times(starts, time, tau, lead);
-    const int64_t nv = ns * l;                               // source rows: the lags of each source, in order
-    const int64_t N = int64_t(ts.size());
+    // Metal gathers contiguous runs within each contributing segment. Skip
+    // the O(time) sample index and the standardized copy of the full series.
+    struct Span { int64_t begin, end, count; };
+    std::vector<Span> spans;
+    std::vector<int64_t> ts;
+    int64_t N = 0;
+    if (plan) {
+        for (size_t j = 0; j < starts.size(); ++j) {
+            const int64_t a = starts[j], b = j + 1 < starts.size() ? starts[j + 1] : time;
+            if (b - a <= lead + tau) continue;
+            spans.push_back({a, b, b - a - lead - tau});
+            N += spans.back().count;
+        }
+    } else {
+        ts = sample_times(starts, time, tau, lead);
+        N = int64_t(ts.size());
+    }
+    const int64_t nv = ns * l;
     TORCH_CHECK(N > q + l + 1, "too few samples for the conditioning set: ", N, " samples, ", q + l, " regressors");
 
-    const torch::Tensor data_c = data.contiguous(), cond_c = conditions.contiguous();
-    std::vector<double> x(data_c.data_ptr<double>(), data_c.data_ptr<double>() + n * time);
-    std::vector<double> c(m * time);
-    if (m) std::copy(cond_c.data_ptr<double>(), cond_c.data_ptr<double>() + m * time, c.begin());
-    if (standardize) {
-        standardize_segments(x.data(), n, time, starts);
-        if (m) standardize_segments(c.data(), m, time, starts);
-    }
-    std::vector<double> S(nv * N), Cb(std::max<int64_t>(mc, 1) * N);
-    for (int64_t i = 0; i < ns; ++i)
-        for (int64_t a = 0; a < l; ++a)
-            for (int64_t s = 0; s < N; ++s) S[(i * l + a) * N + s] = x[src[i] * time + ts[s] - lag[a]];
-    for (int64_t r = 0; r < m; ++r)
-        for (int64_t s = 0; s < N; ++s) {
-            Cb[r * N + s] = c[r * time + ts[s] + tau];
-            Cb[(m + r) * N + s] = c[r * time + ts[s]];
+    bool reuse_current = plan && l == 1 && lag[0] == 0 && ns == n;
+    for (int64_t i = 0; reuse_current && i < ns; ++i) reuse_current = src[i] == i;
+    std::vector<SegmentScale> scales;
+    std::vector<double> x, c;
+    const auto *raw = data.data_ptr<double>();
+    const auto rs = data.stride(0), cs = data.stride(1);
+    const auto grain = std::max<int64_t>(1, 32768 / time);
+    if (plan) {
+        // Every variable is a target. Compute its scales once even when the
+        // source list is filtered, reordered, or contains several lags.
+        scales.resize(n * spans.size());
+        pair_rows(0, n, grain, [&](int64_t lo, int64_t hi) {
+            for (int64_t r = lo; r < hi; ++r)
+                for (size_t j = 0; j < spans.size(); ++j)
+                    scales[r * spans.size() + j] =
+                        segment_scale(raw + r*rs, spans[j].begin, spans[j].end, cs);
+        });
+    } else {
+        const auto data_c = data.contiguous(), cond_c = conditions.contiguous();
+        x.assign(data_c.data_ptr<double>(), data_c.data_ptr<double>() + n * time);
+        if (m) c.assign(cond_c.data_ptr<double>(), cond_c.data_ptr<double>() + m * time);
+        if (standardize) {
+            standardize_segments(x.data(), n, time, starts);
+            if (m) standardize_segments(c.data(), m, time, starts);
         }
+    }
+    const int64_t block = std::min<int64_t>(n, target_block);
+    std::vector<double> host_source, Cb(mc * N);
+    apple_te::MomentPlan::Views views;
+    if (plan) {
+        TORCH_CHECK(nv <= INT_MAX && block <= INT_MAX && N < INT_MAX - 512, "Gaussian group too large");
+        views = plan->prepare(int(nv), int(block), int(N), int(k), reuse_current);
+    }
+    double *S = views.source;
+    if (!S) {
+        host_source.resize(nv * N);
+        S = host_source.data();
+    }
+    auto gather = [&](int64_t offset, int64_t count, double *dst, int64_t shift, bool sources = false) {
+        pair_rows(0, count, grain, [&](int64_t lo, int64_t hi) {
+            for (int64_t r = lo; r < hi; ++r) {
+                const int64_t index = sources ? src[r / l] : offset + r;
+                const int64_t delta = sources ? -lag[r % l] : shift;
+                const double *row = raw + index * rs;
+                double *out = dst + r * N;
+                for (size_t j = 0; j < spans.size(); ++j) {
+                    const auto& span = spans[j];
+                    const auto scale = scales[index * spans.size() + j];
+                    const double *in = row + (span.begin + lead + delta) * cs;
+                    for (int64_t t = 0; t < span.count; ++t) *out++ = scale.apply(in[t * cs]);
+                }
+            }
+        });
+    };
+    if (plan) {
+        gather(0, nv, S, 0, true);
+        for (int64_t r = 0; r < m; ++r) {
+            const auto *row = conditions.data_ptr<double>() + r * conditions.stride(0);
+            const auto stride = conditions.stride(1);
+            auto *future = Cb.data() + r * N;
+            auto *current = future + m * N;
+            for (const auto& span : spans) {
+                const auto scale = segment_scale(row, span.begin, span.end, stride);
+                for (int64_t s = 0; s < span.count; ++s) {
+                    const auto t = span.begin + lead + s;
+                    *future++ = scale.apply(row[(t + tau) * stride]);
+                    *current++ = scale.apply(row[t * stride]);
+                }
+            }
+        }
+    } else {
+        for (int64_t i = 0; i < ns; ++i)
+            for (int64_t a = 0; a < l; ++a)
+                for (int64_t s = 0; s < N; ++s) S[(i * l + a) * N + s] = x[src[i] * time + ts[s] - lag[a]];
+        for (int64_t r = 0; r < m; ++r)
+            for (int64_t s = 0; s < N; ++s) {
+                Cb[r * N + s] = c[r * time + ts[s] + tau];
+                Cb[(m + r) * N + s] = c[r * time + ts[s]];
+            }
+    }
     // A mapped call provides the three writable output matrices, including any temporary
     // float64 work arrays. Keep the usual allocation for calls without supplied buffers.
     TORCH_CHECK(buffers.empty() || buffers.size() == 3, "expected three Gaussian output buffers");
@@ -186,17 +343,17 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
     if (!standardize) {
         // one intercept over the whole series (segment_standardize=False): the residuals in the space of the samples
         // (unstandardized_pairs), so that offsets between the segments far above the spread cost no digits
-        unstandardized_pairs(x, time, ts, tau, k, history_step, S, ns, l, src, Cb, mc, library_math,
+        unstandardized_pairs(x, time, ts, tau, k, history_step, host_source, ns, l, src, Cb, mc, library_math,
                              te.data_ptr<double>(), pc.data_ptr<double>(), pv.data_ptr<double>(), n);
         return {te, pc, pv, N};
     }
     std::vector<double> mS(nv), mC(std::max<int64_t>(mc, 1));  // row means before centering
-    center_rows(S.data(), nv, N, mS.data());
+    center_rows(S, nv, N, mS.data());
     if (mc) center_rows(Cb.data(), mc, N, mC.data());
     std::vector<double> CC(mc * mc), SC(nv * mc), vS(nv), SS(l > 1 ? ns * l * l : 0);
     if (mc) {
         moments(Cb.data(), mc, Cb.data(), mc, N, CC.data());
-        moments(S.data(), nv, Cb.data(), mc, N, SC.data());
+        moments(S, nv, Cb.data(), mc, N, SC.data());
         for (int64_t a = 0; a < mc; ++a) CC[a * mc + a] = centered_variance(CC[a * mc + a], mC[a]);
     }
     at::parallel_for(0, nv, 1, [&](int64_t i0, int64_t i1) {
@@ -209,7 +366,7 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
     if (l > 1)                                               // covariances among the lags of each source
         for (int64_t i = 0; i < ns; ++i) {
             double* ss = SS.data() + i * l * l;
-            moments(S.data() + i * l * N, l, S.data() + i * l * N, l, N, ss);
+            moments(S + i * l * N, l, S + i * l * N, l, N, ss);
             for (int64_t a = 0; a < l; ++a) ss[a * l + a] = centered_variance(ss[a * l + a], mS[i * l + a]);
         }
 
@@ -218,55 +375,95 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
     double* pv_p = pv.data_ptr<double>();
     // the targets of one block (their series, centered rows and moments with the sources): the plan of the call
     // (gaussian_te.cpu_host_plan) sets it, and each target reads only its own rows, so the block changes no value
-    const int64_t block = std::min<int64_t>(n, target_block);
-    std::vector<double> F, P, FC, PC, SF, SP, mF, mP;
+    const int64_t first = reuse_current ? 1 : 0;
+    // Store future and history panels directly in their GPU-visible slots.
+    double *F = views.future;
+    double *SF = views.last_product;
+    std::vector<double> future_storage, past_storage, FC, PC, sf_storage, sp_storage, mF, mP;
+    double *P = views.past;
+    double *SP = views.past_products;
+    if (!P && k > first) {
+        past_storage.resize((k - first) * block * N);
+        P = past_storage.data();
+    }
+    if (!SP) {
+        sp_storage.resize(k * nv * block);
+        SP = sp_storage.data();
+    }
+    if (!SF) {
+        sf_storage.resize(nv * block);
+        SF = sf_storage.data();
+    }
+    if (!F) {
+        future_storage.resize(block * N);
+        F = future_storage.data();
+    }
     for (int64_t g0 = 0; g0 < n; g0 += block) {
         const int64_t nb = std::min(block, n - g0);
-        F.assign(nb * N, 0.0);
-        P.assign(k * nb * N, 0.0);
-        for (int64_t gl = 0; gl < nb; ++gl) {
+        auto past = [&](int64_t j) {
+            return j < first ? S + g0 * N : P + (j - first) * nb * N;
+        };
+        if (plan) {
+            gather(g0, nb, F, tau);
+            for (int64_t j = first; j < k; ++j) gather(g0, nb, past(j), -j * history_step);
+        } else for (int64_t gl = 0; gl < nb; ++gl) {
             const double* xg = x.data() + (g0 + gl) * time;
             for (int64_t s = 0; s < N; ++s) {
                 F[gl * N + s] = xg[ts[s] + tau];
-                for (int64_t j = 0; j < k; ++j) P[(j * nb + gl) * N + s] = xg[ts[s] - j * history_step];
+                for (int64_t j = first; j < k; ++j) past(j)[gl * N + s] = xg[ts[s] - j * history_step];
             }
         }
         mF.assign(nb, 0.0);
         mP.assign(k * nb, 0.0);
-        center_rows(F.data(), nb, N, mF.data());
-        center_rows(P.data(), k * nb, N, mP.data());
-        SF.assign(nv * nb, 0.0);
-        SP.assign(k * nv * nb, 0.0);
-        moments(S.data(), nv, F.data(), nb, N, SF.data());
-        for (int64_t j = 0; j < k; ++j) moments(S.data(), nv, P.data() + j * nb * N, nb, N, SP.data() + j * nv * nb);
+        center_rows(F, nb, N, mF.data());
+        if (k > first) center_rows(P, (k - first) * nb, N, mP.data() + first * nb);
+        // Staged backends supply only the two large products. The synchronous
+        // callback may not retain views of the vectors beyond this block.
+        auto cross = [&](double* y, double* result, int source_row = -1) {
+            if (plan) {
+                plan->run(S, y, result, int(nv), int(nb), int(N), source_row);
+            } else if (cross_moments.is_none()) {
+                moments(S, nv, y, nb, N, result);
+            } else {
+                cross_moments(torch::from_blob(S, {nv, N}, opts),
+                              torch::from_blob(y, {nb, N}, opts),
+                              torch::from_blob(result, {nv, nb}, opts));
+            }
+        };
+        // Run F last when SF aliases the Metal scratch result. All consumers
+        // below join before the following panel can overwrite that buffer.
+        if (!views.last_product) cross(F, SF);
+        for (int64_t j = 0; j < k; ++j)
+            cross(past(j), SP + j * nv * nb, j < first ? int(g0) : -1);
+        if (views.last_product) cross(F, SF);
         FC.assign(nb * std::max<int64_t>(mc, 1), 0.0);
         PC.assign(k * nb * std::max<int64_t>(mc, 1), 0.0);
         if (mc) {
-            moments(F.data(), nb, Cb.data(), mc, N, FC.data());
-            for (int64_t j = 0; j < k; ++j) moments(P.data() + j * nb * N, nb, Cb.data(), mc, N, PC.data() + j * nb * mc);
+            moments(F, nb, Cb.data(), mc, N, FC.data());
+            for (int64_t j = 0; j < k; ++j) moments(past(j), nb, Cb.data(), mc, N, PC.data() + j * nb * mc);
         }
-        at::parallel_for(0, nb, 1, [&](int64_t l0, int64_t l1) {
+        pair_rows(0, nb, 2, [&](int64_t l0, int64_t l1) {
             double A[kMaxConditioning * kMaxConditioning], bF[kMaxConditioning], wF[kMaxConditioning],
                 bS[kMaxConditioning], wS[kMaxConditioning];
             int keep[kMaxConditioning];
             for (int64_t gl = l0; gl < l1; ++gl) {
                 const int64_t g = g0 + gl;
-                const double* f = F.data() + gl * N;
+                const double* f = F + gl * N;
                 double vF = 0.0;
                 for (int64_t s = 0; s < N; ++s) vF += f[s] * f[s];
                 vF = centered_variance(vF / double(N), mF[gl]);
                 for (int64_t i = 0; i < k; ++i) {
-                    const double* pi = P.data() + (i * nb + gl) * N;
+                    const double* pi = past(i) + gl * N;
                     double v = 0.0;
                     for (int64_t s = 0; s < N; ++s) v += f[s] * pi[s];
                     bF[i] = v / double(N);
                     for (int64_t j = 0; j <= i; ++j) {
-                        const double* pj = P.data() + (j * nb + gl) * N;
+                        const double* pj = past(j) + gl * N;
                         double w = 0.0;
                         for (int64_t s = 0; s < N; ++s) w += pi[s] * pj[s];
                         A[i * q + j] = A[j * q + i] = w / double(N);
                     }
-                    A[i * q + i] = centered_variance(A[i * q + i], mP[i * nb + gl]);
+                    A[i * q + i] = centered_variance(A[i * q + i], i < first ? mS[g] : mP[i * nb + gl]);
                     for (int64_t cc = 0; cc < mc; ++cc) A[i * q + k + cc] = A[(k + cc) * q + i] = PC[(i * nb + gl) * mc + cc];
                 }
                 for (int64_t a = 0; a < mc; ++a) {
@@ -337,6 +534,42 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
 // The host-independent functions of gaussian_te_fixed_math.h on every element of a float64 CPU tensor, for the
 // tests of their accuracy: name 'log1p' (the TE of the pair values and the analytic p-values), 'exp' (the analytic
 // p-values) or 'expm1' (the R^2 of the Gaussian surrogate test).
+std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, int64_t> compute(
+        torch::Tensor data, torch::Tensor conditions, torch::Tensor starts_t, torch::Tensor sources_t,
+        int64_t tau, int64_t history, bool standardize, int64_t history_step, torch::Tensor source_lags,
+        bool library_math, int64_t target_block, const std::vector<torch::Tensor>& buffers,
+        const pybind11::object& cross_moments) {
+#ifdef TENEX_APPLE_NETWORK
+    if (pybind11::isinstance<pybind11::tuple>(cross_moments)) {
+        struct Group {
+            std::string root;
+            std::vector<std::string> devices;
+            apple_te::MomentPlan plan;
+            bool is_none() const { return false; }
+            void operator()(torch::Tensor a, torch::Tensor b, torch::Tensor out) const {
+                TORCH_CHECK(a.size(0) <= INT_MAX && b.size(0) <= INT_MAX && a.size(1) < INT_MAX - 512,
+                            "Gaussian group too large");
+                apple_te::grouped_cross(root, devices, a.data_ptr<double>(), b.data_ptr<double>(),
+                                        out.data_ptr<double>(), a.size(0), b.size(0), a.size(1), true);
+            }
+        };
+        Group group;
+        auto args = cross_moments.cast<pybind11::tuple>();
+        TORCH_CHECK(args.size() == 2, "expected Metal root and memory budget or device list");
+        group.root = args[0].cast<std::string>();
+        if (pybind11::isinstance<pybind11::int_>(args[1]))
+            group.plan = apple_te::make_moment_plan(group.root, args[1].cast<uint64_t>());
+        else
+            group.devices = args[1].cast<std::vector<std::string>>();
+        pybind11::gil_scoped_release release;
+        return compute_impl(data, conditions, starts_t, sources_t, tau, history, standardize, history_step,
+                            source_lags, library_math, target_block, buffers, group, group.plan.run ? &group.plan : nullptr);
+    }
+#endif
+    return compute_impl(data,conditions,starts_t,sources_t,tau,history,standardize,history_step,source_lags,
+                        library_math,target_block,buffers,cross_moments);
+}
+
 torch::Tensor fixed_math(const std::string& name, torch::Tensor x) {
     TORCH_CHECK(x.device().is_cpu() && x.scalar_type() == torch::kFloat64, "fixed_math: a float64 CPU tensor");
     double (*f)(double) = name == "log1p" ? gaussian_te::fixed_math::log1p
@@ -1383,7 +1616,7 @@ torch::Tensor bartlett_p_values(torch::Tensor Ae_t, torch::Tensor As_t, torch::T
     if (nd) twiddles(g.L, wr, wi);
     // S of each source: the lag sums of its series alone (A_e = 1)
     std::vector<double> S(std::max<int64_t>(1, ns * nd), 0.0);
-    at::parallel_for(0, ns, 1, [&](int64_t i0, int64_t i1) {
+    pair_rows(0, ns, 4, [&](int64_t i0, int64_t i1) {
         for (int64_t i = i0; i < i1; ++i)
             for (int d = 0; d < nd; ++d) {
                 FixedSum sum;
@@ -1400,7 +1633,7 @@ torch::Tensor bartlett_p_values(torch::Tensor Ae_t, torch::Tensor As_t, torch::T
                                   details_t.numel() == ns * nt * kDetails),
                 "details must be a contiguous float64 tensor of (sources x targets x 5) values");
     double* details = with_details ? details_t.data_ptr<double>() : nullptr;
-    at::parallel_for(0, ns, 1, [&](int64_t i0, int64_t i1) {
+    pair_rows(0, ns, 4, [&](int64_t i0, int64_t i1) {
         double bF[kPairTile], tF[kPairTile], bV[kPairTile], tV[kPairTile], bG[kMaxDifferences][kPairTile],
             tG[kMaxDifferences][kPairTile], seg_f[kPairTile], seg_nu[kPairTile];
         double cw[kMaxDifferences];
@@ -1708,7 +1941,16 @@ void degenerate_product_add(torch::Tensor A, torch::Tensor B, int64_t p, torch::
 
 }  // namespace
 
+#ifdef TENEX_APPLE_NETWORK
+#include "apple_gaussian.h"
+#include "gaussian_shift.h"
+#endif
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
+#ifdef TENEX_APPLE_NETWORK
+    module.attr("apple_moment_plan") = true;
+    module.def("gaussian_shift_indices", &gaussian_shift_indices, pybind11::call_guard<pybind11::gil_scoped_release>());
+    module.def("gaussian_null_stats", &gaussian_null_stats, pybind11::call_guard<pybind11::gil_scoped_release>());
+#endif
     module.def("mapped_cutoff", &mapped_fdr::cutoff, pybind11::call_guard<pybind11::gil_scoped_release>());
     module.def("mapped_order", &mapped_fdr::order, pybind11::call_guard<pybind11::gil_scoped_release>());
     module.def("mapped_edges", &mapped_fdr::edges, pybind11::call_guard<pybind11::gil_scoped_release>());
@@ -1719,7 +1961,8 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                pybind11::arg("data"), pybind11::arg("conditions"), pybind11::arg("starts"), pybind11::arg("sources"),
                pybind11::arg("tau"), pybind11::arg("history"), pybind11::arg("standardize"),
                pybind11::arg("history_step"), pybind11::arg("source_lags"), pybind11::arg("library_math"),
-               pybind11::arg("target_block") = 256, pybind11::arg("buffers") = std::vector<torch::Tensor>{});
+               pybind11::arg("target_block") = 256, pybind11::arg("buffers") = std::vector<torch::Tensor>{},
+               pybind11::arg("cross_moments") = pybind11::none());
     module.def("series_kurtosis", &series_kurtosis,
                "kurtosis of every variable over its series (float64), 0 for a variable without variation");
     module.def("series_moments", &series_moments,
@@ -1763,4 +2006,11 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "target t: (d_zero, flat_free), the sum over the groups of kind 1 of det(U[t, g] Y[s, g]^T) 0 mod every "
                "prime, and no group of kind 2 with such a determinant other than 0 (constant: groups to skip, where "
                "every determinant of the source is 0)");
+    module.def("degenerate_field_null", &degenerate_field::null_spaces,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "(U_a, U_b, full): the left null spaces in F_(p^2) of the pooled target parts of the exact filter");
+    module.def("degenerate_field_flags", &degenerate_field::pair_flags,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "the pairs that pass the pooled group of the exact filter: det(U[t] Y[s]^T) 0 in F_(p^2) for every "
+               "prime where the target part has full rank and the source an image");
 }

@@ -1,11 +1,7 @@
-"""End-to-end pseudotime-to-GRN inference on a single CUDA device.
+"""Infer a GRN along a trajectory on CUDA or Apple Silicon.
 
-:func:`trajectory_grn` links a :class:`~tenex.pseudotime.PseudotimeResult` (or
-a pseudotime method specification) directly to the native GPU TENEX pipeline.
-Expression, pseudotime, and lineage weights stay in CUDA device memory:
-lineage selection, stable float32 pseudotime sorting, column gathering,
-discretization, TE, testing, BH-FDR, and DPI trimming all run on the GPU with
-zero host-device data copies.
+CUDA runs a fused pipeline on one GPU. Apple Silicon orders cells on the
+CPU and dispatches the ordered matrix through the selected TE pipeline.
 """
 
 from __future__ import annotations
@@ -16,7 +12,7 @@ from dataclasses import replace
 import numpy as np
 import torch
 
-from tenex._device import DeviceSpec, detect_input_device, resolve_device
+from tenex._device import DeviceSpec, apple_group, apple_silicon, metal_requested, detect_input_device, resolve_device
 from tenex._log import verbose_mode
 from tenex.inference.grn import GRN
 from tenex.inference.results import TrajectoryResult
@@ -107,6 +103,23 @@ def _trajectory_result(
     return result
 
 
+def _host_options(*, binning="FSBW-L", binning_method=None, binarization=None, num_bins=None,
+                  quantile=0.5, kp=0.5, tau=1, coarsening=None, bin_max_fix=None,
+                  alpha=None, fdr=0.01, dpi=None, dpi_trim=None, trim_threshold=0.0,
+                  dpi_trim_threshold=None, n_surrogates=0, seed=42, n_strata=10,
+                  min_distinct=10, mirror=None):
+    est = HistogramTE(binning=binning_method or binning, binarization=binarization, num_bins=num_bins,
+                      binarization_kwargs={"q": quantile} if binarization else None,
+                      kp=kp, tau=tau, coarsening=coarsening, bin_max_fix=bin_max_fix)
+    trim = dpi if dpi_trim is None else dpi_trim
+    common = dict(alpha=fdr if alpha is None else alpha, dpi_trim=n_surrogates == 0 if trim is None else trim,
+                  dpi_trim_threshold=trim_threshold if dpi_trim_threshold is None else dpi_trim_threshold)
+    if not n_surrogates:
+        return est, FDR(**common)
+    return est, SurrogateTest(n_surrogates=n_surrogates, seed=seed, n_strata=n_strata, min_distinct=min_distinct,
+                              shuffle="auto" if mirror is None else "mirror" if mirror else "circular", **common)
+
+
 def trajectory_grn(
     expression,
     trajectory,
@@ -122,7 +135,7 @@ def trajectory_grn(
     verbose: bool | None = None,
     **options,
 ) -> TrajectoryResult:
-    """Infer a GRN along a trajectory on a single CUDA GPU with zero host round-trips.
+    """Infer a GRN along a trajectory on CUDA or Apple Silicon.
 
     Parameters
     ----------
@@ -131,7 +144,7 @@ def trajectory_grn(
         zero-copy transposed view).
     trajectory : PseudotimeResult, str, tuple, or mapping
         A :class:`~tenex.pseudotime.PseudotimeResult`, or a method spec passed
-        to :func:`tenex.pseudotime.run` on the same GPU.
+        to :func:`tenex.pseudotime.run` on the selected CUDA GPU or the Apple CPU.
     lineage : int or str, optional
         Lineage index or name (required when ``trajectory`` has multiple lineages).
         The cells of the lineage are ordered as :meth:`PseudotimeResult.order` orders
@@ -150,8 +163,8 @@ def trajectory_grn(
         of the same type; integer positions are not accepted for string
         names).
     device : DeviceSpec
-        Target single CUDA GPU (default ``"auto"``: keeps CUDA input device or
-        uses the default CUDA GPU).
+        Use automatic selection, a single CUDA GPU, or on Apple Silicon
+        ``"cpu"``, ``"metal"`` or a supported binary TE device group.
     keep_scores : bool
         If ``True``, retain the device-resident :class:`~tenex.te.ScoreMatrix`
         in ``result.scores``.
@@ -174,11 +187,13 @@ def trajectory_grn(
     raw_val = expression.values if isinstance(expression, ExpressionData) else expression
     input_dev = detect_input_device(raw_val)
     explicit = device is not None and not (isinstance(device, str) and device.strip().lower() == "auto")
+    group = apple_group(device)
+    metal = metal_requested(device)
     resolved = resolve_device(
-        device,
+        "cpu" if group or metal else device,
         input_device=input_dev,
         allow_multi=False,
-        allow_cpu=False,
+        allow_cpu=apple_silicon(),
         allow_cuda=True,
         context="trajectory_grn",
     )
@@ -197,6 +212,40 @@ def trajectory_grn(
 
         pt_result = _trajectory_result(trajectory, expression, target, explicit, int(matrix.shape[1]))
         index = pt_result.lineage_index(lineage)
+        if resolved.is_cpu:
+            order = pt_result.order(lineage)
+            if order.numel() < 2:
+                raise ValueError("trajectory_grn requires at least two selected cells")
+            if pipeline is not None:
+                if not isinstance(pipeline, Pipeline) or options:
+                    raise TypeError("pass a Pipeline and set trajectory options on its stages")
+                if pipeline.pre_transforms or not isinstance(pipeline.estimator, (HistogramTE, type(None))):
+                    raise ValueError("trajectory_grn requires HistogramTE without pre-selection transforms")
+                est = pipeline.estimator or HistogramTE()
+                sel = pipeline.selector or FDR()
+                if not isinstance(sel, (FDR, SurrogateTest)):
+                    raise ValueError("trajectory_grn supports FDR or SurrogateTest")
+                post = pipeline.post_transforms
+            else:
+                est, sel = _host_options(**options)
+                post = ()
+            if not group and not metal and explicit and est.backend == "auto":
+                est = replace(est, backend="torch")
+            ordered = matrix.index_select(1, order).contiguous()
+            run = (est | sel)(ordered, variable_names=variable_names, sources=sources, device=device,
+                              keep_scores=keep_scores or keep_statistics, keep_statistics=keep_statistics,
+                              profile=profile, verbose=verbose)
+            stats = {key: getattr(run, key, None) if keep_statistics else None for key in
+                     ("mean_surrogate_te", "std_surrogate_te", "effective_te", "p_values")}
+            res = TrajectoryResult(method=run.method, grn=run.grn, pre_trim_grn=run.pre_trim_grn,
+                scores=run.scores if keep_scores else None, trajectory=pt_result,
+                lineage=None if index is None else pt_result.lineages[index], cell_order=order,
+                observed_te=run.scores.matrix if keep_statistics else None, **stats,
+                plan=dict(run.plan, mode="staged_trajectory", device=list(group) if group else "metal" if metal else "cpu"),
+                timings=run.timings, backend=run.backend)
+            for tr in post:
+                res = tr(res, device=target)
+            return res
         pseudotime, selector_vec = pt_result._selector(lineage)
 
         # Resolve native options from Pipeline or direct kwargs

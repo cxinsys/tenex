@@ -439,6 +439,24 @@ def test_the_small_inputs_take_no_host_check_of_their_own(monkeypatch):
         gaussian_te._SMALL_INPUT.reset(token)
 
 
+def test_the_fallback_of_the_exact_test_is_checked_beside_what_the_call_holds_after_its_scores(monkeypatch):
+    """With several standardized segments the exact test runs before the scores and checks the host bytes of the pairs
+    left to the bordering of minors beside what the CPU route holds when it decides them after its scores: the
+    copies of the input, the outputs, the float32 copy of the TE and a runtime left uninitialized (the parts of
+    cpu_host_plan), not the native work space of the scores, which is gone by then."""
+    from tenex import gaussian_te_degenerate
+    plans, held = [], []
+    real_plan, real_check = gaussian_te.cpu_host_plan, gaussian_te_degenerate.check_fallback
+    monkeypatch.setattr(gaussian_te, "cpu_host_plan", lambda *a, **k: plans.append(real_plan(*a, **k)) or plans[-1])
+    monkeypatch.setattr(gaussian_te_degenerate, "check_fallback",
+                        lambda prepared, h=0: held.append(int(h)) or real_check(prepared, h))
+    x = np.random.default_rng(9).normal(size=(12, 300)).astype(np.float32)
+    tnx.GaussianTE(outputs=("te", "p_values"), segments=[0, 100, 200], output_dtype="float32")(x, device="cpu")
+    plan = plans[-1]
+    assert held and held[-1] == plan["copies"] + plan["outputs"] + plan["given"] + plan["te32"] + plan["runtime"], \
+        (held, {key: plan[key] for key in ("copies", "outputs", "given", "te32", "runtime", "fixed")})
+
+
 def test_the_initialization_runs_at_the_samples_and_segments_of_the_call(monkeypatch):
     """The small input of the initialization of a route has the sample count and the segment starts of the call (so
     that the libraries pick the kernels of the samples of the call before its checks), and its conditions keep the
@@ -743,21 +761,24 @@ def test_the_runtime_bound_takes_the_largest_reading_for_an_unknown_build(monkey
     shapes = dict(crt=1, ozaki=1, dgemm=1, emulated=1, sgemm=9, fp16=5)
     monkeypatch.setattr(gaussian_te, "RUNTIME_HOST_BYTES", {
         ("9.9", "1.0", (1, 0)): dict(first=10, first_fp16=20, probes=100, device=3, later=4, later_fp16=5,
-                                    per_sample=1, per_condition=2, shapes=dict(shapes, crt=7)),
+                                    per_sample=1, per_condition=2, per_sample_pooled=40, per_condition_pooled=50,
+                                    shapes=dict(shapes, crt=7)),
         ("9.8", "1.0", (2, 0)): dict(first=11, first_fp16=19, probes=90, device=2, later=6, later_fp16=4,
-                                    per_sample=3, per_condition=1, shapes=dict(shapes, crt=8))})
+                                    per_sample=3, per_condition=1, per_sample_pooled=30, per_condition_pooled=60,
+                                    shapes=dict(shapes, crt=8))})
     from tenex import gaussian_te_paths
     cached = {0: True, 1: True}
     monkeypatch.setattr(gaussian_te_paths, "probes_cached", lambda index: cached[index])
     monkeypatch.setattr(gaussian_te, "CPU_RUNTIME_HOST_BYTES", {
-        "9.9": dict(first=30, later=2, per_sample=1, per_condition=1), "9.8": dict(first=31, later=1, per_sample=2,
-                                                                                    per_condition=3)})
+        "9.9": dict(first=30, later=2, per_sample=1, per_condition=1, per_sample_pooled=7, per_condition_pooled=9),
+        "9.8": dict(first=31, later=1, per_sample=2, per_condition=3, per_sample_pooled=8, per_condition_pooled=5)})
     monkeypatch.setattr(torch.cuda, "get_device_capability", lambda index=None: (5, 5))
     monkeypatch.setattr(gaussian_te, "_RUNTIME_DEVICES", set())
     monkeypatch.setattr(gaussian_te, "_RUNTIME_CPU", [])
     samples = gaussian_te.RUNTIME_SAMPLES
     assert gaussian_te.runtime_host_bound(0, samples, 0, fp16=False) == 11
     assert gaussian_te.runtime_host_bound(0, samples + 10, 2, fp16=True) == 20 + 10 * (3 + 2 * 2)
+    assert gaussian_te.runtime_host_bound(0, samples + 10, 2, fp16=True, pooled=True) == 20 + 10 * (40 + 2 * 60)
     cached[0] = False                                   # (no fresh probe file: the probes run in the route)
     assert gaussian_te.runtime_host_bound(0, samples, 0, fp16=False) == 11 + 100
     cached[0] = True
@@ -771,8 +792,53 @@ def test_the_runtime_bound_takes_the_largest_reading_for_an_unknown_build(monkey
     assert gaussian_te.shape_kernel_bytes([0], "auto", "float16") == 9          # and sgemm, fp16 below it
     assert gaussian_te.shape_kernel_bytes([0], "fp16", "float16") == 5
     assert gaussian_te.runtime_host_bound(None, samples + 1, 1) == 31 + 1 * (2 + 3)
+    assert gaussian_te.runtime_host_bound(None, samples + 1, 1, pooled=True) == 31 + 1 * (8 + 9)
     gaussian_te._RUNTIME_CPU.append(True)
     assert gaussian_te.runtime_host_bound(None, samples, 0) == 2
+
+
+@pytest.mark.parametrize("segment", [3, 5, 6, 7, 8, 9, 12, 40])
+@pytest.mark.parametrize("conditions", [0, 1, 3])
+def test_the_initialization_takes_the_pooled_slopes_when_its_filter_adds_the_pooled_group(monkeypatch, segment,
+                                                                                         conditions):
+    """The initialization of a route bounds its runtime with the pooled slopes (runtime_host_bound and
+    check_runtime_room with pooled) exactly when the exact filter of its small input adds the pooled group: the
+    filter (gaussian_te_degenerate.find on the input of _initialize_filter) adds it when _initialization_pooled holds
+    (several standardized segments of the call, none with the m samples of the columns of the small input)."""
+    from tenex import gaussian_te_degenerate
+    n_time, tau, history, step, lags = 120, 1, 2, 1, (1,)
+    starts = np.arange(0, n_time, segment, dtype=np.int64)
+    small = gaussian_te._initialization_conditions(history, conditions)
+    for standardize in (True, False):
+        expected = gaussian_te._initialization_pooled(n_time, starts, small, tau, history, step, lags, standardize)
+        seen = []
+        real = gaussian_te_degenerate.pooled_needed
+
+        def spy(counts, m):
+            seen.append(real(counts, m))
+            return seen[-1]
+        monkeypatch.setattr(gaussian_te_degenerate, "pooled_needed", spy)
+        rng = np.random.default_rng(0)
+        cond = rng.standard_normal((small, n_time)) if small else None
+        gaussian_te._initialize_filter([], n_time=n_time, starts=starts, conditions=cond, dtype=np.float64,
+                                       sample_major=False, tau=tau, history=history, history_step=step, lags=lags,
+                                       segment_standardize=standardize)
+        monkeypatch.setattr(gaussian_te_degenerate, "pooled_needed", real)
+        assert any(seen) == expected, (segment, conditions, standardize, seen)
+    bounds = []
+    monkeypatch.setattr(gaussian_te, "runtime_host_bound",
+                        lambda device, n, c, fp16=True, pooled=False: bounds.append(("bound", c, pooled)) or 0)
+    monkeypatch.setattr(gaussian_te, "check_runtime_room",
+                        lambda device, n, c, fp16=True, pooled=False: bounds.append(("check", c, pooled)))
+    monkeypatch.setattr(gaussian_te, "_INITIALIZED_ROUTES", set())
+    monkeypatch.setattr(gaussian_te, "_RUNTIME_CPU", [])
+    data = np.zeros((6, n_time))
+    gaussian_te.initialize_route([], data=data, src=np.arange(6), tau=tau, history=history, history_step=step,
+                                 lags=lags, n_conditions=conditions, starts=starts, segment_standardize=True,
+                                 gemm_path="auto", gemm_precision="float64", outputs=("te",), te_dtype="float32",
+                                 sparse="auto", sample_major=False)
+    pooled = gaussian_te._initialization_pooled(n_time, starts, small, tau, history, step, lags, True)
+    assert bounds[:2] == [("bound", small, pooled), ("check", small, pooled)]
 
 
 def test_the_probes_are_cached_as_the_device_profile_finds_them(monkeypatch, tmp_path):
@@ -1099,8 +1165,11 @@ def test_the_first_gpu_route_with_empty_caches_runs_or_refuses_before_its_runtim
     process with an empty cache folder of TENEX (no probe file of the GEMM paths, so the probes run in the first
     route) and an empty kernel cache of the CUDA driver (CUDA_CACHE_PATH, a variable of CUDA: the kernels that the
     libraries hold as PTX are compiled at their first launch and written to it): in cgroups whose limit lies 1 to
-    64 MiB above the memory at the check of the runtime plus its bound (runtime_host_bound) the call runs, 2 MiB
-    below it the call refuses before the runtime or runs; none is ended by the out-of-memory killer."""
+    64 MiB above the memory at the check of the runtime plus its bound (runtime_host_bound) and the host plan of the
+    call (the runtime of a process may take up to its bound before the plan is checked: the readings of one set vary
+    between processes), and above the memory at the host check of the call plus its plan in a run without a limit,
+    the call runs; 2 MiB below that it refuses before the runtime or before the work, or runs; none is ended by the
+    out-of-memory killer."""
     import child_hooks
     from tenex.inference.surrogate_testing import _charge_batches
     reason = child_hooks.cgroup_scope_reason()
@@ -1117,7 +1186,9 @@ def test_the_first_gpu_route_with_empty_caches_runs_or_refuses_before_its_runtim
     assert free.returncode == 0, free.stderr[-3000:]
     first = json.loads(free.stdout.strip().splitlines()[-1])
     assert first["outcome"] == "ran", first
-    edge = first["runtime"] + _charge_batches()
+    # (the limit holds the bound of the runtime at its check with the host plan of the call beside it, and the host
+    # plan of the call at its check in the run without a limit)
+    edge = max(first["runtime"] + first["need"], first["plan"]) + _charge_batches()
     for extra in (-2, 1, 16, 64):
         done = child_hooks.run_in_scope(_GPU_SWEEP_SCRIPT, "estimator", "cold", 50, 400, "auto", "float64", 0,
                                         memory_max=edge + (extra << 20), **caches())

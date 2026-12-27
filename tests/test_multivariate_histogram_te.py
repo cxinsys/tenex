@@ -1,4 +1,3 @@
-from tenex.multivariate_histogram import multivariate_histogram_te as _multivariate_histogram_te
 import sys
 from decimal import Decimal, getcontext
 from fractions import Fraction

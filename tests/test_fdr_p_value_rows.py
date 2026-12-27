@@ -543,6 +543,11 @@ if case == "pipeline":
     call = lambda: (tnx.GaussianTE(outputs=("te", "p_values")) | tnx.FDR(alpha=0.05, use_p_values=True))(
         tnx.ExpressionData(x, variable_names=names), device="cpu")
 else:
+    # The sweep measures FDR on existing inputs. Return unused import-time
+    # heap pages before creating them, as the memory check does later.
+    # Otherwise the cgroup can kill NumPy before the first call to FDR.
+    from tenex.inference.surrogate_testing import _release_free_heap
+    _release_free_heap()
     names = np.array([f"g{i}" for i in range(n)])
     te = np.full((n, n), 0.3, dtype=np.float32)
     p = np.full((n, n), 1e-12)
@@ -570,7 +575,8 @@ print(json.dumps(out), flush=True)
 def _sweep(case, n, *more, steps=10, step=2 << 20):
     """Runs _SWEEP_SCRIPT for ``case`` in cgroups whose memory limits lie around the limit at which its check passes
     with no room to spare (the memory of the cgroup at the check, the least plan and the charge batches that the room
-    of a cgroup leaves for the CPUs, from a run without a limit), in steps of ``step`` bytes, and returns {limit:
+    of a cgroup leaves for the CPUs, and for a pipeline those that its check holds, from a run without a limit), in
+    steps of ``step`` bytes, and returns {limit:
     (return code, the result of the child, its output)}."""
     import json
     import child_hooks
@@ -580,7 +586,9 @@ def _sweep(case, n, *more, steps=10, step=2 << 20):
     first = json.loads(free.stdout.strip().splitlines()[-1])
     assert first["outcome"] == "ran", first
     batches = getattr(surrogate_testing, "_charge_batches", lambda: 0)()
-    edge = first["current"] + first["least"] + batches
+    # (the room of a check leaves the batches once; the check of a pipeline holds them once more beside the outputs of
+    # its estimator under a cgroup limit, and the run without a limit counts none of them in its least)
+    edge = first["current"] + first["least"] + batches + (batches if case == "pipeline" else 0)
     results = {}
     for k in range(-steps, steps + 1):
         limit = edge + k * step
@@ -601,7 +609,6 @@ def test_a_selection_from_p_values_refuses_before_its_work_in_a_cgroup(case, arg
     and is never ended by the out-of-memory killer: GaussianTE on the CPU with FDR(use_p_values=True) (the runtime of
     the first call of the estimator and of the selection is taken before the check of the pipeline), a selection that
     keeps every pair, and a top_k selection that reaches the pairs of constant genes (TE 0)."""
-    import json
     import child_hooks
     reason = child_hooks.cgroup_scope_reason()
     if reason:

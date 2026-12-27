@@ -12,16 +12,13 @@ parallel threshold (32,768) and a row count that is not a multiple of four.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-import numpy as np
 import pytest
-import torch
 
 tp = pytest.importorskip("tenex.pseudotime")
 

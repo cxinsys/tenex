@@ -86,6 +86,8 @@ def host_array(value, precision=None):
     if isinstance(value, torch.Tensor):
         value = value.detach()
         if precision is not None and value.is_floating_point():
+            if value.device.type == "mps" and precision == "float64":
+                value = value.cpu()
             value = value.to(dtype=FLOAT_DTYPES[precision])
         return value.cpu().numpy()
     value = np.asarray(value)

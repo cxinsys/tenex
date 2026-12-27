@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 import torch
 
-import tenex as tnx
 
 CUDA = torch.cuda.is_available()
 ACCELERATORS = ['cpu'] + (['cuda'] if CUDA else [])

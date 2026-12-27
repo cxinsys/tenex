@@ -20,7 +20,6 @@ import torch
 
 from tenex.pseudotime._arguments import all_finite
 from tenex.pseudotime._arguments import choice
-from tenex.pseudotime._arguments import default_device
 from tenex.pseudotime._arguments import flag
 from tenex.pseudotime._arguments import gpu_array
 from tenex.pseudotime._arguments import host_array

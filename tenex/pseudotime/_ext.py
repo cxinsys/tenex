@@ -267,7 +267,6 @@ def _validate_bound_cuda_libraries(module, expected):
 
 
 def _jit(with_cuda=False):
-    import torch
     from torch.utils.cpp_extension import CUDA_HOME
     from torch.utils.cpp_extension import load
 
@@ -418,6 +417,9 @@ def mark_forked_child():
 def _load(device="cpu"):
     """Load the selected AOT or explicitly requested JIT module, without fallback."""
     global _module, _cuda_module
+    from tenex._ext import TE_ONLY
+    if TE_ONLY:
+        raise RuntimeError("Pseudotime is unavailable in the Apple TE-only wheel. Install the full TENEX wheel.")
     cuda = device == "cuda"
     cached = _cuda_module if cuda else _module
     if cached is not None:

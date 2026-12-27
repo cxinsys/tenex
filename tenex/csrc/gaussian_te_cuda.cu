@@ -5263,6 +5263,7 @@ std::tuple<int64_t, std::vector<double>> division_check(int64_t n, int64_t seed,
 #include "gaussian_te_multivariate.cuh"
 #include "gaussian_te_multivariate_p_values.cuh"
 #include "gaussian_te_degenerate.cuh"
+#include "degenerate_field.cuh"
 #include "histogram_te_multivariate.cuh"
 
 }  // namespace
@@ -5810,7 +5811,10 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                pybind11::arg("half_life"), pybind11::arg("n_components"), pybind11::arg("pca_rows"),
                pybind11::arg("deconvolve"), pybind11::arg("output_float64"), pybind11::arg("gemm_float32"),
                pybind11::arg("device_index"), pybind11::arg("batch_cells"), pybind11::arg("deconvolution_scale"),
-               pybind11::arg("exact_form") = false);
+               pybind11::arg("exact_form") = false, pybind11::arg("target_begin") = 0,
+               pybind11::arg("target_end") = -1);
+    module.def("multivariate_nd", &multivariate_nd, pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "Deconvolve gathered source-by-target correlations on CUDA");
     module.def("multivariate_p_values", &multivariate_p_values_cuda,
                pybind11::call_guard<pybind11::gil_scoped_release>(),
                "the p-values of TNX-mGTE on a CUDA device: (p-values, tested pairs, plan report)");
@@ -5840,7 +5844,14 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                pybind11::arg("v"), pybind11::arg("decided"), pybind11::arg("beta"), pybind11::arg("at"),
                pybind11::arg("change"), pybind11::arg("pool_slots") = 0);
     module.def("multivariate_histogram", &multivariate_histogram, pybind11::call_guard<pybind11::gil_scoped_release>(),
-               "Conditional histogram TE (summary-conditioned) of segmented count series on CUDA");
+               "Conditional histogram TE (summary-conditioned) of segmented count series on CUDA",
+               pybind11::arg("counts"), pybind11::arg("sources"), pybind11::arg("tau"), pybind11::arg("burn_in"),
+               pybind11::arg("half_life"), pybind11::arg("n_components"), pybind11::arg("pca_rows"),
+               pybind11::arg("level_rows"), pybind11::arg("change_rows"), pybind11::arg("summary_rows"),
+               pybind11::arg("num_bins"), pybind11::arg("change"), pybind11::arg("summaries"),
+               pybind11::arg("output_float64"), pybind11::arg("device_index"), pybind11::arg("batch_cells"),
+               pybind11::arg("batch_targets"), pybind11::arg("host_pool"), pybind11::arg("target_begin") = 0,
+               pybind11::arg("target_end") = -1);
     module.def("compute", &compute, pybind11::call_guard<pybind11::gil_scoped_release>(),
                "Gaussian transfer entropy of one block (sources x targets [g0, g1)) over the given chunks of the sample "
                "plan: (te_bits, partial_correlation, p_value as n_sources x (g1 - g0) device tensors, n_samples, "
@@ -5864,6 +5875,13 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
     module.def("degenerate_pair_flags", &degenerate_pair_flags, pybind11::call_guard<pybind11::gil_scoped_release>(),
                "(d_zero, flat_free) of the pairs of one set of the exact filter on a GPU (integer determinants mod "
                "both primes)");
+    module.def("degenerate_field_null", &degenerate_field::null_spaces_cuda,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "(U_a, U_b, full): the left null spaces in F_(p^2) of the pooled target parts of the exact filter on a "
+               "GPU");
+    module.def("degenerate_field_flags", &degenerate_field::pair_flags_cuda,
+               pybind11::call_guard<pybind11::gil_scoped_release>(),
+               "the pairs that pass the pooled group of the exact filter on a GPU (determinants in F_(p^2))");
     module.def("moments_size", &moments_size, "float64 moments of a block (row length of the per-chunk moments)");
     module.def("sparse_rows", &sparse_rows, pybind11::call_guard<pybind11::gil_scoped_release>(),
                "sparse cross products of a list of sources with every variable, over the valid columns (out_t: target "
@@ -5957,7 +5975,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, module) {
                "of the moments: the bits of the CPU extension");
     // every function holds the GPUs of its CUDA tensors (and of its device index argument) for its call
     tenex_device_calls::wrap_module(module, {{"kernel_stack_growth", 0, "device"}, {"kernel_stack_frame", 0, "device"},
-                                             {"multivariate", 10, nullptr}, {"multivariate_histogram", 14, nullptr},
+                                             {"multivariate", 10, "device_index"}, {"multivariate_histogram", 14, "device_index"},
                                              {"compute", 16, nullptr}, {"division_check", 4, nullptr},
                                              {"finish", 9, nullptr}, {"blas_handle_bytes", 0, "device_index"},
                                              {"int8_slice_products_at", 10, nullptr}, {"crt_gemm_at", 8, nullptr},

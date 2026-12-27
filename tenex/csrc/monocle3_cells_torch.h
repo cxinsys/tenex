@@ -1,7 +1,7 @@
 // Python binding of the UMAP step and of cluster_cells of the Monocle 3 pathway; see monocle3_cells_torch.cpp.
 #pragma once
 
-#include <torch/extension.h>
+#include "torch_bindings.h"
 
 namespace tnx_pt {
 

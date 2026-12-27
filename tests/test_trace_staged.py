@@ -104,7 +104,6 @@ def test_short_series_rows_with_offset_and_no_edges():
 
 
 def test_staged_trace_on_engine_bins_matches_the_window_kernels():
-    import tenex as tnx
     module = _module()
     rng = np.random.default_rng(5)
     data = np.log1p(rng.poisson(rng.gamma(0.4, 2.0, size=(60, 1)) * (rng.random((60, 1800)) < 0.3)))
@@ -153,7 +152,6 @@ def test_int32_edges_match_the_nonzero_lists_of_the_mask():
 def test_trace_network_keeps_int64_pairs_and_lists_and_prints_without_the_names():
     """infer_network(method='trace'): int64 pairs (edges, 2) whose columns are the int64 network lists; printing
     and comparing the GRN do not make its name arrays."""
-    import tenex as tnx
     _module()
     rng = np.random.default_rng(7)
     data = np.log1p(rng.poisson(rng.gamma(0.4, 2.0, size=(260, 1)) * (rng.random((260, 1200)) < 0.3)))

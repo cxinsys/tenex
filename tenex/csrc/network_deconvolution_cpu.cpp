@@ -8,7 +8,7 @@
  * therefore the same bits on every CPU, with any number of threads, and on every GPU. Compiled without
  * contraction; std::fma is correctly rounded on every host.
  */
-#include <torch/extension.h>
+#include "torch_bindings.h"
 #include <ATen/Parallel.h>
 
 #include <array>

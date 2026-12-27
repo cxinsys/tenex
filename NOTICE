@@ -1,0 +1,14 @@
+TENEX
+Copyright 2026 Daewon Lee
+
+The original TENEX code and documentation are licensed under the Apache
+License, Version 2.0. See LICENSE for the terms.
+
+Third-party components retain their own licenses. THIRD_PARTY_NOTICES
+identifies the components, their authors, the affected files and the
+changes made in TENEX. Installed packages include this information in
+tenex/THIRD_PARTY_NOTICES.
+
+The source of the MPL-2.0 components, including the modified Spectra
+header, is included in the source distribution and wheels under
+tenex/csrc/third_party/eigen/ and tenex/csrc/third_party/spectra/.
