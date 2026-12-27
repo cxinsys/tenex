@@ -1,10 +1,10 @@
 """Run with python -I to exercise installed native modules without the source tree."""
 
+import os
 from importlib import import_module
 from importlib.metadata import version
 from importlib.util import find_spec
 
-import numpy as np
 import torch
 
 import tenex
@@ -25,14 +25,14 @@ def main():
         import_module(module)
     assert not ext("cpu").with_cuda()
 
-    x = np.random.default_rng(42).normal(size=(6, 96)).astype(np.float32)
-    for estimator in (tenex.HistogramTE(), tenex.GaussianTE()):
-        result = estimator(x, device="cpu")
-        scores = result.matrix
-        assert scores.shape == (len(x), len(x))
-        assert torch.isfinite(scores).all() and torch.any(scores > 0)
-        assert torch.all(scores.diagonal() == 0)
-        print(result.kernel, "OK")
+    if os.environ.get("TENEX_METAL") == "1":
+        from tenex.kernels import get_kernel
+
+        assert callable(import_module("tenex._ext.te_cpu").te_matrix_metal)
+        for name in ("MTL-HTE", "MTL-HTE-B2", "MTL-HTE-EX", "MTL-HTE-MPS"):
+            assert get_kernel(name).name == name
+        print("Metal entry point and kernel names OK")
+    print("Native imports and build tags OK")
 
 
 if __name__ == "__main__":

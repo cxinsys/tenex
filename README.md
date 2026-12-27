@@ -8,10 +8,10 @@
 **TENEX** computes transfer entropy (TE) on NVIDIA and Apple GPUs to infer gene regulatory
 networks from single-cell RNA-seq data.
 
-[Installation](https://github.com/cxinsys/tenex/blob/v0.2.1dev/INSTALL.md) ·
+[Installation](INSTALL.md) ·
 [Documentation](https://cxinsys.github.io/tenex/) ·
-[Apache-2.0](https://github.com/cxinsys/tenex/blob/v0.2.1dev/LICENSE) ·
-[Third-party notices](https://github.com/cxinsys/tenex/blob/v0.2.1dev/THIRD_PARTY_NOTICES)
+[Apache License](LICENSE) ·
+[Third-party notices](THIRD_PARTY_NOTICES)
 
 ## Estimators
 
@@ -30,14 +30,14 @@ require repeated measurements of each cell, with counts arranged as
 
 ## Apple Silicon
 
-[Build the Apple wheel and run an example](https://github.com/cxinsys/tenex/blob/v0.2.1dev/docs/apple-silicon.md) with the
-standard TENEX API. Choose a [CPU thread budget](https://github.com/cxinsys/tenex/blob/v0.2.1dev/docs/cpu-threads.md) or
-[compare CPU, Metal and Core ML](https://github.com/cxinsys/tenex/blob/v0.2.1dev/docs/apple-devices.md) on your data.
+[Build the Apple wheel and run an example](docs/apple-silicon.md) with the
+standard TENEX API. Choose a [CPU thread budget](docs/cpu-threads.md) or
+[compare CPU, Metal and Core ML](docs/apple-devices.md) on your data.
 
 ## Quick start
 
-After installing the CUDA wheel, start Python in the
-[mESC data directory](https://github.com/cxinsys/tenex/tree/v0.2.1dev/data/mesc).
+After [installing TENEX with CUDA](INSTALL.md), start Python in the
+[mESC data directory](data/mesc).
 
 **Order cells by pseudotime**
 

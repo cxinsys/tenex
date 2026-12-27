@@ -6,9 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "tnx"
 # version is supplied by setup.py from TENEX_VERSION (default: __version__ of tenex/__init__.py). The PyPI
 # release has the plain version and the self-hosted wheel index sets a local tag.
-dynamic = ["version", "dependencies", "optional-dependencies"]
+dynamic = ["version", "readme", "dependencies", "optional-dependencies"]
 description = "High-performance Transfer Entropy computation for GRN inference"
-readme = "README.md"
 # TENEX itself is Apache-2.0. The distribution also includes third-party
 # source files and ports. See THIRD_PARTY_NOTICES for the scope of each license.
 license = "Apache-2.0 AND BSD-2-Clause AND BSD-2-Clause-Views AND BSD-3-Clause AND BSD-3-Clause-Open-MPI AND MIT AND MPL-2.0 AND PSF-2.0 AND SunPro"

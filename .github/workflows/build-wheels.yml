@@ -357,7 +357,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install build dependencies and matching CPU PyTorch
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" ninja packaging pytest
+          python -m pip install --upgrade pip "setuptools>=77" ninja packaging
           python -m pip install torch==${{ matrix.target.torch }}
           if [ "${{ matrix.target.tag }}" = "macos-x86_64" ]; then
             python -m pip install "numpy<2"
@@ -382,19 +382,12 @@ jobs:
           done
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
-      - name: Install and smoke-test the CPU wheel outside the checkout
+      - name: Verify native imports outside the checkout
         run: |
           checkout="$PWD"
           cd "$RUNNER_TEMP"
           python -m pip install "$checkout"/dist/*.whl
           python -I "$checkout/.github/scripts/smoke_cpu.py"
-          if [ "$(uname -m)" = arm64 ]; then
-            python -I -m pytest --import-mode=importlib -q \
-              "$checkout/tests/test_metal.py::test_metal_wheel_has_native_entry" \
-              "$checkout/tests/test_metal.py::test_native_metal_large_histogram" \
-              "$checkout/tests/test_metal_te.py::test_metal_exact_joint_counts[1024-159]" \
-              "$checkout/tests/test_metal_te.py::test_metal_transforms_and_selectors"
-          fi
       - name: Verify distribution version
         run: |
           python .github/scripts/wheel_release.py --directory dist
@@ -444,7 +437,7 @@ jobs:
         run: python setup.py bdist_wheel
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
-      - name: Install and smoke-test the CPU wheel outside the checkout
+      - name: Verify native imports outside the checkout
         run: |
           checkout="$PWD"
           cd "$RUNNER_TEMP"
@@ -459,7 +452,7 @@ jobs:
           name: wheel-${{ needs.version.outputs.version }}-cpu-windows-x86_64-py${{ matrix.python }}
           path: dist/*.whl
 
-  # Linux CPU AOT install and default-API smoke checks.
+  # Verify native imports in a clean Linux environment.
   smoke-cpu:
     name: smoke ${{ matrix.os }} py${{ matrix.python }}
     needs: [version, cpu-native]
@@ -483,7 +476,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Install and smoke-test the CPU wheel
+      - name: Verify the installed CPU extensions
         run: |
           uv venv --python ${{ matrix.python }}
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu

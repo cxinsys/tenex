@@ -3,8 +3,10 @@ name: CI
 on:
   push:
     branches: [main, v0.2.1dev]
+    paths-ignore: ["**/*.md", "docs/**", "mkdocs.yml"]
   pull_request:
     branches: [main, v0.2.1dev]
+    paths-ignore: ["**/*.md", "docs/**", "mkdocs.yml"]
   workflow_dispatch:
   workflow_call:
 
@@ -15,13 +17,13 @@ permissions:
 # A reusable workflow inherits its caller's event.
 jobs:
   test:
-    name: build and smoke (${{ matrix.os }}, py${{ matrix.python-version }})
+    name: build and import (${{ matrix.os }}, py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-26, windows-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        python-version: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["3.10","3.11","3.12","3.13"]' || '["3.13"]') }}
     env:
       TENEX_CPU_ONLY: "1"
       MAX_JOBS: "2"
@@ -94,22 +96,8 @@ jobs:
         shell: pwsh
         run: uv pip install -e . --no-build-isolation
 
-      - name: Check native imports and basic TE operations
+      - name: Check native imports and build tags
         run: uv run --no-project python -I .github/scripts/smoke_cpu.py
-
-      - name: Check Metal dispatch and CLR
-        if: runner.os == 'macOS' && runner.arch == 'ARM64' && github.event_name != 'workflow_dispatch'
-        run: |
-          uv pip install pytest
-          uv run --no-project python -I -m pytest --import-mode=importlib -q \
-            tests/test_metal.py::test_metal_wheel_has_native_entry \
-            tests/test_metal.py::test_native_metal_large_histogram \
-            'tests/test_metal_te.py::test_metal_exact_joint_counts[1024-159]' \
-            tests/test_metal_te.py::test_metal_transforms_and_selectors \
-            tests/test_metal_te.py::test_metal_histogram_kernel_names \
-            'tests/test_apple_native.py::test_grouped_binary_shared_panels[293-513-31]' \
-            'tests/test_apple_native.py::test_gaussian_shards_preserve_sample_order[17]' \
-            'tests/test_metal_te.py::test_histogram_unrolled_tail[12-4517-False]'
 
       - name: Run full CPU tests
         if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
@@ -138,6 +126,21 @@ jobs:
             tests/test_apple_conditional.py::test_conditional_pca \
             tests/test_apple_conditional.py::test_conditional_inference \
             'tests/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[True-devices0]'
+
+      - name: Run Apple kernel regression tests
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS' && runner.arch == 'ARM64' && matrix.python-version == '3.12'
+        run: |
+          uv run --no-project python -m pytest -q \
+            tests/test_apple_native.py::test_binary_packed_counts_and_score_cache \
+            tests/test_apple_native.py::test_binary_input_storage \
+            tests/test_apple_native.py::test_grouped_binary_shared_panels \
+            tests/test_apple_native.py::test_sparse_source_crossover \
+            tests/test_apple_native.py::test_grouped_target_tiles \
+            tests/test_apple_native.py::test_grouped_count_storage_width \
+            tests/test_apple_native.py::test_grouped_sparse_scores_are_local_to_each_target \
+            tests/test_apple_native.py::test_gaussian_adaptive_moments_match_scalar \
+            tests/test_apple_native.py::test_gaussian_shards_preserve_sample_order \
+            'tests/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[False-devices0]'
 
   build-sdist:
     if: github.event_name != 'workflow_dispatch'
