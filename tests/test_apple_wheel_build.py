@@ -157,10 +157,14 @@ def test_all_metal_sources_are_compiled_and_linked(builder, tmp_path, monkeypatc
     blob = _metal_build.compile_libraries(src, tmp_path)
     assert blob == b"MTLBmetal_hte"
     compiles = [cmd for cmd in commands if cmd[3] == "metal"]
-    assert {Path(cmd[cmd.index("-c") + 1]) for cmd in compiles} == set(src.glob("*.metal"))
+    sources = [Path(cmd[cmd.index("-c") + 1]) for cmd in compiles]
+    assert {p.stem.split("-")[0] for p in sources} == {p.stem for p in src.glob("*.metal")}
     assert len(list(tmp_path.glob("*.metallib"))) == len(compiles)
-    assert any("-DB=1024u" in cmd and "-DROWS=0u" in cmd for cmd in compiles)
-    assert any("-DTENEX_NATIVE_APPLE=1" in cmd for cmd in compiles)
+    assert not any(arg.startswith("-DB=") for cmd in compiles for arg in cmd)
+    texts = [p.read_text() for p in sources]
+    assert all(t.startswith("#include <metal_stdlib>") for t in texts)
+    assert any("#define B 1024u" in t and "#define ROWS 0u" in t for t in texts)
+    assert any("#define TENEX_NATIVE_APPLE 1" in t for t in texts)
 
 
 def test_unregistered_metal_source_fails_the_build(tmp_path):

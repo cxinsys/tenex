@@ -46,8 +46,18 @@ def compile_libraries(src, target):
             air = target / (stem + ".air")
             library = target / (stem + ".metallib")
             flags = ["-std=macos-metal2.3"] if name == "metal_hte" else []
-            flags.extend("-D" + define for define in defines)
-            subprocess.run([*tool, "metal", *flags, "-c", str(path), "-o", str(air)], check=True)
+            source = path
+            if defines:
+                # A command-line -DB also rewrites Apple's template <bool B>
+                # in metal_type_traits. Scope these macros to the kernel body.
+                header = "#include <metal_stdlib>"
+                text = path.read_text(encoding="utf-8")
+                if not text.startswith(header):
+                    raise RuntimeError(f"Expected Metal standard library include in {path}")
+                macros = "".join("#define " + d.replace("=", " ", 1) + "\n" for d in defines)
+                source = target / (stem + ".metal")
+                source.write_text(header + "\n" + macros + text[len(header):], encoding="utf-8")
+            subprocess.run([*tool, "metal", *flags, "-c", str(source), "-o", str(air)], check=True)
             subprocess.run([*tool, "metallib", str(air), "-o", str(library)], check=True)
             with library.open("rb") as handle:
                 if handle.read(4) != b"MTLB":
