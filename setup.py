@@ -686,8 +686,26 @@ else:
     if sys.platform == "darwin" and X86_64:
         runtime_requirements[0] = "numpy>=1.26,<2"  # The upstream Intel Mac torch line uses NumPy 1.x.
 
+
+def package_readme():
+    """Keep repository links relative and resolve them for public package indexes."""
+    text = Path(__file__).with_name("README.md").read_text(encoding="utf-8")
+    sha = os.environ.get("GITHUB_SHA", "")
+    if os.environ.get("GITHUB_REPOSITORY") != "cxinsys/tenex" or not re.fullmatch("[0-9a-f]{40}", sha):
+        return text
+
+    def link(match):
+        path = match.group(1)
+        kind = "tree" if path.startswith("data/") else "blob"
+        return f"](https://github.com/cxinsys/tenex/{kind}/{sha}/{path})"
+
+    return re.sub(r"\]\(([^:)\s#][^:)\s]*)\)", link, text)
+
+
 setup(
     name="tnx",
+    long_description=package_readme(),
+    long_description_content_type="text/markdown",
     version=VERSION,
     install_requires=runtime_requirements,
     extras_require=extras_require,

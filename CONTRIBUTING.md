@@ -49,12 +49,14 @@ testing an installed wheel. Label features that require a development build.
 
 ## Running the tests
 
-Pushes and pull requests targeting `main` or `v0.2.1dev` build TENEX on
-Linux, macOS and Windows. The smoke check loads the five native CPU
-extensions and runs small histogram and Gaussian TE calculations.
-The CPU wheel jobs run the same check against the installed wheel. Apple Silicon builds
-compile all Metal shaders, verify the native entry point and, when a GPU is
-available, exercise native and exact histograms and the CLR pipeline.
+Pushes and pull requests targeting `main` or `v0.2.1dev` build on Linux,
+macOS and Windows with Python 3.13 and verify the source distribution.
+Documentation-only changes skip native builds. Automatic checks load the
+five CPU extensions and verify their build tags. Apple Silicon builds also
+compile the Metal shaders and check the native entry point and kernel names.
+
+Release wheels cover all supported Python versions. Wheel builds check
+package contents and imports. Numerical tests run on manual request.
 
 For the full Linux CPU suite, including memory-limit tests, and the
 desktop regression suites, run CI manually. You can also use the

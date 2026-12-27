@@ -1,6 +1,7 @@
 include LICENSE NOTICE THIRD_PARTY_NOTICES
-include INSTALL.md CITATION.cff CHANGELOG.md mkdocs.yml
+include README.md INSTALL.md CITATION.cff CHANGELOG.md mkdocs.yml
 recursive-include docs *.md *.css *.png
+include docs/assets/apple-*.csv
 include docs/requirements.txt
 include tenex/csrc/dpt_arnaud/dense/prepare_log_data.py
 # The tests read files of the repository (docs, benchmarks, data): they are not part of the source distribution.
