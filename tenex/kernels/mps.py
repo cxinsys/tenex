@@ -86,7 +86,7 @@ def _shader(dtype, local):
 class MPSKernel(TEKernel):
     """Host-prepared bins, fused counting and scoring on the Apple GPU."""
 
-    name = "Metal"
+    name = "MTL-HTE-MPS"
     auto_selectable = False
     is_matrix_kernel = True
 

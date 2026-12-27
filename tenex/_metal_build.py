@@ -23,7 +23,8 @@ VARIANTS = {
     "joint_states": [layout(256, 0, 128)],
     "moments": [(), layout(0, 0, 32, native=True), layout(0, 1, 128, native=True),
                 layout(0, 2, 32, native=True)],
-    "point_counts": [layout(2, 1, 128, native=True)],
+    "point_counts": [layout(planes, targets, 128, native=True)
+                     for planes in (1, 2) for targets in (1, 4)],
 }
 
 

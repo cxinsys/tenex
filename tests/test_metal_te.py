@@ -17,6 +17,14 @@ metal = pytest.mark.skipif(
 )
 
 
+def test_metal_histogram_kernel_names():
+    for name in ("MTL-HTE", "MTL-HTE-B2", "MTL-HTE-EX", "MTL-HTE-MPS"):
+        assert get_kernel(name).name == name
+    for retired in ("Metal-Histogram", "Metal-Binary", "Metal-Exact", "Metal"):
+        with pytest.raises(KeyError):
+            get_kernel(retired)
+
+
 def sample():
     return np.random.default_rng(33).normal(size=(16, 289)).astype(np.float32)
 
@@ -38,7 +46,7 @@ def test_legacy_registration_and_explicit_selection(monkeypatch):
     assert result.kernel == "custom" and result.matrix[0, 1] == 0.25
     assert select_kernel(2, False, 0, 0, None, False).name == "CPU-Kernel"
     with pytest.raises(ValueError, match="does not support"):
-        tx.HistogramTE(kernel="Metal-Histogram", backend="torch")(sample(), device="cpu")
+        tx.HistogramTE(kernel="MTL-HTE", backend="torch")(sample(), device="cpu")
 
 
 def test_staged_metal_dispatch_returns_host_scores(monkeypatch):
@@ -50,11 +58,11 @@ def test_staged_metal_dispatch_returns_host_scores(monkeypatch):
         return np.full(count, 0.25, dtype=np.float32)
 
     monkeypatch.setattr(backends.get("metal"), "is_available", lambda: True)
-    monkeypatch.setattr(get_kernel("Metal-Histogram"), "_run", compute)
+    monkeypatch.setattr(get_kernel("MTL-HTE"), "_run", compute)
     result = tx.HistogramTE()(sample(), device="metal")
-    assert result.kernel == "Metal-Histogram" and result.device.type == "cpu"
+    assert result.kernel == "MTL-HTE" and result.device.type == "cpu"
     assert result.matrix[0, 1] == 0.25
-    assert get_kernel("Metal") is not get_kernel("Metal-Histogram")
+    assert get_kernel("MTL-HTE-MPS") is not get_kernel("MTL-HTE")
 
 
 def test_explicit_metal_cannot_fall_back(monkeypatch):
@@ -69,14 +77,14 @@ def test_explicit_metal_cannot_fall_back(monkeypatch):
 @metal
 @pytest.mark.parametrize("options", [{}, {"tau": 3, "binning": "FSBW-B"},
                                     {"bin_max_fix": 2}, {"bin_max_fix": 2, "tau": 7,
-                                                        "kernel": "metal_histogram"}])
+                                                        "kernel": "mtl_hte"}])
 @pytest.mark.parametrize("sources", [None, ["x0", "x4"]])
 def test_metal_scores(options, sources):
     kwargs = dict(variable_names=[f"x{i}" for i in range(16)], sources=sources)
     gpu = tx.HistogramTE(**options)(sample(), device="metal", profile=True, **kwargs)
     cpu_opts = {k: v for k, v in options.items() if k != "kernel"}
     cpu = tx.HistogramTE(backend="torch", **cpu_opts)(sample(), device="cpu", **kwargs)
-    assert gpu.kernel == ("Metal-Binary" if options == {"bin_max_fix": 2} else "Metal-Histogram")
+    assert gpu.kernel == ("MTL-HTE-B2" if options == {"bin_max_fix": 2} else "MTL-HTE")
     assert gpu.timings["te"] > 0 and gpu.device.type == "cpu"
     assert torch.equal(gpu.bins, cpu.bins)
     torch.testing.assert_close(gpu.matrix, cpu.matrix, atol=8e-7, rtol=1e-5)
@@ -90,7 +98,7 @@ def test_kernel_chunks_and_pair_lists(b, t):
     sizes = torch.full((len(x),), b)
     args = (x, len(x), b, sizes, 1, "cpu")
     cpu = get_kernel("CPU-Kernel").compute_pairfree(*args)
-    kernel = get_kernel("Metal-Binary" if b == 2 else "Metal-Histogram")
+    kernel = get_kernel("MTL-HTE-B2" if b == 2 else "MTL-HTE")
     np.testing.assert_allclose(kernel.compute_pairfree(*args, 3, 88), cpu[3:91], atol=8e-7, rtol=1e-5)
     pairs = torch.tensor([[1, 0], [8, 7], [8, 7], [10, 9]])
     actual = kernel.compute_single_gpu(x, pairs, b, sizes, 1, None, "cpu")
@@ -105,10 +113,10 @@ def test_pipeline_engine_and_limits():
     engine = TransferEntropyEngine(sample(), np.arange(16).astype(str))
     assert engine.compute(accelerator="metal").accelerator == "metal"
     assert engine.compute().kernel == "CPU-Kernel"
-    with pytest.raises(ValueError, match="Metal-Binary"):
-        engine.compute(accelerator="metal", kernel="Metal-Binary")
+    with pytest.raises(ValueError, match="MTL-HTE-B2"):
+        engine.compute(accelerator="metal", kernel="MTL-HTE-B2")
     result = engine.compute(accelerator="metal", density="gaussian")
-    assert result.accelerator == "metal" and result.kernel == "Gaussian-Metal"
+    assert result.accelerator == "metal" and result.kernel == "MTL-GTE"
     with pytest.raises(ValueError, match="segment_standardize"):
         engine.compute(accelerator="metal", density="gaussian", segment_standardize=False)
     with pytest.raises(ValueError, match="devices"):
@@ -119,7 +127,7 @@ def test_pipeline_engine_and_limits():
 
 @metal
 def test_dispatch_boundaries_and_bad_indices():
-    kernel = get_kernel("Metal-Binary")
+    kernel = get_kernel("MTL-HTE-B2")
     x = torch.randint(2, (513, 67, 1), dtype=torch.int8, generator=torch.Generator().manual_seed(51))
     sizes = torch.full((len(x),), 2)
     args = x, len(x), 2, sizes, 2, "cpu"
@@ -159,7 +167,7 @@ def test_compact_transitions_and_nonzero_modes(constant):
         rare.random_(b, generator=torch.Generator().manual_seed(7))
     sizes = torch.full((len(x),), b)
     args = x, len(x), b, sizes, tau, "cpu"
-    kernel = get_kernel("Metal-Histogram")
+    kernel = get_kernel("MTL-HTE")
     assert kernel._input(x[:, :, 0], tau, b)[0] == "compact"
     cpu = get_kernel("CPU-Kernel").compute_pairfree(*args)
     np.testing.assert_allclose(kernel.compute_pairfree(*args, 5, 114), cpu[5:119], atol=8e-7, rtol=1e-5)
@@ -193,7 +201,7 @@ def test_metal_exact_joint_counts(b, t):
     sizes = torch.full((len(x),), b)
     args = x, len(x), b, sizes, 1, "cpu"
     cpu = get_kernel("CPU-Kernel").compute_pairfree(*args)
-    exact = get_kernel("Metal-Exact")
+    exact = get_kernel("MTL-HTE-EX")
     np.testing.assert_array_equal(exact.compute_pairfree(*args, 4, 36), cpu[4:40])
     pairs = torch.tensor([[1, 0], [5, 6], [5, 6], [8, 7]])
     actual = exact.compute_single_gpu(x, pairs, b, sizes, 1, None, "cpu")
@@ -213,7 +221,7 @@ def test_gaussian_bitwise(mapped, tmp_path):
                                                   conditions=x[:1], segments=[0, 101], target_tile=7)):
         a = est(x, device="metal", **options)
         b = est(x, device="cpu", **options)
-        assert a.kernel == "Gaussian-Metal"
+        assert a.kernel == "MTL-GTE"
         for key in ("matrix", "partial_correlation", "p_values"):
             assert torch.equal(getattr(a, key), getattr(b, key))
 
@@ -243,7 +251,7 @@ def test_multivariate_joint_counts(mode, bins):
     est = tx.MultivariateHistogramTE(conditioning=mode, num_bins=bins, clr=True, batch_cells=6,
                                      batch_targets=3, n_components=2 if mode == "summaries" else 0)
     a, b = [est(x, device=d, sources=[1, 2, 4]) for d in ("metal", "cpu")]
-    assert a.kernel.endswith("-Metal")
+    assert a.kernel == ("MTL-mHTE" if mode == "summaries" else "MTL-HTE")
     assert torch.equal(a.matrix, b.matrix)
     assert torch.equal(a.clr, b.clr)
 
@@ -261,7 +269,7 @@ def test_metal_surrogate_scores(monkeypatch, method, taus):
 
     monkeypatch.setattr(MetalExactKernel, "compute_single_gpu", record)
     sel = tx.SurrogateTest(n_surrogates=10, p_method=method, taus=taus, alpha=0.5)
-    a = (tx.HistogramTE(kernel="Metal-Exact") | sel)(sample(), device="metal", keep_statistics=True)
+    a = (tx.HistogramTE(kernel="MTL-HTE-EX") | sel)(sample(), device="metal", keep_statistics=True)
     b = (tx.HistogramTE() | sel)(sample(), device="cpu", keep_statistics=True)
     assert len(calls) >= 10
     for field in ("observed_te", "effective_te", "p_values"):
@@ -272,7 +280,7 @@ def test_metal_surrogate_scores(monkeypatch, method, taus):
 @metal
 def test_metal_transforms_and_selectors():
     x = sample()
-    m = tx.HistogramTE(kernel="Metal-Exact")
+    m = tx.HistogramTE(kernel="MTL-HTE-EX")
     cpu = tx.HistogramTE()(x, device="cpu")
     assert torch.equal((m | tx.CLR())(x, device="metal").matrix, tx.CLR()(cpu, device="cpu").matrix)
     nd = tx.NetworkDeconvolution(solve="library")
@@ -291,7 +299,7 @@ def test_exact_occupied_rows_and_variable_bin_counts():
     bins = torch.from_numpy(x)
     args = (bins, len(x), 37, bins.amax(dim=(1, 2)).long() + 1, 1, "cpu")
     cpu = get_kernel("CPU-Kernel").compute_pairfree(*args)
-    np.testing.assert_array_equal(cpu, get_kernel("Metal-Exact").compute_pairfree(*args))
+    np.testing.assert_array_equal(cpu, get_kernel("MTL-HTE-EX").compute_pairfree(*args))
 
 
 def test_metal_extended_paths_require_hardware(monkeypatch):
@@ -311,7 +319,7 @@ def test_binary_word_boundaries(samples):
     sizes = torch.full((12,), 2)
     args = x, len(x), 2, sizes, 3, "cpu"
     expected = get_kernel("CPU-Kernel").compute_pairfree(*args)
-    binary = get_kernel("Metal-Binary")
+    binary = get_kernel("MTL-HTE-B2")
     np.testing.assert_allclose(binary.compute_pairfree(*args, 5, 67), expected[5:72],
                                rtol=1e-5, atol=8e-7)
     pairs = torch.tensor([[0, 1], [11, 9], [0, 1]])
@@ -328,7 +336,7 @@ def test_shared_binary_public_api(width):
     est = tx.HistogramTE(binarization="detection", tau=3, backend="torch")
     expected = est(x, device="cpu")
     actual = est(x, device="metal")
-    assert actual.kernel == "Metal-Binary"
+    assert actual.kernel == "MTL-HTE-B2"
     torch.testing.assert_close(actual.matrix, expected.matrix, atol=1e-6, rtol=1e-5)
     assert torch.equal(actual.bins, expected.bins)
     view = actual.matrix.T
@@ -349,7 +357,7 @@ def test_mixed_histogram_tables(small):
     counts = data.amax((1, 2)).int() + 1
     args = (data, n, 9, counts, 3, "cpu")
     ref = get_kernel("CPU-Kernel").compute_pairfree(*args)
-    out = get_kernel("Metal-Histogram").compute_pairfree(*args)
+    out = get_kernel("MTL-HTE").compute_pairfree(*args)
     np.testing.assert_allclose(out, ref, atol=1e-6, rtol=1e-5)
 
 
@@ -377,7 +385,7 @@ def test_sparse_zero_cell_with_tiles_and_offsets(b):
     counts = x.amax((1, 2)).int()+1
     args = (x, len(x), b, counts, 7, "cpu")
     expected = get_kernel("CPU-Kernel").compute_pairfree(*args, 33, 45)
-    result = get_kernel("Metal-Histogram").compute_pairfree(*args, 33, 45)
+    result = get_kernel("MTL-HTE").compute_pairfree(*args, 33, 45)
     np.testing.assert_allclose(result, expected, atol=1e-6, rtol=1e-5)
 
 
@@ -607,3 +615,27 @@ def test_gaussian_metal_preserves_sample_major_storage(monkeypatch, sample_major
     assert seen == [data.ctypes.data]
     for key in ("te_bits", "partial_correlation", "p_value"):
         np.testing.assert_array_equal(got[key].view("u8"), ref[key].view("u8"))
+
+
+@metal
+@pytest.mark.parametrize("bins,length,hot", [(10, 4095, False), (10, 4096, True),
+                                              (12, 4517, False), (16, 8193, True)])
+def test_histogram_unrolled_tail(bins, length, hot):
+    from pathlib import Path
+    from tenex.kernels.cpu_kernel import _load_module
+
+    native = _load_module()
+    if not hasattr(native, "apple_histogram_scores"):
+        pytest.skip("requires native Metal histogram")
+    rng = np.random.default_rng(411)
+    lag = 5
+    x = rng.integers(0, bins, size=(17, length + lag), dtype=np.int8)
+    if hot:
+        x[rng.random(x.shape) < .8] = 0
+    data = torch.from_numpy(x)
+    expected = get_kernel("CPU-Kernel").compute_pairfree(
+        data[:, :, None], len(data), bins, torch.full((len(data),), bins), lag, "cpu")
+    for group in (32, 64, 128, 256):
+        matrix = native.apple_histogram_scores(data, lag, bins, group, hot, str(Path(tx.__file__).parent))
+        np.testing.assert_allclose(matrix.T.numpy()[~np.eye(len(data), dtype=bool)], expected,
+                                   atol=1e-6, rtol=1e-5)

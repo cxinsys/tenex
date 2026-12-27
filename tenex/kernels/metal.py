@@ -235,7 +235,7 @@ class MetalKernel(TEKernel):
 
 class MetalExactKernel(MetalKernel):
     """GPU joint histograms or sorted keys, host correctly rounded log2."""
-    name = "Metal-Exact"
+    name = "MTL-HTE-EX"
     group = 128
 
     def accepts_bins(self, b_max):
@@ -308,7 +308,7 @@ class MetalExactKernel(MetalKernel):
 
 
 class MetalHistogramKernel(MetalKernel):
-    name = "Metal-Histogram"
+    name = "MTL-HTE"
     method = "histogram"
     group = 128
 
@@ -368,7 +368,7 @@ class MetalHistogramKernel(MetalKernel):
 
 
 class MetalBinaryKernel(MetalKernel):
-    name = "Metal-Binary"
+    name = "MTL-HTE-B2"
     method = "binary"
     group = 32
 

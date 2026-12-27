@@ -105,7 +105,11 @@ jobs:
             tests/test_metal.py::test_metal_wheel_has_native_entry \
             tests/test_metal.py::test_native_metal_large_histogram \
             'tests/test_metal_te.py::test_metal_exact_joint_counts[1024-159]' \
-            tests/test_metal_te.py::test_metal_transforms_and_selectors
+            tests/test_metal_te.py::test_metal_transforms_and_selectors \
+            tests/test_metal_te.py::test_metal_histogram_kernel_names \
+            'tests/test_apple_native.py::test_grouped_binary_shared_panels[293-513-31]' \
+            'tests/test_apple_native.py::test_gaussian_shards_preserve_sample_order[17]' \
+            'tests/test_metal_te.py::test_histogram_unrolled_tail[12-4517-False]'
 
       - name: Run full CPU tests
         if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'

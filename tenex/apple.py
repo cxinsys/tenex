@@ -74,7 +74,7 @@ def _routes(pipe, expr, exact, coreml):
     routes = {"cpu": (pipe, "cpu")}
     metal = pipe
     if isinstance(est, HistogramTE) and exact:
-        metal = Pipeline((replace(est, kernel="Metal-Exact"), *pipe.steps[1:]))
+        metal = Pipeline((replace(est, kernel="MTL-HTE-EX"), *pipe.steps[1:]))
     routes["metal"] = (metal, "metal")
     if (isinstance(est, HistogramTE) and est.binarization is not None
             and expr.sources is None and expr.segments is None and expr.segment_ids is None

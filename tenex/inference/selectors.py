@@ -1020,9 +1020,9 @@ class SurrogateTest(Selector):
         if metal:
             from tenex.kernels.backends import backends
             backends.get("metal").capabilities(())
-            if not kernel.startswith("Metal-"):
-                kernel = "Metal-Exact"
-        elif kernel.startswith("Metal-") and device is not None:
+            if kernel not in ("MTL-HTE", "MTL-HTE-B2", "MTL-HTE-EX"):
+                kernel = "MTL-HTE-EX"
+        elif kernel in ("MTL-HTE", "MTL-HTE-B2", "MTL-HTE-EX") and device is not None:
             kernel = "CPU-Kernel"  # CUDA requests select their device kernel in _kernel_of_device.
         resolved = resolve_device(
             "cpu" if metal else device,

@@ -16,12 +16,42 @@ Full-SMEM on CUDA.
 | **Adaptive-SMEM** | CUDA, a uniform histogram would exceed the limit | Sizes each histogram for the pair. The default can [merge bins](#bin-coarsening). With coarsening off, oversized pairs use global memory. |
 | **CPU-Kernel** | CPU, up to 1,024 bins per gene | Counts pairs in parallel in C++ and accumulates occupied bins in a fixed order. |
 | **GEMM-B2** | CUDA with `backend="torch"`, binary data, one bin per observation and no source filter | Three matrix products count binary states. A compiled CUDA kernel converts the counts to scores. |
-| **Metal-Binary**, **Metal-Histogram** | `device="metal"` with two bins or up to 64 bins, respectively | Counts transitions on the GPU and returns float32 scores on the CPU. |
-| **Metal-Exact** | `device="metal"` with 65–1,024 bins or an explicit request | Counts joint states on the GPU and uses the CPU reduction order. |
-| **Metal** | Explicit `device="mps"` on Apple silicon | One threadgroup per ordered pair with integer counts and a fixed-point reduction. |
+| **MTL-HTE-B2**, **MTL-HTE** | `device="metal"` with two bins or up to 64 bins, respectively | Counts transitions on the GPU and returns float32 scores on the CPU. |
+| **MTL-HTE-EX** | `device="metal"` with 65–1,024 bins or an explicit request | Counts joint states on the GPU and uses the CPU reduction order. |
+| **MTL-HTE-MPS** | Explicit `device="mps"` on Apple silicon | One threadgroup per ordered pair with integer counts and a fixed-point reduction. |
 | **Scatter-Add** | Explicit `kernel="Scatter-Add"` with `backend="torch"` | Provides a PyTorch reference on a CPU or GPU. |
 
 ## Apple Metal
+
+The `MTL-` prefix identifies a Metal implementation. TENEX uses `HTE`
+for histogram TE, `GTE` for Gaussian TE and a lowercase `m` for
+multivariate estimators. Choose the device with `device="metal"` and
+use these names to select a histogram kernel or inspect `scores.kernel`.
+
+| Kernel | How to run it |
+| --- | --- |
+| `MTL-HTE` | General histogram kernel on Metal, up to 64 bins |
+| `MTL-HTE-B2` | Two-bin specialization on Metal |
+| `MTL-HTE-EX` | Exact histogram scoring on Metal, up to 1,024 bins |
+| `MTL-HTE-MPS` | Histogram scoring with GPU-resident results via `device="mps"` |
+| `MTL-GTE` | `GaussianTE` with `device="metal"` |
+| `MTL-mHTE` | `MultivariateHistogramTE(conditioning="summaries")` with `device="metal"`. Target-only conditioning reports `MTL-HTE`. |
+| `MTL-mGTE` | `MultivariateGaussianTE` with a [device group](apple-devices.md) containing Metal |
+
+Gaussian device groups append their members to the kernel name, for
+example `MTL-mGTE-cpu+metal`. Gaussian and multivariate estimators select
+their implementations through the device argument. Only the pairwise
+histogram kernels above accept an explicit `kernel=` selection.
+
+```python
+import numpy as np
+import tenex as tx
+
+x = np.random.default_rng(17).normal(size=(32, 512))
+est = tx.HistogramTE(backend="torch", kernel="MTL-HTE", bin_max_fix=8)
+scores = est(x, device="metal")
+print(scores.kernel)  # MTL-HTE
+```
 
 The [MPS path](compute.md#apple-gpu-scoring) groups source and target
 genes by occupied bin count. Each group of GPU threads builds a joint
@@ -108,5 +138,4 @@ te = tnx.HistogramTE(backend="torch", kernel="Full-SMEM")
 scores = te(data, device="cuda")
 ```
 
-Available names are reported by `tenex.kernels.registered_kernels()` (`GEMM-B2`,
-`Full-SMEM`, `Adaptive-SMEM`, `CPU-Kernel`, `Scatter-Add`). Names are case-insensitive, and `_` or a space is read as `-`.
+Use `[k.name for k in tenex.kernels.registered_kernels()]` to list available histogram kernels. Names are case-insensitive, and `_` or a space is read as `-`.

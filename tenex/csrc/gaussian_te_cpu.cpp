@@ -17,6 +17,9 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include <memory>
+#include <mutex>
+#include <numeric>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -138,33 +141,100 @@ inline double centered_variance(double variance, double mean) {
 // out[i * rb + j] = sum_s a[i][s] b[j][s] / n
 void moments(const double* a, int64_t ra, const double* b, int64_t rb, int64_t n, double* out) {
 #if defined(__APPLE__) && defined(__aarch64__)
-    // Consecutive lanes represent independent targets. Transpose eight at a
-    // time and preserve the exact sample order, with no fused multiply-add.
+    // Centering can turn a sparse input into a dense row. Only prune rows
+    // that are exactly zero in the operands actually being multiplied.
     if (ra >= 32 && rb >= 8 && n >= 16 && n <= 65536) {
-        pair_rows(0, rb / 8, 1, [&](int64_t first, int64_t last) {
-            std::vector<double> block(8*n);
-            for (int64_t j = first*8; j < last*8; j += 8) {
+        auto nonzero_rows = [n](const double *x, int64_t rows) {
+            std::vector<int64_t> ids;
+            ids.reserve(rows);
+            for (int64_t i = 0; i < rows; ++i) {
+                const double *p = x + i*n;
                 for (int64_t s = 0; s < n; ++s)
-                    for (int k = 0; k < 8; ++k) block[8*s+k] = b[(j+k)*n+s];
-                for (int64_t i = 0; i < ra; ++i) {
-                    float64x2_t sums[4] = {};
-                    for (int64_t s = 0; s < n; ++s) {
-                        const auto x = vdupq_n_f64(a[i*n+s]);
-                        for (int k = 0; k < 4; ++k)
-                            sums[k] = vaddq_f64(sums[k], vmulq_f64(x, vld1q_f64(block.data()+8*s+2*k)));
+                    if (p[s] != 0.0) {
+                        ids.push_back(i);
+                        break;
                     }
-                    for (int k = 0; k < 4; ++k)
-                        vst1q_f64(out+i*rb+j+2*k, vdivq_f64(sums[k], vdupq_n_f64(double(n))));
+            }
+            return ids;
+        };
+        auto sources = nonzero_rows(a, ra);
+        auto targets = nonzero_rows(b, rb);
+        if (int64_t(sources.size()) != ra || int64_t(targets.size()) != rb) {
+            // Preserve IEEE propagation of zero times a nonfinite operand.
+            auto finite = [](double v) { return std::isfinite(v); };
+            if (!std::all_of(a, a + ra*n, finite) || !std::all_of(b, b + rb*n, finite)) {
+                sources.resize(ra);
+                targets.resize(rb);
+                std::iota(sources.begin(), sources.end(), 0);
+                std::iota(targets.begin(), targets.end(), 0);
+            } else {
+                std::fill_n(out, ra*rb, 0.0);
+                if (sources.empty() || targets.empty()) return;
+            }
+        }
+        const int64_t rows = sources.size(), cols = targets.size();
+        // Reuse each packed target word across four independent source
+        // rows. Pad only the lane indices, never the stored time series.
+        const int64_t panels = (cols + 7) / 8;
+        auto pack = [&](double *block, int64_t j, int width) {
+            const double *y[8];
+            for (int k = 0; k < 8; ++k)
+                y[k] = b + targets[j + std::min(k, width-1)]*n;
+            for (int64_t s = 0; s < n; ++s)
+                for (int k = 0; k < 8; ++k) block[8*s+k] = y[k][s];
+        };
+        auto multiply = [&](const double *block, int64_t j, int width, int64_t begin, int64_t end) {
+            for (int64_t i = begin; i < end; i += 4) {
+                const int height = std::min<int64_t>(4, rows-i);
+                const double *x[4];
+                for (int r = 0; r < 4; ++r)
+                    x[r] = a + sources[i + std::min(r, height-1)]*n;
+                float64x2_t sums[4][4] = {};
+                for (int64_t s = 0; s < n; ++s)
+                    for (int r = 0; r < 4; ++r)
+                        for (int k = 0; k < 4; ++k) {
+                            auto v = vld1q_f64(block+8*s+2*k);
+                            sums[r][k] = vaddq_f64(sums[r][k], vmulq_n_f64(v, x[r][s]));
+                        }
+                for (int r = 0; r < height; ++r) {
+                    double *dst = out + sources[i+r]*rb;
+                    for (int k = 0; k < width; ++k)
+                        dst[targets[j+k]] = sums[r][k/2][k%2] / double(n);
                 }
             }
-        });
-        if (rb % 8 == 0) return;
-        for (int64_t i = 0; i < ra; ++i)
-            for (int64_t j = rb - rb%8; j < rb; ++j) {
-                double v = 0;
-                for (int64_t s = 0; s < n; ++s) v += a[i*n+s] * b[j*n+s];
-                out[i*rb+j] = v / double(n);
-            }
+        };
+        // Workers take independent source ranges across panels. The first
+        // consumer packs its panel while other panels can already compute.
+        // Publish it once, then keep it read-only until all shards join.
+        const int64_t workers = at::get_num_threads();
+        const int64_t shards = std::min((rows + 31) / 32, (4*workers + panels-1) / panels);
+        // Shard only underfilled, substantial jobs. Keep at most one
+        // panel per worker, as in the unsharded path, and cap at 8 MiB.
+        if (workers > 1 && panels <= workers && shards > 1 && rows*n >= (1 << 17) &&
+            panels * 8 * n <= (1 << 20)) {
+            std::vector<std::once_flag> ready(panels);
+            std::unique_ptr<double[]> packed(new double[panels * 8 * n]);
+            const int64_t span = 4 * ((rows + 4*shards - 1) / (4*shards));
+            pair_rows(0, panels*shards, 1, [&](int64_t lo, int64_t hi) {
+                for (int64_t task = lo; task < hi; ++task) {
+                    const int64_t panel = task % panels, j = panel*8;
+                    const int64_t begin = (task / panels)*span;
+                    const int width = std::min<int64_t>(8, cols-j);
+                    double *block = packed.get() + j*n;
+                    std::call_once(ready[panel], [&] { pack(block, j, width); });
+                    multiply(block, j, width, begin, std::min(rows, begin+span));
+                }
+            });
+        } else {
+            pair_rows(0, panels, 1, [&](int64_t first, int64_t last) {
+                std::vector<double> block(8*n);
+                for (int64_t j = first*8; j < last*8; j += 8) {
+                    const int width = std::min<int64_t>(8, cols-j);
+                    pack(block.data(), j, width);
+                    multiply(block.data(), j, width, 0, rows);
+                }
+            });
+        }
         return;
     }
 #endif

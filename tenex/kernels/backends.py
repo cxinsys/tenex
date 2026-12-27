@@ -81,7 +81,7 @@ class MetalBackend(ComputeBackend):
             if isinstance(kernel, MetalKernel) and kernel.accepts_bins(problem.bins):
                 return kernel
         raise ValueError(f"Metal kernel {name!r} cannot compute bin_max={problem.bins}. "
-                         "Metal-Binary requires two bins and Metal-Histogram supports 1–64, Metal-Exact 1–1024. "
+                         "MTL-HTE-B2 requires two bins and MTL-HTE supports 1–64, MTL-HTE-EX 1–1024. "
                          "Choose bin_max_fix explicitly to limit the bins.")
 
 

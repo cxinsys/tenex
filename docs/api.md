@@ -229,7 +229,7 @@ Use `coarsening=False` without a fixed cap to preserve the original bins.
 | `coarsening` | `None` | The default and `True` merge bins as needed on CUDA. Metal only merges bins for an explicit fixed cap. Use `False` without a fixed cap to preserve the original partition. |
 | `bin_max_fix` | `None` | Fixed cap of 2 to 255 bins. By default, merge adjacent occupied bins. With `coarsening=False`, limit bins during FSBW-L discretization without binarization. See [bin coarsening](kernels.md#bin-coarsening). |
 | `backend` | `"auto"` | `"auto"` selects `"native"` on CPU and CUDA. On MPS it selects `"native"` for FSBW-L, detection, median and quantile with the default binning backends. See [backend options](compute.md#choosing-the-backend) for restrictions. |
-| `kernel` | `None` | Choose a [kernel](kernels.md) by name with `backend="torch"`. MPS accepts only `None` or `"Metal"`. |
+| `kernel` | `None` | Choose a [kernel](kernels.md) by name with `backend="torch"`. MPS accepts only `None` or `"MTL-HTE-MPS"`. |
 | `binning_backend` | `"auto"` | `"auto"`, `"cuda"`, or `"numpy"`. |
 | `binarization_backend` | `None` | `"numpy"`, `"torch"`, `"cupy"`, or `"cuda"`. |
 
@@ -934,7 +934,7 @@ kernels.
 |---|---|---|
 | `tenex.kernels.TEKernel` | `class TEKernel(ABC)` | Abstract base class for custom TE compute kernels. |
 | `tenex.kernels.register` | `register(kernel: TEKernel) -> TEKernel` | Add a kernel instance to the registry and return it. |
-| `tenex.kernels.registered_kernels` | `registered_kernels() -> list[TEKernel]` | Priority-ordered kernel list (`GEMM-B2`, `Full-SMEM`, `Adaptive-SMEM`, `CPU-Kernel`, `Scatter-Add`). |
+| `tenex.kernels.registered_kernels` | `registered_kernels() -> list[TEKernel]` | Priority-ordered [histogram kernels](kernels.md), including the Metal implementations. |
 | `tenex.kernels.get_kernel` | `get_kernel(name: str) -> TEKernel` | Case-insensitive kernel lookup by name. |
 | `tenex.kernels.select_kernel` | `select_kernel(bin_max_alg, on_cuda, smem_optin, smem_bytes, n_bins, source_filter, exclude=None) -> TEKernel` | Deterministic kernel selector matching the runtime contract. |
 | `tenex.kernels.component_exclusions` | `component_exclusions(n_components, exclude=None) -> set[str] \| None` | `exclude` plus every kernel whose `supports_components(n_components)` is false (GEMM-B2 for `K > 1`), for `select_kernel(..., exclude=...)`. |

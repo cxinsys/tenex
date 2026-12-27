@@ -147,7 +147,8 @@ class MultivariateGaussianTE(TEEstimator):
             estimator="multivariate_gaussian",
             tau=int(self.tau),
             backend="native",
-            kernel="multivariate_gaussian" + ("-" + "+".join(group) if group else ""),
+            kernel=(("MTL-mGTE-" if "metal" in group else "TNX-mGTE-") + "+".join(group)
+                    if group else "multivariate_gaussian"),
             partial_correlation=mv.partial_correlation_device,
             p_values=mv.p_values_device,
             deconvolved=mv.deconvolved_matrix_device,

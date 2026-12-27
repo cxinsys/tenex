@@ -93,7 +93,30 @@ kernel void histogram(device float* out, const device char* x,
 #if (ROWS & 1)
         uint zeros = 0;
 #endif
-        for (uint q = lane; q < t - lag; q += GROUP) {
+        uint q = lane;
+#if B >= 10 && B <= 16
+        // The whole cube fits in one tile. Load independent keys before
+        // issuing the atomics, as in the CUDA POINT histogram loop.
+        if (t - lag >= 4096) {
+            for (; q + 3 * GROUP < t - lag; q += 4 * GROUP) {
+                uint keys[4];
+                #pragma unroll
+                for (uint k = 0; k < 4; ++k) {
+                    uint pos = q + k * GROUP;
+                    keys[k] = (uint(x[i*t+pos+lag])*B + uint(x[i*t+pos]))*B + uint(x[j*t+pos]);
+                }
+                #pragma unroll
+                for (uint k = 0; k < 4; ++k) {
+#if (ROWS & 1)
+                    if (!keys[k]) ++zeros;
+                    else
+#endif
+                        atomic_fetch_add_explicit(abc + keys[k], 1, memory_order_relaxed);
+                }
+            }
+        }
+#endif
+        for (; q < t - lag; q += GROUP) {
             uint state = uint(x[i*t+q]) - base;
             if (state >= width) continue;
             uint key = (uint(x[i*t+q+lag])*width + state)*B + uint(x[j*t+q]);

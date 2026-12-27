@@ -1,7 +1,8 @@
 # Get started on Apple Silicon
 
 TENEX selects a device automatically. You can also [set the CPU thread count](cpu-threads.md)
-or [compare devices](apple-devices.md).
+or [compare devices](apple-devices.md). See [benchmarks and recommended settings](apple-benchmarks.md)
+for examples by estimator.
 
 ## Requirements
 

@@ -53,7 +53,7 @@ def compare(data, args):
     else:
         options = dict(bin_max_fix=args.bin_max_fix, coarsening=False)
         estimators = {"cpu": tx.HistogramTE(**options),
-                      "metal": tx.HistogramTE(kernel="Metal-Exact" if args.mode == "exact" else None, **options)}
+                      "metal": tx.HistogramTE(kernel="MTL-HTE-EX" if args.mode == "exact" else None, **options)}
     durations = {"cpu": [], "metal": []}
     for trial in range(args.repeats + 1):
         scores = {}

@@ -17,6 +17,14 @@ with `git rev-parse HEAD` to identify the build.
   and `device="cuda:all"`. Each GPU scores a subset of targets against the
   full set of sources. The first GPU gathers the results before CLR,
   deconvolution, analytic tests and network selection.
+- Metal histogram kernels now use `MTL-HTE`, `MTL-HTE-B2`, `MTL-HTE-EX`
+  and `MTL-HTE-MPS` in place of `Metal-Histogram`, `Metal-Binary`,
+  `Metal-Exact` and `Metal`, respectively. Update explicit kernel names
+  and result filters. The device arguments are unchanged.
+- Apple Silicon shares packed binary data across CPU and Metal, reuses
+  histogram counts and distributes Gaussian products across workers.
+  The Apple benchmark guide includes individual timings and a script
+  for comparing devices and thread counts.
 - Apple Silicon can distribute binary histogram counts and Gaussian
   products across CPU, Metal and Core ML. Explicit device groups also
   support conditional Gaussian TE with float64 products.

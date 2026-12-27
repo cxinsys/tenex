@@ -77,39 +77,109 @@ inline auto select_edges(const Tensor &matrix, double alpha, const Tensor &proba
     return std::make_tuple(edges, values, edges.index_select(0, kept), values.index_select(0, kept));
 }
 
+// Callers validate binary values first. Signed and unsigned byte bins share
+// the same representation for 0 and 1. Keep the tensor alive through all joins.
+inline Tensor binary_bytes(const Tensor &bins) {
+    if (bins.element_size() == 1)
+        return bins.contiguous();
+    return bins.to(torch::kUInt8).contiguous();
+}
+
+// Each group of eight binary lanes uses distinct powers of two, so pairwise
+// sums produce one byte without carries. Read only valid lanes in the tail.
+inline uint64_t pack_binary_word(const uint8_t *p, int count) {
+    if (count < 64) {
+        uint64_t bits = 0;
+        for (int k = 0; k < count; ++k)
+            bits |= uint64_t(p[k]) << k;
+        return bits;
+    }
+    const uint8x16_t weights = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    auto partial = [&](const uint8_t *a) { return vmulq_u8(vld1q_u8(a), weights); };
+    auto lo = vpaddq_u8(partial(p), partial(p + 16));
+    auto hi = vpaddq_u8(partial(p + 32), partial(p + 48));
+    auto merged = vpaddq_u8(lo, hi);
+    return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(merged, merged)), 0);
+}
+
 // Host workers share read-only source words and own disjoint targets.
 // Count intersections of packed masks without spawning another CPU reduction pool.
-template<class Emit> inline void binary_rows(const int32_t *x, int64_t n, int64_t time, int64_t lag,
+template<class Emit> inline void binary_rows(const uint8_t *x, int64_t n, int64_t time, int64_t lag,
                         int64_t first, int64_t end, Emit emit, int workers) {
     const auto length = time - lag, words = (length + 63) / 64;
     std::vector<uint64_t> past(n * words);
-    for (int64_t s = 0; s < n; ++s)
-        for (int64_t k = 0; k < length; ++k)
-            past[s * words + k / 64] |= uint64_t(x[s * time + k]) << (k % 64);
-
+    std::vector<int> source_ones(n);
+    for (int64_t s = 0; s < n; ++s) {
+        for (int64_t q = 0; q < words; ++q) {
+            auto bits = pack_binary_word(x + s * time + q * 64, std::min<int64_t>(64, length - 64 * q));
+            past[s * words + q] = bits;
+            source_ones[s] += __builtin_popcountll(bits);
+        }
+    }
+    // For at most one event per four words, looking up the target at each
+    // event avoids scanning all three masks. Store one list per sparse source.
+    std::vector<int> offsets(n, -1), positions;
+    for (int64_t s = 0; s < n; ++s) {
+        if (source_ones[s] > words / 4) continue;
+        offsets[s] = static_cast<int>(positions.size());
+        for (int64_t q = 0; q < words; ++q) {
+            auto bits = past[s * words + q];
+            while (bits) {
+                positions.push_back(static_cast<int>(64 * q + __builtin_ctzll(bits)));
+                bits &= bits - 1;
+            }
+        }
+    }
     // Faster cores can claim more targets. Each target keeps its source order.
     std::atomic<int64_t> next{first + workers};
     auto work = [&](int worker) {
-        std::vector<uint64_t> masks(4 * words);
+        std::vector<uint64_t> masks(3 * words);
         for (auto t = first + worker; t < end; t = next.fetch_add(1, std::memory_order_relaxed)) {
-            std::fill(masks.begin(), masks.end(), 0);
+            // The three nonzero transition masks are disjoint. Recover state
+            // 00 from the sample count and each source's marginal.
             int totals[4] = {};
-            for (int64_t k = 0; k < length; ++k) {
-                int state = 2 * x[t * time + k + lag] + x[t * time + k];
-                masks[state * words + k / 64] |= uint64_t(1) << (k % 64);
-                ++totals[state];
+            for (int64_t q = 0; q < words; ++q) {
+                auto prev = past[t * words + q];
+                auto future = pack_binary_word(x + t * time + lag + q * 64, std::min<int64_t>(64, length - 64 * q));
+                masks[q] = prev & ~future;
+                masks[words + q] = future & ~prev;
+                masks[2 * words + q] = prev & future;
+                for (int k = 0; k < 3; ++k)
+                    totals[k + 1] += __builtin_popcountll(masks[k * words + q]);
             }
+            totals[0] = length - totals[1] - totals[2] - totals[3];
             for (int64_t s = 0; s < n; ++s) {
                 if (s == t) continue;
                 int row[8];
-                for (int k = 0; k < 4; ++k) {
-                    int ones = 0;
-                    for (int64_t q = 0; q < words; ++q)
-                        ones += __builtin_popcountll(masks[k * words + q] & past[s * words + q]);
-                    row[2 * k] = totals[k] - ones;
-                    row[2 * k + 1] = ones;
+                int hits[4] = {};
+                if (offsets[s] >= 0) {
+                    const auto *target = x + t * time;
+                    for (int i = offsets[s]; i < offsets[s] + source_ones[s]; ++i) {
+                        int pos = positions[i];
+                        ++hits[target[pos] + 2 * target[pos + lag]];
+                    }
+                } else {
+                    // A 128-bit intersection contributes at most 128 to the byte sum.
+                    int64_t q = 0;
+                    for (; q + 1 < words; q += 2) {
+                        auto src = vld1q_u64(&past[s * words + q]);
+                        for (int k = 0; k < 3; ++k) {
+                            auto m = vld1q_u64(&masks[k * words + q]);
+                            hits[k + 1] += vaddvq_u8(vcntq_u8(vreinterpretq_u8_u64(vandq_u64(src, m))));
+                        }
+                    }
+                    for (; q < words; ++q) {
+                        auto bits = past[s * words + q];
+                        for (int k = 0; k < 3; ++k)
+                            hits[k + 1] += __builtin_popcountll(masks[k * words + q] & bits);
+                    }
+                    hits[0] = source_ones[s] - hits[1] - hits[2] - hits[3];
                 }
-                emit(t, s, row, totals);
+                for (int k = 0; k < 4; ++k) {
+                    row[2 * k] = totals[k] - hits[k];
+                    row[2 * k + 1] = hits[k];
+                }
+                emit(t, s, row, totals, worker);
             }
         }
     };
@@ -120,15 +190,28 @@ template<class Emit> inline void binary_rows(const int32_t *x, int64_t n, int64_
     for (auto &job : jobs) job.get();
 }
 
-inline void binary_host(const int32_t *x, int64_t n, int64_t time, int64_t lag,
+inline void binary_host(const uint8_t *x, int64_t n, int64_t time, int64_t lag,
                         int64_t first, int64_t end, float *dst, int workers) {
     auto log2_of = te_log2(false);
-    binary_rows(x, n, time, lag, first, end, [&](int t, int s, const int *row, const int *totals) {
-        dst[t * (n - 1) + s - (s > t)] = binary_score(row, totals, time - lag, log2_of);
+    // With a fixed target and no source ones outside state 00, row[1]
+    // determines all eight counts. Keep a bounded, worker-local score cache.
+    constexpr int capacity = 256;
+    struct Entry { int target = -1; float score = 0; };
+    std::vector<Entry> cache(workers * capacity);
+    binary_rows(x, n, time, lag, first, end, [&](int t, int s, const int *row, const int *totals, int worker) {
+        auto &out = dst[t * (n - 1) + s - (s > t)];
+        if ((row[3] | row[5] | row[7]) == 0 && row[1] < capacity) {
+            auto &entry = cache[worker * capacity + row[1]];
+            if (entry.target != t)
+                entry = {t, binary_score(row, totals, time - lag, log2_of)};
+            out = entry.score;
+        } else {
+            out = binary_score(row, totals, time - lag, log2_of);
+        }
     }, workers);
 }
 
-inline void coreml_scores(const std::string &root, const int32_t *x, int n, int time, int lag,
+inline void coreml_scores(const std::string &root, const uint8_t *x, int n, int time, int lag,
                           int split, float *dst, bool shared) {
     const int L = time - lag;
     coreml(root, x, n, time, lag, split,
@@ -156,8 +239,8 @@ inline auto binary_scores(Tensor bins, int64_t lag, const std::string &root) {
     TORCH_CHECK(n >= 2 && n <= 46341 && lag >= 1 && lag < time && bins.numel() <= INT32_MAX,
                 "invalid binary workload");
     TORCH_CHECK(bins.min().item<int64_t>() >= 0 && bins.max().item<int64_t>() <= 1, "invalid binary states");
-    auto data = bins.to(torch::kInt32).contiguous();
-    auto x = data.data_ptr<int32_t>();
+    auto data = binary_bytes(bins);
+    auto x = static_cast<const uint8_t *>(data.data_ptr());
     auto scores = torch::empty({n * (n - 1)}, torch::kFloat32);
     auto dst = scores.data_ptr<float>();
     const int threads = at::get_num_threads();
@@ -571,6 +654,9 @@ inline auto network(Tensor input, const std::string &mode, const std::string &ro
     if (route == "cpu")
         scores = compute(bins, counts, {}, lag, 0, -1, false);
     else if (split) {
+        // Reuse the output bins for CPU and Core ML.
+        bins = bins.to(torch::kInt8);
+        auto bytes = static_cast<const uint8_t *>(bins.data_ptr());
         // Workers write disjoint target ranges. Join before reading the scores.
         const int workers = std::min<int64_t>(metal_start - split, at::get_num_threads());
         std::future<void> gpu, host;
@@ -578,9 +664,9 @@ inline auto network(Tensor input, const std::string &mode, const std::string &ro
             gpu = std::async(std::launch::async, metal_work);
         if (metal_start > split)
             host = std::async(std::launch::async, [&] {
-                binary_host(b.bins.data(), n, time, lag, split, metal_start, dst, workers);
+                binary_host(bytes, n, time, lag, split, metal_start, dst, workers);
             });
-        coreml_scores(root, b.bins.data(), n, time, lag, split, dst, !hybrid);
+        coreml_scores(root, bytes, n, time, lag, split, dst, !hybrid);
         if (gpu.valid()) gpu.get();
         if (host.valid()) host.get();
     } else

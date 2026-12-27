@@ -23,7 +23,7 @@ def test_apple_build_inputs(builder):
     assert "tenex/csrc/torch_bindings.h" in te
     assert te["tenex/_metal_build.py"] == full["tenex/_metal_build.py"]
     assert not builder.runtime_file("tenex/_metal_build.py")
-    for name in ("tenex/csrc/apple_device.mm", "tenex/csrc/apple_device.h", "tenex/csrc/point_counts.metal",
+    for name in ("tenex/csrc/apple_binary_panels.h", "tenex/csrc/apple_device.mm", "tenex/csrc/apple_device.h", "tenex/csrc/point_counts.metal",
                  "tenex/assets/Counts.mlpackage/Manifest.json",
                  "tenex/assets/Counts.mlpackage/Data/com.apple.CoreML/model.mlmodel",
                  "tenex/assets/Counts.mlpackage/Data/com.apple.CoreML/weights/empty"):
@@ -165,6 +165,10 @@ def test_all_metal_sources_are_compiled_and_linked(builder, tmp_path, monkeypatc
     assert all(t.startswith("#include <metal_stdlib>") for t in texts)
     assert any("#define B 1024u" in t and "#define ROWS 0u" in t for t in texts)
     assert any("#define TENEX_NATIVE_APPLE 1" in t for t in texts)
+    point = [p.read_text() for p in sources if p.stem.startswith("point_counts-")]
+    for planes in (1, 2):
+        for targets in (1, 4):
+            assert any(f"#define B {planes}u" in t and f"#define ROWS {targets}u" in t for t in point)
 
 
 def test_unregistered_metal_source_fails_the_build(tmp_path):
