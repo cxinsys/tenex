@@ -16,6 +16,24 @@ python -c "import tenex as tnx; print(tnx.__version__)"
 
 ## CPU and Apple Metal
 
+For public estimator calls on a Mac with Metal and Core ML, see the
+[device comparisons and recommendations](../docs/apple-benchmarks.md).
+Run the synthetic suite with the full Apple wheel from outside the checkout.
+
+```bash
+python /path/to/tenex/benchmarks/benchmark_apple_devices.py --output synthetic.csv
+```
+
+To compare locally prepared panels, add `--prepared /path/to/prepared` and choose
+a separate output file. Each of the `zebrafish` and `cengen` subdirectories
+must contain `<name>_expression.npy` (variables by observations) and
+`pseudotime.txt` (one value per observation). This option sorts observations
+by pseudotime and samples variables without replacement. It records each
+panel's SHA-256 digest for comparison across runs. Use the verified-input
+benchmarks below for comparisons with the published atlas results.
+
+### Verified input benchmarks
+
 Install the local Apple Silicon wheel as described in [INSTALL.md](../INSTALL.md).
 Run the following from the repository root with the installed wheel.
 

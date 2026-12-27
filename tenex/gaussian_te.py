@@ -5805,7 +5805,8 @@ def compute(data: np.ndarray, source_index: np.ndarray, device, *, tau: int = 1,
                         dst[out_rows] = blk
             te, pc, pv = out
         return dict(te_bits=te, partial_correlation=pc, p_value=pv, n_samples=int(n_samples),
-                    kernel='Gaussian-' + '+'.join(apple_group) if apple_group else 'Gaussian-Metal' if metal else 'Gaussian-CPU',
+                    kernel=(('MTL-GTE-' if 'metal' in apple_group else 'TNX-GTE-') + '+'.join(apple_group)
+                            if apple_group else 'MTL-GTE' if metal else 'Gaussian-CPU'),
                     source_lags=lags, pairs_above_bound=above, degenerate_pairs=len(degenerate[0]))
     if sparse_rows:
         # every route reads the values through InputValues: the staging of a call writes the rows of its steps from

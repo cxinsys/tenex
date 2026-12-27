@@ -80,7 +80,8 @@ nav:
   - Apple Silicon:
       - Get started: apple-silicon.md
       - CPU threads: cpu-threads.md
-      - Device groups and benchmarks: apple-devices.md
+      - Device groups: apple-devices.md
+      - Benchmarks and recommendations: apple-benchmarks.md
   - Transfer entropy:
       - Compute scores: compute.md
       - Interpret scores: concepts.md

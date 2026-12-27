@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.1rc3
+
+- Apple Silicon shares packed binary windows between NEON and Metal for
+  histogram TE and POINT. Gaussian TE distributes work across source
+  panels and device groups.
+- Update explicit histogram kernel names and result filters. The names
+  `Metal-Histogram`, `Metal-Binary`, `Metal-Exact` and `Metal` are now
+  `MTL-HTE`, `MTL-HTE-B2`, `MTL-HTE-EX` and `MTL-HTE-MPS`, respectively.
+  Gaussian and multivariate kernel names follow the [Metal naming guide](docs/kernels.md#apple-metal).
+  Device arguments are unchanged.
+- The Apple wheel builders compile and link all Metal shader sources by
+  default. The native HTE library is embedded. Other shaders retain runtime
+  specialization. Set `TENEX_METAL=0` to skip offline compilation.
+- The [Apple benchmark guide](docs/apple-benchmarks.md) includes input
+  hashes, individual timings and a script for comparing device groups.
+
 ## 0.2.1rc2
 
 - Apple Silicon can distribute binary histogram counts and Gaussian

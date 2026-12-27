@@ -31,7 +31,7 @@ def checker():
 
 @pytest.mark.parametrize("problem", [
     None, "cuda", "duplicate", "missing_te", "missing_moments", "missing_histogram_te", "missing_metal_hte",
-    "missing_point_counts", "missing_counts_manifest", "missing_counts_model", "missing_counts_weights",
+    "missing_point_counts", "empty_shader", "missing_counts_manifest", "missing_counts_model", "missing_counts_weights",
     "torch", "manifest", "vendored",
     "extra_torch", "extra_cupy", "test_dependency",
 ])
@@ -45,7 +45,8 @@ def test_cpu_wheel_contract(checker, tmp_path, problem):
         archive.writestr("tenex/_ext/network_deconvolution_cpu.so", b"stub")
         for shader in SHADERS:
             if problem != f"missing_{shader}":
-                archive.writestr(f"tenex/csrc/{shader}.metal", b"stub")
+                archive.writestr(f"tenex/csrc/{shader}.metal",
+                                 b"" if problem == "empty_shader" and shader == "binary" else b"stub")
         if problem != "missing_te":
             archive.writestr("tenex/_ext/te_cpu.so", b"stub")
         if problem == "cuda":

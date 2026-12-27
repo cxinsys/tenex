@@ -271,7 +271,7 @@ print(scores.kernel, scores.device)
 The plan describes the stages and requested device. The input determines
 kernel details at execution time. Ordinary calls do not time competing
 kernels. To measure performance on representative data, follow the
-[device comparison example](apple-devices.md#benchmark-binary-scoring).
+[device comparison example](apple-devices.md#benchmark-tnx-hte-nc-with-detection).
 
 #### Gaussian Metal working memory
 

@@ -37,5 +37,5 @@ analysis, replace the paths and explicitly describe any preprocessing.
 ## Find implementation details
 
 See the [API reference](api.md) for supported calls and the
-[repository guide](https://github.com/cxinsys/tenex/blob/v0.2.1dev/AGENTS.md)
+[repository guide](https://github.com/cxinsys/tenex/blob/0.2.1rc1/AGENTS.md)
 for changes to TENEX itself.

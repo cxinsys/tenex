@@ -4,6 +4,9 @@ The matrix timings below measure scoring. The complete atlas workflow also
 loads files, selects genes, estimates pseudotime, and selects edges. Compare
 runs with matching hardware, input panels, and binning settings.
 
+For CPU, Metal and Core ML timings on the same Mac, see
+[Apple Silicon benchmarks and recommendations](apple-benchmarks.md).
+
 ## Transfer entropy matrix
 
 The [benchmark harness](https://github.com/cxinsys/tenex/blob/0.2.1rc1/benchmarks/README.md)

@@ -4,6 +4,9 @@ Start with the same input, estimator and lag for every run. The fastest
 choice depends on the number of pairs, series length, sparsity and the
 amount of work left on the CPU.
 
+See [Apple Silicon benchmarks](apple-benchmarks.md) for measured device comparisons,
+thread counts and runnable examples.
+
 ## Select an execution path
 
 | Argument | What it requests |
@@ -17,6 +20,9 @@ amount of work left on the CPU.
 | `["cpu", "metal", "coreml"]` | Assign work to all three backends. |
 | `"mps"` | Keep pairwise histogram scores on the GPU for PyTorch tensor workflows. See [MPS limitations](compute.md#apple-gpu-scoring). |
 
+The benchmark tables abbreviate Metal as **MTL**. For example, CPU + MTL
+corresponds to `device=["cpu", "metal"]`. See the [Metal kernel labels](kernels.md#apple-metal).
+
 Use distinct names. List order does not set priority. Core ML requires
 macOS 15 or newer and an available Neural Engine for these groups.
 Core ML decides which operations run on the CPU or Neural Engine.
@@ -28,7 +34,7 @@ For histogram scoring, omit the kernel override. A group does not change
 the binning. Gaussian estimators also accept groups for supported products
 without converting continuous input to binary states.
 
-## Benchmark binary scoring
+## Benchmark TNX-HTE-NC with detection
 
 The example times calls that return a host matrix. It warms each route
 once and checks every result against CPU before comparing median times.
@@ -48,7 +54,7 @@ reference = est(x, device="cpu").matrix
 routes = ["cpu", "auto", ["cpu", "metal"]]
 for route in routes:
     warm = est(x, device=route)
-    print(route, warm.backend_reason)
+    print(route, warm.kernel, warm.backend_reason)
     elapsed = []
     for _ in range(5):
         start = perf_counter()
@@ -98,3 +104,10 @@ A dense float32 matrix of 10,000 × 10,000 scores alone takes about 381 MiB.
 Include input arrays, temporary buffers and retained statistics in the memory
 budget. When timing GPU-resident MPS tensors, synchronize with
 `torch.mps.synchronize()` before starting and stopping the timer.
+
+For large grouped Gaussian products, workers can claim additional rows or
+batches of cells as they finish. Small products can use a fixed split.
+For sparse inputs, Core ML can identify pairs with overlapping nonzero
+samples while Metal evaluates a previous batch. The host may process
+other rows. This scheduling happens within a call. The result is ready
+when the estimator returns.

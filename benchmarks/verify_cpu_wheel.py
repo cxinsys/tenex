@@ -34,7 +34,8 @@ def inspect_wheel(wheel, *, te_only=False):
             raise RuntimeError("CPU wheel contains a stale CUDA architecture manifest")
         shaders = ("binary", "histogram", "compact", "exact_counts", "moments", "joint_states",
                    "histogram_te", "metal_hte", "point_counts")
-        missing = [name for name in shaders if f"tenex/csrc/{name}.metal" not in names]
+        missing = [name for name in shaders if f"tenex/csrc/{name}.metal" not in names
+                   or not archive.getinfo(f"tenex/csrc/{name}.metal").file_size]
         if missing:
             raise RuntimeError(f"CPU wheel is missing Metal shaders: {missing}")
         package = "tenex/assets/Counts.mlpackage/"

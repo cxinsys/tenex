@@ -23,7 +23,7 @@ void dispatch(const std::string &root, const std::string &name, unsigned bins, u
               unsigned start, unsigned count, const Reader &consume,
               std::shared_ptr<float> *dense_result = nullptr);
 using Product = std::function<void(int, int, int, int, const int32_t *, const int32_t *, const int32_t *)>;
-void coreml(const std::string &root, const int32_t *x, int n, int time, int lag, int targets,
+void coreml(const std::string &root, const uint8_t *x, int n, int time, int lag, int targets,
             const Product &consume, bool shared_inputs = false);
 
 // A single compute_impl invocation owns the immutable source and this workspace.

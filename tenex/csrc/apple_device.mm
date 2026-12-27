@@ -8,6 +8,8 @@
 #include <mutex>
 #include <map>
 #include <future>
+#include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <arm_neon.h>
 
@@ -101,8 +103,19 @@ void dispatch(const std::string &root, const std::string &name, unsigned bins, u
         }
         // Bound command duration even when the result lives in one shared matrix.
         check(!dense_result || matrix != nil, "Metal matrix exceeds device limits");
-        const unsigned batch = matrix ? std::min(count, single ? (1u << 22) : (1u << 18)) :
+        unsigned batch = matrix ? std::min(count, single ? (1u << 22) : (1u << 18)) :
             std::min(count, stride ? std::max(1u, (1u << 23) / stride) : (single ? 1u << 22 : 1u << 18));
+        // Keep the same upper bound on work per command when packing results.
+        if (name == "point_counts")
+            batch = std::min(batch, (1u << 23) / 3);
+        // A POINT lane reuses a source word across consecutive target rows.
+        // Keep every batch boundary on a complete tile except the final tail.
+        const bool tiled = name == "point_counts" && rows > 1;
+        if (tiled) {
+            check(n && start % n == 0 && count == n * n - start && rows == 4, "invalid POINT tile");
+            if (batch < count) batch -= batch % (rows * n);
+            check(batch > 0, "empty POINT batch");
+        }
         id<MTLBuffer> buffers[2];
         for (int i = 0; i < (batch < count ? 2 : 1); ++i) {
             buffers[i] = matrix ? matrix : [gpu.device newBufferWithLength:size_t(batch) * std::max(1u, stride) * 4
@@ -136,8 +149,9 @@ void dispatch(const std::string &root, const std::string &name, unsigned bins, u
                     [enc setBytes:&args[k] length:4 atIndex:k + 3];
                 for (unsigned k = 1; k < inputs.size(); ++k)
                     [enc setBuffer:uploads[k] offset:0 atIndex:(stride ? 8 : 7) + k];
+                unsigned threads = tiled ? ((take / n + rows - 1) / rows) * n : take;
                 if (single)
-                    [enc dispatchThreads:MTLSizeMake(take, 1, 1) threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
+                    [enc dispatchThreads:MTLSizeMake(threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
                 else
                     [enc dispatchThreadgroups:MTLSizeMake(take, 1, 1)
                         threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
@@ -185,7 +199,7 @@ static MLModel *load_count_model(const std::string &root) API_AVAILABLE(macos(15
     return model;
 }
 
-void coreml(const std::string &root, const int32_t *x, int n, int time, int lag, int targets,
+void coreml(const std::string &root, const uint8_t *x, int n, int time, int lag, int targets,
             const Product &consume, bool shared_inputs) {
     @autoreleasepool {
         if (@available(macOS 15.0, *)) {
@@ -674,25 +688,113 @@ static bool sparse_support(const double *a, const double *b, int rows, int cols,
     return true;
 }
 
-// One producer and one outstanding consumer. The mask for tile t+1 is
-// generated while Metal consumes t. Only the shared allocation crosses the
-// asynchronous boundary. Inputs and output live until the final join.
+// Every requested lane owns an initial range. Subsequent claims are
+// disjoint and sized for the lane, so a slow worker cannot hold up a queue
+// of preassigned shards. Small products keep a single range per lane.
+template<class Run>
+static void distribute(int total, int ml, int gpu, bool dynamic, Run run) {
+    const int cpu = total - ml - gpu;
+    auto chunk = [dynamic](int count) {
+        return dynamic && count ? std::max(1, count / 3) : count;
+    };
+    const int m = chunk(ml), g = chunk(gpu), c = chunk(cpu);
+    std::atomic<int64_t> next{int64_t(m) + g + c};
+    auto worker = [&](int first, int step, bool screen, bool metal) {
+        for (int64_t i = first; i < total; i = next.fetch_add(step, std::memory_order_relaxed))
+            run(int(i), int(std::min<int64_t>(total, i + step)), screen, metal);
+    };
+    std::future<void> model, device;
+    if (g) device = std::async(std::launch::async, worker, m, g, false, true);
+    if (m) model = std::async(std::launch::async, worker, 0, m, true, false);
+    if (c) worker(m + g, c, false, false);
+    if (device.valid()) device.get();
+    if (model.valid()) model.get();
+}
+
+// One persistent Metal consumer per product. A single pending slot bounds
+// shared index storage and provides backpressure to the Core ML producer.
+class ScreenedQueue {
+    std::mutex lock;
+    std::condition_variable ready;
+    std::function<void()> pending;
+    bool closed = false;
+    std::exception_ptr error;
+    std::future<void> consumer;
+
+    void drain() {
+        try {
+            for (;;) {
+                std::function<void()> job;
+                {
+                    std::unique_lock<std::mutex> guard(lock);
+                    ready.wait(guard, [&] { return closed || pending; });
+                    if (!pending) return;
+                    job.swap(pending);
+                }
+                ready.notify_one();
+                job();
+            }
+        } catch (...) {
+            std::lock_guard<std::mutex> guard(lock);
+            error = std::current_exception();
+            ready.notify_one();
+        }
+    }
+    void close() {
+        std::lock_guard<std::mutex> guard(lock);
+        closed = true;
+        ready.notify_one();
+    }
+public:
+    void submit(std::function<void()> job) {
+        if (!consumer.valid()) consumer = std::async(std::launch::async, [this] { drain(); });
+        std::unique_lock<std::mutex> guard(lock);
+        ready.wait(guard, [&] { return !pending || error; });
+        if (error) std::rethrow_exception(error);
+        pending.swap(job);
+        ready.notify_one();
+    }
+    void finish() {
+        close();
+        if (consumer.valid()) consumer.get();
+        if (error) std::rethrow_exception(error);
+    }
+    ~ScreenedQueue() {
+        close();
+        if (consumer.valid()) consumer.wait();
+    }
+};
+
 static void screened_products(const std::string &root, const double *a, const double *b,
                               double *out, int rows, int cols, int samples,
-                              size_t rs, size_t cs, bool mean) {
+                              size_t rs, size_t cs, bool mean, bool cpu) {
     const int tile = std::min(1024, std::max(1, (1 << 25) / samples));
     const int height = std::min(tile, std::max(1, (1 << 26) / samples / std::min(tile, cols)));
-    std::future<void> previous;
-    for (int i = 0; i < rows; i += height)
+    // A Core ML prediction uses a fixed 1024 x 512 input. Reserve
+    // whole screening tiles before allowing CPU workers to take more.
+    const bool share = cpu && rows / height >= 5;
+    const int limit = cpu && !share ? rows / 2 : rows;
+    const int host_start = share ? height : limit;
+    const int host_rows = share ? std::max(1, height / 2) : rows - host_start;
+    std::atomic<int64_t> next{host_start + host_rows};
+    std::future<void> host;
+    if (cpu) host = std::async(std::launch::async, [&] {
+        for (int64_t i = host_start; i < rows; i = next.fetch_add(host_rows)) {
+            const int h = std::min<int64_t>(host_rows, rows-i);
+            host_panel(a + i*samples, b, out+i*rs, h, cols, samples, rs, cs, mean, nullptr);
+        }
+    });
+    ScreenedQueue queue;
+    for (int64_t i = 0; i < limit; i = share ? next.fetch_add(height) : i + height) {
+        const int h = std::min<int64_t>(height, limit-i);
         for (int j = 0; j < cols; j += tile) {
-            const int h = std::min(rows-i, height), w = std::min(cols-j, tile);
-            const auto *x = a + size_t(i)*samples, *y = b + size_t(j)*samples;
+            const int w = std::min(cols-j, tile);
+            const auto *x = a + i*samples, *y = b + size_t(j)*samples;
             auto *dst = out + i*rs + j*cs;
             OverlapMask mask;
             overlap(root, x, y, h, w, samples, mask);
             unsigned live = 0;
             Buffer ids = mask.complete ? Buffer{} : mask.compact(w, live);
-            if (previous.valid()) previous.get();
             if (!live && !mask.complete) {
                 for (int r = 0; r < h; ++r)
                     for (int c = 0; c < w; ++c) dst[r*rs+c*cs] = 0;
@@ -701,10 +803,12 @@ static void screened_products(const std::string &root, const double *a, const do
             auto consume = [=, &root] {
                 moments_gpu(root, x, y, dst, h, w, samples, mean, 1, rs, cs, live ? &ids : nullptr, live);
             };
-            if (i + h == rows && j + w == cols) consume();
-            else previous = std::async(std::launch::async, consume);
+            if (limit <= height && cols <= tile) consume();
+            else queue.submit(consume);
         }
-    if (previous.valid()) previous.get();
+    }
+    queue.finish();
+    if (host.valid()) host.get();
 }
 
 void grouped_cross(const std::string &root, const std::vector<std::string> &devices, const double *a, const double *b,
@@ -721,7 +825,12 @@ void grouped_cross(const std::string &root, const std::vector<std::string> &devi
     if (cells > 1) {
         check(cells >= parts && rows <= 1024 && cols <= 1024, "invalid Gaussian cell batch");
         int nml = ml ? cells / parts : 0, ngpu = gpu ? (cells - nml) / (1 + int(cpu)) : 0;
-        auto work = [&](int first, int end, bool screen) {
+        auto work = [&](int first, int end, bool screen, bool metal) {
+            if (metal) {
+                moments_gpu(root, a + size_t(first) * rows * samples, b + size_t(first) * cols * samples,
+                            out + size_t(first) * rows * cols, rows, cols, samples, false, end - first);
+                return;
+            }
             int step = 1024 / std::max(rows, cols);
             for (int f = first; f < end; f += step) {
                 int count = std::min(end - f, step);
@@ -742,20 +851,10 @@ void grouped_cross(const std::string &root, const std::vector<std::string> &devi
                         }
             }
         };
-        std::future<void> m, g;
-        if (gpu)
-            g = std::async(std::launch::async, [&] {
-                moments_gpu(root, a + size_t(nml) * rows * samples, b + size_t(nml) * cols * samples,
-                            out + size_t(nml) * rows * cols, rows, cols, samples, false, ngpu);
-            });
-        if (ml)
-            m = std::async(std::launch::async, work, 0, nml, true);
-        if (cpu)
-            work(nml + ngpu, cells, false);
-        if (g.valid())
-            g.get();
-        if (m.valid())
-            m.get();
+        const int model_batch = 1024 / std::max(rows, cols);
+        const bool dynamic = cells >= 6*parts && (gpu || cells >= 6*model_batch) &&
+                             double(cells)*rows*cols*samples >= (1 << 25);
+        distribute(cells, nml, ngpu, dynamic, work);
         return;
     }
     // Split on the larger dimension so single-source regressions still use every requested worker.
@@ -794,27 +893,18 @@ void grouped_cross(const std::string &root, const std::vector<std::string> &devi
                 }
             }
     };
-    // Core ML certifies disjoint support. Metal accumulates surviving
-    // pairs in binary64. A requested CPU worker owns disjoint trailing rows.
-    const int pipeline_rows = cpu ? rows / 2 : rows;
-    if (gpu && ml && sparse_support(a, b, pipeline_rows, cols, samples)) {
-        std::future<void> host;
-        if (cpu) host = std::async(std::launch::async, work, pipeline_rows, rows, false, false);
-        screened_products(root, a, b, out, pipeline_rows, cols, samples,
-                          flip ? 1 : cols, flip ? rows : 1, mean);
-        if (host.valid()) host.get();
+    // Core ML screens support, Metal reduces surviving pairs, and
+    // the CPU may claim independent rows from the same range.
+    if (gpu && ml && sparse_support(a, b, rows, cols, samples)) {
+        screened_products(root, a, b, out, rows, cols, samples,
+                          flip ? 1 : cols, flip ? rows : 1, mean, cpu);
         return;
     }
-    std::future<void> m, g;
-    if (gpu)
-        g = std::async(std::launch::async, work, nml, nml + ngpu, false, true);
-    if (ml)
-        m = std::async(std::launch::async, work, 0, nml, true, false);
-    if (cpu)
-        work(nml + ngpu, rows, false, false);
-    if (g.valid())
-        g.get();
-    if (m.valid())
-        m.get();
+    // Repeated predictions on partially filled masks cost more than
+    // balancing small two-device products. Keep those on one range each.
+    const bool enough_tiles = !ml || (gpu && cpu) || nml >= 1024;
+    const bool dynamic = enough_tiles && rows >= 96 &&
+                         double(rows)*cols*samples >= (ml ? (1 << 28) : (1 << 27));
+    distribute(rows, nml, ngpu, dynamic, work);
 }
 } // namespace apple_te

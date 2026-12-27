@@ -8,7 +8,7 @@ TENEX wheel.
     The commands below install published wheels. To use CPU support for
     mGTE, multi-GPU mGTE or mHTE, disk-backed Gaussian scoring or the CUDA
     reference option for Monocle 3, [build from the current checkout](#development-features).
-    The [TestPyPI candidate](https://github.com/cxinsys/tenex/blob/0.2.1rc1/INSTALL.md) uses
+    The [release candidate](https://github.com/cxinsys/tenex/blob/0.2.1rc1/INSTALL.md) uses
     [Apache-2.0](licensing.md). Published wheels in these examples retain
     their [original license](https://github.com/cxinsys/tenex/blob/v0.2.1/LICENSE).
 
@@ -138,9 +138,12 @@ python -m pip install --no-build-isolation -e .
 python -c "import torch; assert torch.backends.mps.is_available()"
 ```
 
-`TENEX_CPU_ONLY=1` excludes CUDA. `TENEX_METAL=1` embeds the compiled Metal
-library in the native extension. See [Apple GPU scoring](compute.md#apple-gpu-scoring)
-for supported inputs and limits.
+`TENEX_CPU_ONLY=1` excludes CUDA. With `TENEX_METAL=1`, the build compiles
+both Objective-C++ bridges and compiles and links every Metal shader.
+It embeds the native HTE library in the extension. For shaders that depend on
+the input, the build checks representative configurations and ships the source
+so the runtime can specialize it for the actual data. See
+[Apple GPU scoring](compute.md#apple-gpu-scoring) for supported inputs and limits.
 
 <a id="development-features"></a>
 

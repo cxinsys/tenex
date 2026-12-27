@@ -1685,7 +1685,7 @@ class TransferEntropyEngine:
                           C++ call, with the values of 'torch'.
                           'torch' runs these stages one by one from Python with
                           PyTorch tensors between them; it is required for
-                          explicit kernels other than Metal, binning_backend='numpy',
+                          explicit kernels other than MTL-HTE-MPS, binning_backend='numpy',
                           binarization_backend, and on the CPU for
                           binarization and binning methods other than
                           FSBW-L. Such a setting without backend='torch'
@@ -2165,13 +2165,13 @@ class TransferEntropyEngine:
                     binning_method, binarization, binning_backend, binarization_backend):
                 raise ValueError("Native Metal supports FSBW-L, detection, median and quantile with default "
                                  "binning backends. Use backend='torch' for other settings.")
-            if requested_kernel not in (None, "Metal"):
-                raise ValueError("device='mps' requires kernel='Metal' or kernel=None")
+            if requested_kernel not in (None, "MTL-HTE-MPS"):
+                raise ValueError("device='mps' requires kernel='MTL-HTE-MPS' or kernel=None")
             if binarization_backend is not None and binarization_backend.lower() in ('cuda', 'cupy'):
                 raise ValueError("Metal uses host binarization. Choose 'numpy' or 'torch'.")
             require_mps()
-        elif requested_kernel == "Metal":
-            raise ValueError("kernel='Metal' requires device='mps'")
+        elif requested_kernel == "MTL-HTE-MPS":
+            raise ValueError("kernel='MTL-HTE-MPS' requires device='mps'")
 
         if metal:
             if backend is None and self._default_backend:
@@ -2365,7 +2365,7 @@ class TransferEntropyEngine:
             # Take the very same dense host bins as the torch CPU route,
             # including segment boundaries and any explicit fixed bin limit.
             from tenex.inference import check_sources
-            metal = get_kernel('Metal')
+            metal = get_kernel('MTL-HTE-MPS')
             if not metal.supports(b_max, False, 0, 0, n_per_var, self._sources is not None):
                 raise ValueError(f"Metal supports 1 to 255 bins per variable, got {b_max}. Set bin_max_fix.")
             te_start = time.perf_counter()
@@ -2760,10 +2760,10 @@ class TransferEntropyEngine:
             if (metal and not self._apple_group and 128 <= n_vars <= 46341
                     and bin_arrs.device.type == "cpu" and bin_arrs.dtype in (torch.int8, torch.uint8)
                     and apple_silicon()):
-                if kernel_obj.name == "Metal-Binary" and K == 1:
+                if kernel_obj.name == "MTL-HTE-B2" and K == 1:
                     from tenex.kernels.cpu_kernel import packed_metal_scores
                     dense_metal = packed_metal_scores(bin_arrs[:, :, 0], tau)
-                elif kernel_obj.name == "Metal-Histogram":
+                elif kernel_obj.name == "MTL-HTE":
                     from tenex.kernels.metal import shared_histogram
                     dense_metal = shared_histogram(bin_arrs, int(b_max), tau)
             if self._apple_group:
@@ -2776,7 +2776,7 @@ class TransferEntropyEngine:
                 apple_scores = automatic_binary_scores(bin_arrs, tau)
             if dense_metal is not None:
                 _run_info["backend_reason"] = ("Metal packed binary TE with shared matrix"
-                                               if kernel_obj.name == "Metal-Binary" else
+                                               if kernel_obj.name == "MTL-HTE-B2" else
                                                "Metal histogram TE with shared matrix")
             elif apple_scores is not None:
                 entropies, reason = apple_scores
@@ -4317,7 +4317,7 @@ class TransferEntropyEngine:
         self._last_n_per_var = n_per_var.numpy()
         self._last_run_info = {
             'backend': 'native',
-            'kernel': 'Metal' if metal else 'CPU-Kernel',
+            'kernel': 'MTL-HTE-MPS' if metal else 'CPU-Kernel',
             'binning_backend': 'native',
             'bin_max_alg': int(bin_max_alg),
             'bin_max_fix': bin_max_fix,

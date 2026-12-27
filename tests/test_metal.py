@@ -38,13 +38,13 @@ def _data():
 
 
 def test_metal_is_explicit():
-    assert not get_kernel("Metal").auto_selectable
+    assert not get_kernel("MTL-HTE-MPS").auto_selectable
     assert select_kernel(4, False, 0, 0, None, False).name == "CPU-Kernel"
     with pytest.raises(ValueError, match="requires device='mps'"):
-        tnx.HistogramTE(backend="torch", kernel="Metal")(_data(), device="cpu")
+        tnx.HistogramTE(backend="torch", kernel="MTL-HTE-MPS")(_data(), device="cpu")
     with pytest.raises(ValueError, match="Native Metal"):
         tnx.HistogramTE(backend="native", binning="FSBW-B")(_data(), device="mps")
-    with pytest.raises(ValueError, match="kernel='Metal'"):
+    with pytest.raises(ValueError, match="kernel='MTL-HTE-MPS'"):
         tnx.HistogramTE(kernel="CPU-Kernel")(_data(), device="mps")
     with pytest.raises(ValueError, match="mps"):
         tnx.HistogramTE()(_data(), device="mps:1")
@@ -67,7 +67,7 @@ def test_failed_staged_dispatch_is_not_retried(monkeypatch, options):
         raise RuntimeError("Metal launch failed")
 
     monkeypatch.setattr(metal, "require_mps", lambda: None)
-    monkeypatch.setattr(get_kernel("Metal"), "compute_matrix", fail)
+    monkeypatch.setattr(get_kernel("MTL-HTE-MPS"), "compute_matrix", fail)
     with pytest.raises(RuntimeError, match="Metal launch failed"):
         tnx.HistogramTE(**options)(_data(), device="mps")
 
@@ -89,7 +89,7 @@ def test_native_metal_single_call(monkeypatch, backend, binary):
     for name in ("_binarize", "_discretize"):
         monkeypatch.setattr(TransferEntropyEngine, name, lambda *a, **kw: pytest.fail("staged binning"))
     with pytest.raises(RuntimeError, match="native launch failed"):
-        tnx.HistogramTE(backend=backend, tau=2, kernel="Metal", bin_max_fix=4,
+        tnx.HistogramTE(backend=backend, tau=2, kernel="MTL-HTE-MPS", bin_max_fix=4,
                         binarization=binary, binarization_kwargs={"q": 0.75})(_data(), device="mps")
     assert calls == [binary or ""]
 
@@ -121,7 +121,7 @@ def test_netweaver_reads_metal_scores_on_host(method, devices):
     names = np.array(list("ABCDEF"))
     matrix = torch.rand((6, 6), generator=torch.Generator().manual_seed(9)).fill_diagonal_(0)
     held = matrix.to("mps") if _HAS_METAL else matrix.as_subclass(MetalTensor)
-    result = TransferEntropyResult(held, names, accelerator="mps", kernel="Metal")
+    result = TransferEntropyResult(held, names, accelerator="mps", kernel="MTL-HTE-MPS")
     ref = NetWeaver(matrix.numpy(), variable_names=names, top_k=5).infer(method, devices="cpu")
     for weaver in (NetWeaver(result, top_k=5), NetWeaver(held, variable_names=names, top_k=5)):
         got = weaver.infer(method, devices=devices)
@@ -175,7 +175,7 @@ def test_apple_gpu_matches_cpu(options):
         pytest.skip("requires a native Metal wheel")
     reference = tnx.HistogramTE(tau=2, **{**options, "backend": "torch"})(data, device="cpu")
     actual = tnx.transfer_entropy(data, tau=2, device="mps", profile=True, **options)
-    assert actual.device.type == "mps" and actual.kernel == "Metal"
+    assert actual.device.type == "mps" and actual.kernel == "MTL-HTE-MPS"
     assert actual.backend == ("native" if native else "torch")
     assert actual.timings["te"] >= 0 and actual.bin_max_alg == reference.bin_max_alg
     assert actual.matrix_numpy(dtype="float64").dtype == np.float64

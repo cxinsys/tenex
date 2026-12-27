@@ -96,7 +96,8 @@ def runtime_file(name):
     # Version and build helpers affect the compiled ABI or packaging.
     return (name.startswith("tenex/") and name.endswith((".py", ".metal"))
             and name not in ("tenex/__init__.py", "tenex/_build_tag.py", "tenex/_build_paths.py",
-                             "tenex/_cuda_toolkit.py", "tenex/_ext/_te_only.py", "tenex/csrc/metal_hte.metal"))
+                             "tenex/_cuda_toolkit.py", "tenex/_metal_build.py", "tenex/_ext/_te_only.py",
+                             "tenex/csrc/metal_hte.metal"))
 
 
 def build(source, directory, te_only, environment, fresh=False):
@@ -130,7 +131,10 @@ def build(source, directory, te_only, environment, fresh=False):
     # A failed or interrupted build must never publish or reuse partial objects.
     manifest.unlink(missing_ok=True)
     changed = {name for name in hashes if hashes[name] != previous.get("inputs", {}).get(name)}
-    if wheels and changed and all(map(runtime_file, changed)):
+    # A Metal build must recompile edited shaders before accepting a cache update.
+    metal = os.environ.get("TENEX_METAL", "0").lower() in ("1", "true", "yes")
+    shader_changed = any(name.endswith(".metal") for name in changed)
+    if wheels and changed and all(map(runtime_file, changed)) and not (metal and shader_changed):
         print("Repacking runtime files without native compilation")
         wheel = wheels[0]
         repack(wheel, changed, source)
@@ -174,6 +178,7 @@ def main(te_only=False):
     te_only = args.te_only
     if sys.platform != "darwin" or platform.machine() != "arm64":
         parser.error("Use arm64 Python on Apple Silicon")
+    os.environ.setdefault("TENEX_METAL", "1")
     import fcntl
     directory = ROOT / "build/apple-wheels" / ("te-only" if te_only else "full")
     out = args.out or ROOT / ("dist/apple-te" if te_only else "dist")

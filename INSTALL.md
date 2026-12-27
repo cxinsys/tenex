@@ -1,17 +1,19 @@
 # Installing TENEX
 
 For the [GPU quick start](README.md#quick-start), [build this branch with CUDA](#2-build-from-source).
-The TestPyPI candidate includes native CPU wheels and a source archive.
-Use a fresh environment. For example, on Linux x86_64 with Python 3.13, run
+The candidate includes native CPU wheels and a source archive. Before
+publication, download the wheel for your platform from the Build Wheels
+artifacts and install it in a fresh environment. After publication on
+TestPyPI, use the following commands on Linux x86_64 with Python 3.13.
 
 ```bash
 python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
 python -m pip install "numpy>=1.26,<3" "scipy>=1.15,<2"
-python -m pip install --no-deps --only-binary=:all: --index-url https://test.pypi.org/simple/ tnx==0.2.1rc2
+python -m pip install --no-deps --only-binary=:all: --index-url https://test.pypi.org/simple/ tnx==0.2.1rc3
 python -c "import tenex; print(tenex.__version__)"
 ```
 
-The [release notes](CHANGELOG.md#021rc2) describe the changes in this candidate.
+The [release notes](CHANGELOG.md#021rc3) describe the changes in this candidate.
 The pre-built GitHub wheels below belong to the previous release.
 
 **Commercial use.** The original code in this checkout uses the
@@ -427,8 +429,10 @@ architectures instead of substituting a different neighbor algorithm.
 See the [Apple Silicon guide](docs/apple-silicon.md), [CPU thread settings](docs/cpu-threads.md)
 and [device comparison examples](docs/apple-devices.md).
 
-Use an arm64 Python environment with Xcode command line tools. From the
-checkout, build the full CPU and Metal wheel and install it in that environment.
+Use an arm64 Python environment with Xcode and its
+[Metal toolchain](docs/installation.md#apple-silicon-from-source). Both Apple wheel
+builders enable Metal compilation by default. To omit offline compilation
+and the embedded HTE library, set `TENEX_METAL=0`.
 
 ```bash
 python -m pip install torch==2.12.1 "setuptools>=77" wheel ninja
@@ -492,21 +496,21 @@ rounding and are never selected implicitly.
 | Operation | Metal work | Host work and limits |
 | --- | --- | --- |
 | `HistogramTE` | Joint counts, log ratios and float32 reductions | Discretization and matrix assembly. Use the default backend or `backend="torch"`. |
-| `HistogramTE(kernel="Metal-Exact")` | Ordered counts or packed keys (host sort if the key range exceeds 24 bits) | Marginals and the CPU kernel's correctly rounded log2 in the same order. Supports 1–1,024 bins. |
+| `HistogramTE(kernel="MTL-HTE-EX")` | Ordered counts or packed keys (host sort if the key range exceeds 24 bits) | Marginals and the CPU kernel's correctly rounded log2 in the same order. Supports 1–1,024 bins. |
 | `GaussianTE` | Source × target products for future values and history, using binary64 arithmetic implemented with Metal integers | Standardization, conditioning, regression, exact degeneracy checks and analytic p-values. Use `segment_standardize=True`, `sparse="auto"` or `False`, and `gemm_path="auto"` or `"dgemm"`. Products retain float64 precision. |
 | `MultivariateHistogramTE` | Per-pair joint counts, 2–4 bins | Quantile cuts, summary conditioning, final scores and optional CLR. Pass the source indices or names. |
 | Histogram `SurrogateTest` | Observed and shuffled histogram TE, including multiple lags | Shift generation, accumulation, significance and selection |
 | `CLR()` | Exact int64 row and column reductions | Scaling, rounding and final z-scores. Pipeline `statistics="library"` stays on the CPU. |
 | `NetworkDeconvolution` | Library linear solve for matrices or selected edges | Spectral norm and edge handling. In a Metal pipeline set `solve="library"` to use the GPU. The default pipeline solve stays on the CPU to preserve its rounding. |
 
-The fast histogram route chooses `Metal-Binary` for two bins and
-`Metal-Histogram` through 64 bins. The latter tiles larger tables and can
-pack sparse transitions. Above 64 bins the selector uses `Metal-Exact`.
+The fast histogram route chooses `MTL-HTE-B2` for two bins and
+`MTL-HTE` through 64 bins. The latter tiles larger tables and can
+pack sparse transitions. Above 64 bins the selector uses `MTL-HTE-EX`.
 All three handle source filters, multiple components and lagged observations.
 Keep the same estimator settings and disable coarsening for comparisons.
 The fast kernels and the optional Metal deconvolution solve can differ from
 CPU by float32 rounding. For reproducible networks near cutoffs use
-`Metal-Exact` with the default pipeline solve. The exact paths can cost
+`MTL-HTE-EX` with the default pipeline solve. The exact paths can cost
 more than CPU execution. See the [benchmark instructions](benchmarks/README.md#cpu-and-apple-metal).
 
 FDR and TRACE consume host scores. On Apple Silicon, POINT and multivariate
@@ -551,7 +555,7 @@ for timing repeated workloads.
 
 Use `device="mps"` for pairwise histogram TE when you want to keep the
 score matrix on the GPU. Call `scores.cpu()` before network selection.
-For the native MPS path, build with `TENEX_METAL=1 python tools/build_apple_wheel.py`
+For the native MPS path, build with `python tools/build_apple_wheel.py`
 and the [Metal toolchain](docs/installation.md#apple-silicon-from-source).
 See [Apple GPU scoring](docs/compute.md#apple-gpu-scoring) for the API and limits.
 

@@ -261,7 +261,7 @@ def _te_error_bounds(bin_data: np.ndarray, n_per_var: np.ndarray, tau: int, kern
         occupied[j] = int(c2a.size)
     cells = np.minimum(N, occupied[None, :] * counts[:, None]).astype(np.float64)     # [source, target]
     big = N >= (1 << 24)                 # counts above 2**24 are rounded when they become float32
-    if kernel_name in ('CPU-Kernel', 'Metal-Exact'):
+    if kernel_name in ('CPU-Kernel', 'MTL-HTE-EX'):
         u = _UNIT64 * 1.001
         alpha = (u / np.log(2.0)) * (1.0 + u)
         beta = 5.0 * u
@@ -286,7 +286,7 @@ def _te_error_bounds(bin_data: np.ndarray, n_per_var: np.ndarray, tau: int, kern
     gamma = h * u / (1.0 - h * u)
     total = a * (1.0 + beta) + alpha
     bound = alpha + beta * a + gamma * total + division * (1.0 + gamma) * total
-    if kernel_name in ('CPU-Kernel', 'Metal-Exact'):
+    if kernel_name in ('CPU-Kernel', 'MTL-HTE-EX'):
         bound = bound * (1.0 + _UNIT32) + _UNIT32 * 1.001 * (entropy[None, :] + bound)
     return bound
 

@@ -2,24 +2,25 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0.2.1dev]
   pull_request:
-    branches: [main]
+    branches: [main, v0.2.1dev]
+  workflow_dispatch:
+  workflow_call:
 
-# The package builds, imports and passes the CPU tests on every OS with a CPU-only
-# PyTorch. TENEX_CPU_ONLY=1 compiles the native CPU extensions (te_cpu,
-# pseudotime_cpu, gaussian_te_cpu, histogram_te_cpu and network_deconvolution_cpu)
-# against the installed PyTorch, so every build here runs without build isolation.
-# The PyTorch line and the Windows compiler are those of the CPU wheel jobs of
-# build-wheels.yml (cpu-native, cpu-native-desktop and cpu-native-windows).
+permissions:
+  contents: read
+
+# Direct dispatch and the manual Build Wheels cpu-tests scope run the full suite.
+# A reusable workflow inherits its caller's event.
 jobs:
   test:
-    name: test (${{ matrix.os }}, py${{ matrix.python-version }})
+    name: build and smoke (${{ matrix.os }}, py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-26, windows-latest]
         python-version: ["3.10", "3.11", "3.12", "3.13"]
     env:
       TENEX_CPU_ONLY: "1"
@@ -58,10 +59,11 @@ jobs:
           else
             uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
           fi
-          uv pip install "setuptools>=77" ninja numpy pytest wheel
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            uv pip install "pandas>=2.3,<4" threadpoolctl
-          fi
+          uv pip install "setuptools>=77" wheel ninja numpy packaging
+
+      - name: Install full test dependencies
+        if: github.event_name == 'workflow_dispatch'
+        run: uv pip install pytest "pandas>=2.3,<4" threadpoolctl
 
       - name: Enable ahead-of-time Metal compilation on Apple silicon
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
@@ -71,8 +73,19 @@ jobs:
             xcrun -sdk macosx metal --version
           fi
           echo "TENEX_METAL=1" >> "$GITHUB_ENV"
+
+      - name: Build and install the Apple Silicon wheel
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && github.event_name != 'workflow_dispatch'
+        run: |
+          export ARCHFLAGS="-arch arm64"
+          export _PYTHON_HOST_PLATFORM="macosx-$MACOSX_DEPLOYMENT_TARGET-arm64"
+          uv run --no-project python setup.py build -j 2 bdist_wheel --skip-build
+          test -f dist/*_arm64.whl
+          uv run --no-project python benchmarks/verify_cpu_wheel.py dist/*.whl
+          uv pip install dist/*.whl
+
       - name: Compile the native CPU extensions and install TENEX (editable)
-        if: runner.os != 'Windows'
+        if: runner.os != 'Windows' && (runner.os != 'macOS' || runner.arch != 'ARM64' || github.event_name == 'workflow_dispatch')
         run: uv pip install -e . --no-build-isolation
 
       - name: Compile the native CPU extensions with the MSVC linker and install TENEX (editable)
@@ -81,20 +94,31 @@ jobs:
         shell: pwsh
         run: uv pip install -e . --no-build-isolation
 
-      - name: Import check
-        run: |
-          uv run --no-project python -c "from tenex import HistogramTE, GaussianTE, Pipeline, __version__; print(f'tenex {__version__} OK')"
-          uv run --no-project python -c "from tenex.kernels import registered_kernels; print('Kernels:', [k.name for k in registered_kernels()])"
-          uv run --no-project python -c "import torch; assert torch.version.cuda is None, torch.__version__; print('torch', torch.__version__)"
+      - name: Check native imports and basic TE operations
+        run: uv run --no-project python -I .github/scripts/smoke_cpu.py
 
-      - name: Run CPU tests
-        if: runner.os == 'Linux'
+      - name: Check Metal dispatch and CLR
+        if: runner.os == 'macOS' && runner.arch == 'ARM64' && github.event_name != 'workflow_dispatch'
+        run: |
+          uv pip install pytest
+          uv run --no-project python -I -m pytest --import-mode=importlib -q \
+            tests/test_metal.py::test_metal_wheel_has_native_entry \
+            tests/test_metal.py::test_native_metal_large_histogram \
+            'tests/test_metal_te.py::test_metal_exact_joint_counts[1024-159]' \
+            tests/test_metal_te.py::test_metal_transforms_and_selectors \
+            tests/test_metal_te.py::test_metal_histogram_kernel_names \
+            'tests/test_apple_native.py::test_grouped_binary_shared_panels[293-513-31]' \
+            'tests/test_apple_native.py::test_gaussian_shards_preserve_sample_order[17]' \
+            'tests/test_metal_te.py::test_histogram_unrolled_tail[12-4517-False]'
+
+      - name: Run full CPU tests
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'Linux'
         run: uv run --no-project pytest tests/ -v -k "not cuda" --tb=short
 
       # Include the Monocle 3 reference cases and FDR row selection on both desktop platforms.
       # The full Linux suite also uses a POSIX toolchain and forks processes.
-      - name: Run the CPU tests of the desktop wheels
-        if: runner.os != 'Linux'
+      - name: Run desktop regression tests
+        if: github.event_name == 'workflow_dispatch' && runner.os != 'Linux'
         run: >-
           uv run --no-project pytest tests/test_cpu_fallback.py tests/test_cpu_kernel_te.py
           tests/test_metal.py tests/test_metal_te.py tests/test_apple_pipeline.py tests/test_cpu_wheel_payload.py tests/test_apple_wheel_build.py
@@ -107,7 +131,16 @@ jobs:
           tests/test_fdr_p_value_rows.py
           -v -k "not cuda" --tb=short
 
+      - name: Run Apple Silicon device and thread tests
+        if: github.event_name == 'workflow_dispatch' && runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: |
+          uv run --no-project python -m pytest -q tests/test_cpu_threads.py \
+            tests/test_apple_conditional.py::test_conditional_pca \
+            tests/test_apple_conditional.py::test_conditional_inference \
+            'tests/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[True-devices0]'
+
   build-sdist:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

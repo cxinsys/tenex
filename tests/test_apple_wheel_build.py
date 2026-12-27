@@ -21,7 +21,9 @@ def test_apple_build_inputs(builder):
     assert set(te) - set(full) == {"tenex/_ext/_te_only.py"}
     assert "tenex/csrc/pseudotime.cpp" in full and "tenex/csrc/pseudotime.cpp" not in te
     assert "tenex/csrc/torch_bindings.h" in te
-    for name in ("tenex/csrc/apple_device.mm", "tenex/csrc/apple_device.h", "tenex/csrc/point_counts.metal",
+    assert te["tenex/_metal_build.py"] == full["tenex/_metal_build.py"]
+    assert not builder.runtime_file("tenex/_metal_build.py")
+    for name in ("tenex/csrc/apple_binary_panels.h", "tenex/csrc/apple_device.mm", "tenex/csrc/apple_device.h", "tenex/csrc/point_counts.metal",
                  "tenex/assets/Counts.mlpackage/Manifest.json",
                  "tenex/assets/Counts.mlpackage/Data/com.apple.CoreML/model.mlmodel",
                  "tenex/assets/Counts.mlpackage/Data/com.apple.CoreML/weights/empty"):
@@ -131,3 +133,59 @@ def test_repack_updates_record_and_preserves_native_bytes(builder, tmp_path):
     for name in ("setup.py", "tenex/__init__.py", "tenex/_build_tag.py",
                  "tenex/_build_paths.py", "tenex/csrc/te_cpu.cpp", "tenex/csrc/fdr_select.h", "tenex/csrc/metal_hte.metal"):
         assert not builder.runtime_file(name)
+
+
+def test_all_metal_sources_are_compiled_and_linked(builder, tmp_path, monkeypatch):
+    import subprocess
+    from tenex import _metal_build
+
+    src = builder.ROOT / "tenex/csrc"
+    commands = []
+
+    def xcrun(command, *, check):
+        assert check and command[:3] == ["xcrun", "-sdk", "macosx"]
+        commands.append(command)
+        out = Path(command[-1])
+        if command[3] == "metal":
+            out.write_bytes(b"air")
+        else:
+            assert command[3] == "metallib"
+            assert Path(command[4]).read_bytes() == b"air"
+            out.write_bytes(b"MTLB" + out.stem.encode())
+
+    monkeypatch.setattr(subprocess, "run", xcrun)
+    blob = _metal_build.compile_libraries(src, tmp_path)
+    assert blob == b"MTLBmetal_hte"
+    compiles = [cmd for cmd in commands if cmd[3] == "metal"]
+    sources = [Path(cmd[cmd.index("-c") + 1]) for cmd in compiles]
+    assert {p.stem.split("-")[0] for p in sources} == {p.stem for p in src.glob("*.metal")}
+    assert len(list(tmp_path.glob("*.metallib"))) == len(compiles)
+    assert not any(arg.startswith("-DB=") for cmd in compiles for arg in cmd)
+    texts = [p.read_text() for p in sources]
+    assert all(t.startswith("#include <metal_stdlib>") for t in texts)
+    assert any("#define B 1024u" in t and "#define ROWS 0u" in t for t in texts)
+    assert any("#define TENEX_NATIVE_APPLE 1" in t for t in texts)
+    point = [p.read_text() for p in sources if p.stem.startswith("point_counts-")]
+    for planes in (1, 2):
+        for targets in (1, 4):
+            assert any(f"#define B {planes}u" in t and f"#define ROWS {targets}u" in t for t in point)
+
+
+def test_unregistered_metal_source_fails_the_build(tmp_path):
+    from tenex import _metal_build
+
+    (tmp_path / "unknown.metal").write_text("unexpected")
+    with pytest.raises(RuntimeError, match="unknown.metal"):
+        _metal_build.compile_libraries(tmp_path, tmp_path / "out")
+
+
+def test_metal_cache_recompiles_changed_shaders(fake_build, monkeypatch):
+    build, source, calls = fake_build
+    monkeypatch.setenv("TENEX_METAL", "1")
+    source["tenex/csrc/point_counts.metal"] = b"original"
+    build()
+    build()
+    assert len(calls) == 1
+    source["tenex/csrc/point_counts.metal"] = b"updated"
+    build()
+    assert len(calls) == 2

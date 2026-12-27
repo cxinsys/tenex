@@ -205,7 +205,9 @@ def test_gaussian_group_scores_and_fdr(devices, multi):
     assert pipe.explain(device=devices)["device"] == devices
     cpu = pipe(x, device="cpu", keep_scores=True, **opts)
     actual = pipe(x, device=devices[::-1], keep_scores=True, **opts)
-    assert "+".join(devices) in actual.scores.kernel
+    prefix = "MTL" if "metal" in devices else "TNX"
+    family = "mGTE" if multi else "GTE"
+    assert actual.scores.kernel == f"{prefix}-{family}-" + "+".join(devices)
     for key in ("matrix", "partial_correlation", "p_values"):
         torch.testing.assert_close(getattr(actual.scores, key), getattr(cpu.scores, key),
                                    rtol=0, atol=0, equal_nan=True)
@@ -260,3 +262,47 @@ def test_gaussian_group_rectangular_tail(group):
     got = est(x, device=group, **args)
     for field in ("matrix", "partial_correlation", "p_values"):
         assert torch.equal(getattr(ref, field).view(torch.int64), getattr(got, field).view(torch.int64))
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_gaussian_dynamic_group_shards(sparse):
+    """Exercise shared row claims and the bounded Core ML to Metal queue."""
+    if int(platform.mac_ver()[0].split(".")[0]) < 15:
+        pytest.skip("Core ML tile model requires macOS 15")
+    from pathlib import Path
+    from tenex import gaussian_te as gt
+
+    native = gt._module(False)
+    x = torch.zeros((659, 1031), dtype=torch.float64)
+    if sparse:
+        # Zero-sum pairs keep disjoint support after standardization.
+        # Leave some entire panels empty and other panels partly active.
+        for r in range(130, len(x)):
+            j = 513 + 2 * (r % 32)
+            x[r, j:j+2] = torch.tensor([1., -1.])
+    else:
+        x.normal_(generator=torch.Generator().manual_seed(827))
+    args = (x, x[:0], torch.tensor([0]), torch.arange(len(x)), 1, 1, True,
+            1, torch.tensor([0]), False, 509)
+    expected = native.compute(*args)
+    group = (str(Path(tx.__file__).parent), ["cpu", "metal", "coreml"])
+    for _ in range(2):
+        actual = native.compute(*args, cross_moments=group)
+        for a, b in zip(expected[:3], actual[:3]):
+            assert torch.equal(a.view(torch.int64), b.view(torch.int64))
+
+
+def test_multivariate_gaussian_dynamic_cell_shards():
+    if int(platform.mac_ver()[0].split(".")[0]) < 15:
+        pytest.skip("Core ML tile model requires macOS 15")
+    # 36 cells with a 16 by 64 product each, including a partial model batch.
+    x = np.random.default_rng(404).poisson(5, (36, 1026, 24)).astype("i")
+    opts = dict(method="multivariate_gaussian", sources=list(range(16)), p_values=True,
+                output_dtype="float64", batch_cells=36, tau=1)
+    expected = tx.transfer_entropy(x, device="cpu", **opts)
+    for group in (["cpu", "metal"], ["cpu", "coreml"], ["metal", "coreml"], ["cpu", "metal", "coreml"]):
+        actual = tx.transfer_entropy(x, device=group, **opts)
+        for field in ("matrix", "partial_correlation", "p_values"):
+            a = getattr(actual, field).contiguous().view(torch.uint8)
+            b = getattr(expected, field).contiguous().view(torch.uint8)
+            assert torch.equal(a, b)

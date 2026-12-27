@@ -501,21 +501,14 @@ def compile_apple_bridge(extensions, build_temp):
 
 
 def compile_metal(extension, build_temp):
-    """Embed the offline Metal library in the native host extension."""
+    """Build every Metal shader and embed the native HTE library."""
     root = Path(__file__).resolve().parent
     src = root / "tenex" / "csrc"
     target = Path(build_temp).resolve()
-    target.mkdir(parents=True, exist_ok=True)
-    air = target / "metal_hte.air"
-    library = target / "metal_hte.metallib"
+    compile_libraries = runpy.run_path(str(root / "tenex" / "_metal_build.py"))["compile_libraries"]
+    blob = compile_libraries(src, target)
     host = target / "metal_hte.o"
     tool = ["xcrun", "-sdk", "macosx"]
-    subprocess.run(tool + ["metal", "-std=macos-metal2.3", "-c", str(src / "metal_hte.metal"), "-o", str(air)],
-                   check=True)
-    subprocess.run(tool + ["metallib", str(air), "-o", str(library)], check=True)
-    blob = library.read_bytes()
-    if not blob:
-        raise RuntimeError("Metal compiler produced an empty library")
     with (target / "tenex_metallib.inc").open("w", encoding="ascii") as out:
         out.write("static const unsigned char metallib[] = {\n")
         for i in range(0, len(blob), 32):

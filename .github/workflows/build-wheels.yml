@@ -10,9 +10,9 @@ on:
         required: true
         type: string
       scope:
-        description: "Only testpypi publishes a candidate. The other choices build and test only."
+        description: "Only testpypi publishes a candidate. Use rc-build to prepare the files without publishing."
         type: choice
-        options: [linux-cpu, desktop-cpu, full, testpypi]
+        options: [linux-cpu, desktop-cpu, full, cpu-tests, rc-build, testpypi]
         default: linux-cpu
 
 permissions:
@@ -57,6 +57,11 @@ jobs:
           REQUESTED_VERSION: ${{ inputs.version }}
         run: python .github/scripts/wheel_release.py
       - run: python -m unittest discover -s .github/scripts -p 'test_*.py'
+
+  cpu-tests:
+    needs: version
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'cpu-tests'
+    uses: ./.github/workflows/ci.yml
 
   # ── Linux CUDA wheels (GPU) ───────────────────────────────────────────────
   linux-cuda:
@@ -275,7 +280,7 @@ jobs:
   # CPU pseudotime uses native code and cannot be a py3-none-any wheel.
   cpu-native:
     needs: version
-    if: inputs.scope != 'desktop-cpu'
+    if: inputs.scope != 'desktop-cpu' && inputs.scope != 'cpu-tests'
     name: Linux CPU AOT py${{ matrix.python }}
     runs-on: ubuntu-latest
     container:
@@ -297,7 +302,7 @@ jobs:
         run: |
           uv venv --python ${{ matrix.python }}
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install build "setuptools>=77" ninja numpy auditwheel patchelf
+          uv pip install build "setuptools>=77" ninja numpy packaging auditwheel patchelf
           uv run --no-project python -m build --wheel --no-isolation
 
       - name: Repair the CPU wheel without bundling PyTorch libraries
@@ -322,7 +327,7 @@ jobs:
   # Native CPU wheels include C++ TE and pseudotime, not a pure-Python substitute.
   cpu-native-desktop:
     needs: version
-    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu' || inputs.scope == 'testpypi'
+    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu' || inputs.scope == 'rc-build' || inputs.scope == 'testpypi'
     name: CPU ${{ matrix.target.tag }} py${{ matrix.python }}
     runs-on: ${{ matrix.target.os }}
     strategy:
@@ -352,7 +357,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install build dependencies and matching CPU PyTorch
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" ninja pytest
+          python -m pip install --upgrade pip "setuptools>=77" ninja packaging pytest
           python -m pip install torch==${{ matrix.target.torch }}
           if [ "${{ matrix.target.tag }}" = "macos-x86_64" ]; then
             python -m pip install "numpy<2"
@@ -377,28 +382,39 @@ jobs:
           done
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
-      - name: Install the wheel outside the source import path
+      - name: Install and smoke-test the CPU wheel outside the checkout
         run: |
-          # Child processes add the test root to PYTHONPATH. Keep Python sources
-          # out of that root while retaining the fixtures and native test inputs.
-          test_dir="$RUNNER_TEMP/wheel-tests"
-          mkdir -p "$test_dir"
-          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
-          wheel_dir="$PWD/dist"
-          cd "$test_dir"
-          python -m pip install "$wheel_dir"/*.whl
-          TEST_ROOT=tests
-          python -c "import tenex; print(tenex.__file__)"
-          # Exercise the merged CPU and Metal regression paths on Apple Silicon.
+          checkout="$PWD"
+          cd "$RUNNER_TEMP"
+          python -m pip install "$checkout"/dist/*.whl
+          python -I "$checkout/.github/scripts/smoke_cpu.py"
           if [ "$(uname -m)" = arm64 ]; then
-            python -m pytest --import-mode=importlib -q \
-              "$TEST_ROOT/test_cpu_threads.py" \
-              "$TEST_ROOT/test_apple_conditional.py::test_conditional_pca" \
-              "$TEST_ROOT/test_apple_conditional.py::test_conditional_inference" \
-              "$TEST_ROOT/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[True-devices0]"
+            python -I -m pytest --import-mode=importlib -q \
+              "$checkout/tests/test_metal.py::test_metal_wheel_has_native_entry" \
+              "$checkout/tests/test_metal.py::test_native_metal_large_histogram" \
+              "$checkout/tests/test_metal_te.py::test_metal_exact_joint_counts[1024-159]" \
+              "$checkout/tests/test_metal_te.py::test_metal_transforms_and_selectors"
           fi
-          # The CPU tests of the desktop source builds (ci.yml): the Monocle 3 reference cases and the FDR row selection too.
-          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_metal.py" "$TEST_ROOT/test_metal_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" "$TEST_ROOT/test_monocle3_preprocess.py::test_size_factors_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_preprocess_equals_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_extra_runs_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_coo_duplicates_are_added_in_float64" "$TEST_ROOT/test_monocle3_preprocess.py::test_large_coo_integers_are_checked_before_conversion" "$TEST_ROOT/test_fdr_p_value_rows.py" --import-mode=importlib -q -k "not cuda"
+      - name: Compare Apple kernels with CPU references
+        if: matrix.target.tag == 'macos-arm64' && matrix.python == '3.12' && (inputs.scope == 'rc-build' || inputs.scope == 'testpypi')
+        run: |
+          checkout="$PWD"
+          cd "$RUNNER_TEMP"
+          python -I -m pytest --import-mode=importlib -q \
+            "$checkout/tests/test_apple_native.py::test_binary_packed_counts_and_score_cache" \
+            "$checkout/tests/test_apple_native.py::test_binary_input_storage" \
+            "$checkout/tests/test_apple_native.py::test_grouped_binary_shared_panels" \
+            "$checkout/tests/test_apple_native.py::test_sparse_source_crossover" \
+            "$checkout/tests/test_apple_native.py::test_grouped_target_tiles" \
+            "$checkout/tests/test_apple_native.py::test_grouped_count_storage_width" \
+            "$checkout/tests/test_apple_native.py::test_grouped_sparse_scores_are_local_to_each_target" \
+            "$checkout/tests/test_apple_native.py::test_gaussian_adaptive_moments_match_scalar" \
+            "$checkout/tests/test_apple_native.py::test_gaussian_shards_preserve_sample_order" \
+            "$checkout/tests/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[True-devices0]" \
+            "$checkout/tests/test_apple_conditional.py::test_gaussian_group_scores_and_fdr[False-devices0]" \
+            "$checkout/tests/test_metal_te.py::test_metal_histogram_kernel_names" \
+            "$checkout/tests/test_metal_te.py::test_histogram_unrolled_tail" \
+            "$checkout/tests/test_metal_te.py::test_multivariate_joint_counts"
       - name: Verify distribution version
         run: |
           python .github/scripts/wheel_release.py --directory dist
@@ -412,7 +428,7 @@ jobs:
   # and tests its wheel uploads it, and the publishing jobs include the wheels that are there.
   cpu-native-windows:
     needs: version
-    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu' || inputs.scope == 'testpypi'
+    if: github.event_name == 'push' || inputs.scope == 'full' || inputs.scope == 'desktop-cpu' || inputs.scope == 'rc-build' || inputs.scope == 'testpypi'
     name: CPU windows-x86_64 py${{ matrix.python }}
     runs-on: windows-latest
     strategy:
@@ -441,28 +457,19 @@ jobs:
           "DISTUTILS_USE_SDK=1" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Install build dependencies and matching CPU PyTorch
         run: |
-          python -m pip install --upgrade pip "setuptools>=77" ninja pytest
+          python -m pip install --upgrade pip "setuptools>=77" ninja packaging
           python -m pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
       - name: Build Windows CPU AOT wheel with the MSVC linker
         shell: pwsh
         run: python setup.py bdist_wheel
       - name: Verify the native CPU payload
         run: python benchmarks/verify_cpu_wheel.py dist/*.whl
-      - name: Install the wheel outside the source import path
+      - name: Install and smoke-test the CPU wheel outside the checkout
         run: |
-          # Child processes add the test root to PYTHONPATH. Keep Python sources
-          # out of that root while retaining the fixtures and native test inputs.
-          # Git Bash tar needs a POSIX path for its working directory.
-          test_dir="$(cygpath -u "$RUNNER_TEMP")/wheel-tests"
-          mkdir -p "$test_dir"
-          git archive HEAD tests setup.py tenex/csrc | tar -x -C "$test_dir"
-          wheel_dir="$PWD/dist"
-          cd "$test_dir"
-          python -m pip install "$wheel_dir"/*.whl
-          TEST_ROOT=tests
-          python -c "import tenex; print(tenex.__file__)"
-          # The CPU tests of the desktop source builds (ci.yml): the Monocle 3 reference cases and the FDR row selection too.
-          python -m pytest "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" "$TEST_ROOT/test_monocle3_release.py" "$TEST_ROOT/test_slingshot_semantics.py" "$TEST_ROOT/test_monocle3_preprocess.py::test_size_factors_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_preprocess_equals_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_extra_runs_equal_the_reference" "$TEST_ROOT/test_monocle3_preprocess.py::test_coo_duplicates_are_added_in_float64" "$TEST_ROOT/test_monocle3_preprocess.py::test_large_coo_integers_are_checked_before_conversion" "$TEST_ROOT/test_fdr_p_value_rows.py" --import-mode=importlib -q -k "not cuda"
+          checkout="$PWD"
+          cd "$RUNNER_TEMP"
+          python -m pip install "$checkout"/dist/*.whl
+          python -I "$checkout/.github/scripts/smoke_cpu.py"
       - name: Verify distribution version
         run: |
           python .github/scripts/wheel_release.py --directory dist
@@ -496,26 +503,16 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v5
 
-      - name: Install the CPU wheel and run the CPU tests
+      - name: Install and smoke-test the CPU wheel
         run: |
           uv venv --python ${{ matrix.python }}
-          # The CPU wheel requires torch>=2.12,<2.13. The CPU build of that exact line is
-          # installed first, so it satisfies the requirement and the wheel install keeps it.
           uv pip install torch==2.12.1 --index-url https://download.pytorch.org/whl/cpu
-          uv pip install pytest dist/*.whl
-          CPU_PY="$PWD/.venv/bin/python"
-          "$CPU_PY" -c "import torch; assert torch.version.cuda is None and torch.__version__.startswith('2.12.'), torch.__version__"
-          TEST_ROOT="$PWD/tests"
-          cd "$RUNNER_TEMP"
-          "$CPU_PY" -c "import tenex; print('import OK', tenex.__version__, tenex.__file__)"
-          "$CPU_PY" -c "from tenex.pseudotime._ext import ext; assert not ext('cpu').with_cuda()"
-          "$CPU_PY" -m pytest "$TEST_ROOT/test_multivariate_devices.py" "$TEST_ROOT/test_cpu_fallback.py" "$TEST_ROOT/test_cpu_kernel_te.py" "$TEST_ROOT/test_pseudotime_explicit_contract.py" "$TEST_ROOT/test_pseudotime_native_defaults.py" --import-mode=importlib -q -k "not cuda"
-          "$CPU_PY" -m pytest "$TEST_ROOT/test_pseudotime_api.py" --import-mode=importlib -q -k "test_order_"
+          uv pip install dist/*.whl
+          uv run --no-project python -I .github/scripts/smoke_cpu.py
 
-  # ── Source distribution (for PyPI and source installs) ────────────────────
   sdist:
     needs: version
-    if: inputs.scope != 'desktop-cpu'
+    if: inputs.scope != 'desktop-cpu' && inputs.scope != 'cpu-tests'
     name: source distribution
     runs-on: ubuntu-latest
     steps:
@@ -550,7 +547,7 @@ jobs:
       ${{ !cancelled() && needs.version.result == 'success' && needs.sdist.result == 'success' &&
       needs.cpu-native.result == 'success' && needs.smoke-cpu.result == 'success' &&
       (inputs.scope == 'linux-cpu' ||
-      (inputs.scope == 'testpypi' && needs.cpu-native-desktop.result == 'success' &&
+      ((inputs.scope == 'rc-build' || inputs.scope == 'testpypi') && needs.cpu-native-desktop.result == 'success' &&
       needs.cpu-native-windows.result == 'success') ||
       (needs.linux-cuda.result == 'success' && needs.cpu-native-desktop.result == 'success')) }}
     steps:
@@ -566,7 +563,7 @@ jobs:
           path: github
       - name: Validate release files and prepare the PyPI upload
         run: |
-          python .github/scripts/wheel_release.py --bundle github --pypi-dir pypi ${{ (inputs.scope == 'linux-cpu' || inputs.scope == 'testpypi') && '--cpu-only' || '' }}
+          python .github/scripts/wheel_release.py --bundle github --pypi-dir pypi ${{ (inputs.scope == 'linux-cpu' || inputs.scope == 'rc-build' || inputs.scope == 'testpypi') && '--cpu-only' || '' }}
           python -m pip install twine
           python -m twine check --strict pypi/*
           (cd github && sha256sum --check SHA256SUMS)
@@ -588,7 +585,7 @@ jobs:
     if: >-
       ${{ !cancelled() && github.repository == 'cxinsys/tenex' && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/0.2.1rc1' && inputs.scope == 'testpypi' &&
-      needs.version.outputs.version == '0.2.1rc2' && needs.prepare.result == 'success' }}
+      needs.version.outputs.version == '0.2.1rc3' && needs.prepare.result == 'success' }}
     environment:
       name: testpypi
       url: https://test.pypi.org/project/tnx/${{ needs.version.outputs.version }}/

@@ -604,5 +604,5 @@ def multivariate_histogram_te(
     memory_plan.setdefault("local_bytes", 0)
     memory_plan["cells_on_host"] = cells_on_host
     name = "TNX-mHTE" if summaries else "TNX-HTE"
-    return MultivariateTEResult(estimator=name + "-Metal" if metal else name, matrix=matrix, clr_matrix=scores,
+    return MultivariateTEResult(estimator=name.replace("TNX-", "MTL-") if metal else name, matrix=matrix, clr_matrix=scores,
                                 source_indices=source_indices, variable_names=names, memory_plan=memory_plan)

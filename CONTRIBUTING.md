@@ -9,7 +9,7 @@ PyTorch is a prerequisite and is installed separately so you can match your
 CUDA build. Once PyTorch is present, install TENEX in editable mode.
 
 ```bash
-git clone https://github.com/cxinsys/tenex.git
+git clone --branch 0.2.1rc1 https://github.com/cxinsys/tenex.git
 cd tenex
 
 # Install PyTorch first, matching your CUDA version
@@ -49,6 +49,25 @@ testing an installed wheel. Label features that require a development build.
 
 ## Running the tests
 
+Pushes and pull requests targeting `main` or `v0.2.1dev` build TENEX on
+Linux, macOS and Windows. The smoke check loads the five native CPU
+extensions and runs small histogram and Gaussian TE calculations.
+The CPU wheel jobs run the same check against the installed wheel. Apple Silicon builds
+compile all Metal shaders, verify the native entry point and, when a GPU is
+available, exercise native and exact histograms and the CLR pipeline.
+
+For the full Linux CPU suite, including memory-limit tests, and the
+desktop regression suites, run CI manually. You can also use the
+`cpu-tests` scope of Build Wheels on the selected branch. Supply the
+version from `tenex/__init__.py` on that branch.
+
+```bash
+gh workflow run build-wheels.yml --ref "$BRANCH" -f version="$VERSION" -f scope=cpu-tests
+```
+
+This scope does not publish packages. Run GPU tests and benchmarks
+on a host with the required hardware.
+
 ```bash
 pytest -k "not cuda"      # CPU-only tests (no GPU required)
 pytest -m cuda            # GPU tests (require a CUDA device)
@@ -74,12 +93,12 @@ In **Actions → Build Wheels**, select the branch with the intended source and
 enter its exact `tenex.__version__`. Select `linux-cpu` to build and test
 wheels for Python 3.12 and 3.13 and create a source archive. Select
 `desktop-cpu` for macOS and Windows CPU wheels or `full` for the complete
-CPU and CUDA matrix. These three choices upload test artifacts without publishing.
+CPU and CUDA matrix. These builds upload artifacts without publishing.
 
-On branch `0.2.1rc1`, enter `0.2.1rc2` as the version. The `testpypi` choice publishes the source
-archive and native CPU wheels after Linux, macOS and Windows checks pass.
-It uses the `testpypi` environment and the TestPyPI trusted publisher for
-`cxinsys/tenex` and `build-wheels.yml`. Do not tag a release candidate.
+For `0.2.1rc3` on branch `0.2.1rc1`, choose `rc-build` to prepare and
+verify the source archive and native CPU wheels for Linux, macOS and
+Windows. Only `testpypi` publishes a candidate through the TestPyPI
+trusted publisher. Do not tag a release candidate.
 
 Development builds can share a version with a published wheel. Identify
 the development build by its commit and install it in a separate environment.

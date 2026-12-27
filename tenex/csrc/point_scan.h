@@ -1,4 +1,6 @@
 #pragma once
+#include "apple_binary_panels.h"
+
 // Consecutive, disjoint target blocks in Core ML, CPU, Metal order.
 struct Blocks {
     int ml, cpu, metal;
@@ -22,8 +24,8 @@ template <class Emit>
 inline void scan(const std::string &root, torch::Tensor input, int lag, Blocks blocks, Emit emit) {
     int n = input.size(0), time = input.size(1), length = time - lag;
     int split = blocks.ml, start = split + blocks.cpu;
-    auto bins = input.to(torch::kInt32).contiguous();
-    auto x = bins.data_ptr<int32_t>();
+    auto bins = apple_te::binary_bytes(input);
+    auto x = static_cast<const uint8_t *>(bins.data_ptr());
     auto consider = [&](int t, int s, const int32_t *totals, int ones, int a, int b, int c) {
         if (t == s)
             return;
@@ -36,19 +38,16 @@ inline void scan(const std::string &root, torch::Tensor input, int lag, Blocks b
         }
         emit(t, s, row, totals);
     };
+    std::optional<BinaryPanels> panels;
+    if (blocks.metal) panels.emplace(x, n, time, lag);
     auto gpu = [&] {
-        std::vector<uint32_t> bits(size_t(2) * n * ((length + 31) / 32));
-        std::vector<int32_t> totals(4 * n);
-        for (int i = 0; i < n; ++i) {
-            auto row = x + i * time;
-            for (int k = 0; k < length; ++k) {
-                ++totals[4 * i + 2 * row[k + lag] + row[k]];
-                auto pos = (k / 32) * 2 * n + i;
-                bits[pos] |= uint32_t(row[k]) << (k % 32);
-                bits[pos + n] |= uint32_t(row[k + lag]) << (k % 32);
-            }
-        }
-        apple_te::dispatch(root, "point_counts", 2, 1, 128, n, length, lag, {apple_te::view(bits)}, 3, start * n,
+        const auto &totals = panels->totals;
+        const int targets = blocks.metal >= 256 && length >= 512 ? 4 : 1;
+        const int stride = length <= 1023 ? 1 : length <= 65535 ? 2 : 3;
+        // Specialize Metal for one overlapping timeline or two aligned windows.
+        int planes = panels->shift == panels->words * 32 ? 2 : 1;
+        apple_te::dispatch(root, "point_counts", planes, targets, 128, n, length, lag,
+                           {panels->bits.buffer}, stride, start * n,
                            (n - start) * n, [&](const void *ptr, int64_t first, int64_t count) {
                                auto data = static_cast<const uint32_t *>(ptr);
                                // A Metal buffer may end in the middle of a row. Join the reduction
@@ -59,9 +58,16 @@ inline void scan(const std::string &root, torch::Tensor input, int lag, Blocks b
                                        int lo = std::max<int64_t>(0, first - t * n);
                                        int hi = std::min<int64_t>(n, first + count - t * n);
                                        for (int s = lo; s < hi; ++s) {
-                                           auto p = data + 3 * (t * n + s - first);
-                                           consider(t, s, &totals[4 * t], totals[4 * s + 1] + totals[4 * s + 3], p[0],
-                                                    p[1], p[2]);
+                                           auto p = data + stride * (t * n + s - first);
+                                           int ones = totals[4 * s + 1] + totals[4 * s + 3];
+                                           auto target = &totals[4 * t];
+                                           if (stride == 1)
+                                               consider(t, s, target, ones, p[0] & 1023u,
+                                                        (p[0] >> 10) & 1023u, p[0] >> 20);
+                                           else if (stride == 2)
+                                               consider(t, s, target, ones, p[0] & 65535u, p[0] >> 16, p[1]);
+                                           else
+                                               consider(t, s, target, ones, p[0], p[1], p[2]);
                                        }
                                    }
                                });
@@ -70,8 +76,16 @@ inline void scan(const std::string &root, torch::Tensor input, int lag, Blocks b
     std::future<void> host, metal;
     if (blocks.cpu) {
         int workers = std::min(blocks.cpu, at::get_num_threads());
-        host = std::async(std::launch::async,
-                          [&, workers] { apple_te::binary_rows(x, n, time, lag, split, start, emit, workers); });
+        host = std::async(std::launch::async, [&, workers] {
+            if (panels) {
+                panels->scan_host(split, start, workers, emit);
+                return;
+            }
+            apple_te::binary_rows(x, n, time, lag, split, start,
+                [&](int t, int s, const int *row, const int *totals, int) {
+                    emit(t, s, row, totals);
+                }, workers);
+        });
     }
     if (blocks.metal && split)
         metal = std::async(std::launch::async, gpu);
@@ -109,8 +123,22 @@ inline auto grouped_scores(torch::Tensor bins, int lag, const std::string &root,
     auto scores = torch::empty({n * (n - 1)}, torch::kFloat32);
     auto dst = scores.data_ptr<float>();
     auto log2_of = te_log2(false);
+    // The scan assigns every target to one backend. Each target has a single
+    // writer at a time, including when a command or a Core ML tile splits it.
+    // With no source events outside transition 00, row[1] fixes all counts.
+    constexpr int capacity = 64;
+    std::vector<float> cache(size_t(n) * capacity, -1.f);
+    const auto length = bins.size(1) - lag;
     scan(root, bins, lag, blocks, [&](int t, int s, const int *row, const int *totals) {
-        dst[t * (n - 1) + s - (s > t)] = binary_score(row, totals, bins.size(1) - lag, log2_of);
+        float &out = dst[t * (n - 1) + s - (s > t)];
+        if ((row[3] | row[5] | row[7]) == 0 && row[1] < capacity) {
+            auto &score = cache[t * capacity + row[1]];
+            if (score < 0)
+                score = binary_score(row, totals, length, log2_of);
+            out = score;
+        } else {
+            out = binary_score(row, totals, length, log2_of);
+        }
     });
     return std::make_tuple(scores, blocks.cpu, blocks.metal, blocks.ml);
 }

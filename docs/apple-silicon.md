@@ -1,12 +1,13 @@
 # Get started on Apple Silicon
 
 TENEX selects a device automatically. You can also [set the CPU thread count](cpu-threads.md)
-or [compare devices](apple-devices.md).
+or [compare devices](apple-devices.md). See [benchmarks and recommended settings](apple-benchmarks.md)
+for examples by estimator.
 
 ## Requirements
 
-Use a Mac with Apple Silicon, Xcode Command Line Tools and a native arm64
-Python environment. Check the architecture in the environment you plan to use.
+Use a Mac with Apple Silicon, a native arm64 Python environment and Xcode
+with the [Metal toolchain](installation.md#apple-silicon-from-source). Check the architecture in the environment you plan to use.
 
 ```bash
 python -c "import platform; print(platform.machine())"
@@ -26,7 +27,9 @@ python tools/build_apple_wheel.py
 python -m pip install --force-reinstall --no-deps dist/tnx-*.whl
 ```
 
-For the separate MPS tensor path, see [building with the Metal toolchain](installation.md#apple-silicon-from-source).
+The full and TE-only wheel builders enable Metal compilation by default.
+Run `xcrun -sdk macosx metal --version` to check the toolchain. To omit offline
+shader compilation and the embedded HTE library, set `TENEX_METAL=0`.
 
 ## Quick start
 

@@ -57,7 +57,7 @@ def routes(mode, coreml):
     options = dict(backend="torch", coarsening=False, binarization="detection" if mode == "binary" else None)
     choices = [Route("cpu", tx.HistogramTE(**options), "cpu"),
                Route("metal_fast", tx.HistogramTE(**options), "metal"),
-               Route("metal_exact", tx.HistogramTE(kernel="Metal-Exact", **options), "metal")]
+               Route("metal_exact", tx.HistogramTE(kernel="MTL-HTE-EX", **options), "metal")]
     if mode == "histogram":
         choices.append(Route("cpu_native", tx.HistogramTE(backend="native", coarsening=False), "cpu"))
     if mode == "binary" and coreml:
@@ -146,7 +146,7 @@ def benchmark(name, data, mode, choices, repeats):
         shift = max(0, trial - 1) % len(choices)
         for route in choices[shift:] + choices[:shift]:
             network, times = run(data, route, selector)
-            if route.device == "metal" and "Metal" not in network.scores.kernel:
+            if route.device == "metal" and not network.scores.kernel.startswith("MTL-"):
                 raise AssertionError(f"Unexpected Metal kernel {network.scores.kernel}")
             if reference is None:
                 reference = network
